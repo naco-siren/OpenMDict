@@ -11,6 +11,7 @@
 
 import Combine
 import UIKit
+import PadReaderData
 
 class LookupHistoryListViewController: UIViewController {
 
