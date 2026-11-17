@@ -9,6 +9,7 @@
 
 import Combine
 import OpenMDictKit
+import PadReaderData
 
 // MARK: - Dictionary Data Provider
 
