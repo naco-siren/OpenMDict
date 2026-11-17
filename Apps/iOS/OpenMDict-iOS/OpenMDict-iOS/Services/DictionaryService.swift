@@ -18,6 +18,7 @@ import Combine
 import os
 import OpenMDictKit
 import PadReaderCore
+import PadReaderData
 
 /// iOS app-level signposter for dictionary bulk-load performance.
 /// Shares the same subsystem as the core lib's `mdictPerfSignposter` so
@@ -664,15 +665,15 @@ final class DictionaryService: ObservableObject {
     /// Reload groups from CoreData after a CloudKit remote change.
     /// Preserves loaded MDict instances — only group membership changes.
     private func reloadGroupsFromCoreData() {
-        let loadedGroups = groupPersistence.loadGroups()
+        let loadedGroups = groupPersistence.load()
         guard !loadedGroups.isEmpty else { return }
 
         groups = loadedGroups.map { loaded in
-            let validIds = loaded.dictionaryIds.filter { id in
+            let validIds = loaded.sourceIDs.filter { id in
                 allDictionaries.contains { $0.id == id }
             }
             let group = MDicts(
-                id: loaded.groupId,
+                id: loaded.id,
                 name: loaded.isDefault ? L10n.GroupInfo.allDictionaries : loaded.name,
                 isDefault: loaded.isDefault,
                 dictionaryIds: validIds,
@@ -729,18 +730,18 @@ final class DictionaryService: ObservableObject {
     private let groupPersistence = GroupPersistenceService.shared
 
     private func setupGroups() {
-        let loadedGroups = groupPersistence.loadGroups()
+        let loadedGroups = groupPersistence.load()
 
         if !loadedGroups.isEmpty {
             groupsNeedBootstrap = false
             // Restore from CoreData
             groups = loadedGroups.map { loaded in
                 // Filter to only IDs that exist in allDictionaries
-                let validIds = loaded.dictionaryIds.filter { id in
+                let validIds = loaded.sourceIDs.filter { id in
                     allDictionaries.contains { $0.id == id }
                 }
                 let group = MDicts(
-                    id: loaded.groupId,
+                    id: loaded.id,
                     name: loaded.isDefault ? L10n.GroupInfo.allDictionaries : loaded.name,
                     isDefault: loaded.isDefault,
                     dictionaryIds: validIds,
@@ -1408,17 +1409,17 @@ final class DictionaryService: ObservableObject {
         let loaded = Set(allDictionaries.map(\.id))
         let preserved = Set(DictMetadataService.shared.loadAll().map(\.dictId)).subtracting(loaded)
         let savedGroups = groups.map { group in
-            GroupPersistenceService.SavedGroup(
-                groupId: group.id,
+            SourceCollection(
+                id: group.id,
                 name: group.name,
                 isDefault: group.isDefault,
+                sourceIDs: group.dictionaryIds,
                 createdAt: group.createdAt,
-                modifiedAt: group.modifiedAt,
-                dictionaryIds: group.dictionaryIds
+                modifiedAt: group.modifiedAt
             )
         }
-        if groupPersistence.saveAllGroups(savedGroups, preserving: preserved,
-                                          allowBootstrapInsert: groupsNeedBootstrap) {
+        if groupPersistence.save(savedGroups, preserving: preserved,
+                                 allowBootstrapInsert: groupsNeedBootstrap) {
             groupsNeedBootstrap = false
         }
     }

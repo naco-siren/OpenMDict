@@ -109,45 +109,6 @@ public enum PresetVersioning {
     }
 }
 
-// MARK: - Group membership of dictionaries that are not loaded here
-
-public enum GroupOrder {
-
-    /// The entries to persist for one group.
-    ///
-    /// The in-memory groups only hold dictionaries that are loaded on this
-    /// device. A dictionary that another device added (its metadata has
-    /// synced, its files have not arrived yet) is missing from them, and
-    /// writing them back as they are would delete its group entries on every
-    /// device. `preserved` lists such IDs: an existing entry for one of them is
-    /// kept, at the same place relative to its neighbours, unless `incoming`
-    /// already contains it.
-    ///
-    /// - Parameters:
-    ///   - incoming: The group as this device sees it (loaded dictionaries).
-    ///   - existing: The stored entries, in their stored order.
-    ///   - preserved: IDs that have metadata but are not loaded here.
-    public static func merge(incoming: [String], existing: [String],
-                             preserved: Set<String>) -> [String] {
-        var result = incoming
-        var present = Set(incoming)
-        for (i, id) in existing.enumerated() where preserved.contains(id) && !present.contains(id) {
-            // Insert after the closest earlier stored neighbour that is in the
-            // result; at the front when there is none.
-            var insertAt = 0
-            for j in stride(from: i - 1, through: 0, by: -1) {
-                if let pos = result.firstIndex(of: existing[j]) {
-                    insertAt = pos + 1
-                    break
-                }
-            }
-            result.insert(id, at: insertAt)
-            present.insert(id)
-        }
-        return result
-    }
-}
-
 // MARK: - Merging the shared sync status of duplicate metadata rows
 
 public enum CloudSyncStatusMerge {
