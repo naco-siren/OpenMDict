@@ -104,18 +104,11 @@ final class DictionaryService: ObservableObject {
     /// metadata pass so it is still available after a metadata row vanished.
     private var lastKnownSyncStatus: [String: CloudSyncStatus] = [:]
 
-    /// Loaded dictionaries whose metadata row is missing, with the time the
-    /// absence was first seen. They stay loaded and on disk until CloudKit
-    /// confirms the deletion (see RemoteDeletePolicy).
-    private var pendingRemoteDeletes: [String: Date] = [:]
-
-    /// Per dictionary: the import end time that was current when it was last
-    /// verified against CloudKit, so each is re-verified at most once per
-    /// completed import.
-    private var remoteDeleteVerifiedAfter: [String: Date] = [:]
-
-    /// Dictionaries already logged as "kept — never uploaded".
-    private var loggedUnrecoverable: Set<String> = []
+    /// Loaded dictionaries whose metadata row is missing: which are waiting
+    /// for CloudKit to confirm the deletion, which were already verified
+    /// since the last import, and which were logged as "kept — never
+    /// uploaded". They stay loaded and on disk until CloudKit confirms.
+    private var remoteDeletes = RemoteDeleteTracker()
 
     /// Bounded memo for step 3 (remote resource updates): attempts per
     /// (dictId, advertised counts). Metadata written by older builds can
@@ -224,9 +217,7 @@ final class DictionaryService: ObservableObject {
         importCompletedCancellable = nil
         remoteChangeGate.reset()
         lastKnownSyncStatus.removeAll()
-        pendingRemoteDeletes.removeAll()
-        remoteDeleteVerifiedAfter.removeAll()
-        loggedUnrecoverable.removeAll()
+        remoteDeletes.reset()
         resourceReconcileAttempts.reset()
         downloadFailures.reset()
         collectionBootstrap.reset()
@@ -586,54 +577,50 @@ final class DictionaryService: ObservableObject {
         let stack = CoreDataStack.shared
         let recoverable = Set(lastKnownSyncStatus.filter { $0.value == .synced }.map { $0.key })
 
-        let evaluation = RemoteDeletePolicy.evaluate(
-            loadedIds: loadedIds,
-            metadataIds: metadataIds,
-            previousPending: pendingRemoteDeletes,
+        let pass = remoteDeletes.beginPass(
+            loaded: loadedIds,
+            known: metadataIds,
             recoverableFromCloud: recoverable,
             lastSuccessfulImportEnd: stack.lastSuccessfulImportEnd,
             resetSuspected: stack.isMirroringResetSuspected,
-            lastVerifiedAfter: remoteDeleteVerifiedAfter,
             now: Date()
         )
 
-        for id in evaluation.reappeared {
+        for id in pass.reappeared {
             debugLog("☁️ Metadata for \(id.prefix(16)) is back — remote delete cancelled (mirroring reset)")
-            remoteDeleteVerifiedAfter.removeValue(forKey: id)
-            loggedUnrecoverable.remove(id)
         }
-        for (id, firstSeen) in evaluation.pending where pendingRemoteDeletes[id] == nil {
+        for (id, firstSeen) in pass.newlyPending {
             debugLog("☁️ Metadata missing for \(id.prefix(16)) — keeping files and instance until CloudKit confirms (first seen \(firstSeen))")
         }
-        pendingRemoteDeletes = evaluation.pending
 
-        if evaluation.heldForReset {
-            debugLog("☁️ Remote delete HELD for \(evaluation.pending.count) dictionaries — mirroring reset in progress")
+        if pass.heldForReset {
+            debugLog("☁️ Remote delete HELD for \(pass.pendingCount) dictionaries — mirroring reset in progress")
             return
         }
 
-        for id in evaluation.unrecoverable where !loggedUnrecoverable.contains(id) {
-            loggedUnrecoverable.insert(id)
+        for id in pass.newlyReportedUnrecoverable {
             let status = lastKnownSyncStatus[id].map { "\($0)" } ?? "unknown"
             debugLog("☁️ Metadata missing for \(id.prefix(16)) but its files were never uploaded (status \(status)) — kept on this device")
         }
 
-        guard !evaluation.candidates.isEmpty, let importEnd = stack.lastSuccessfulImportEnd else { return }
+        // The import end captured by the pass is used for every check in
+        // it, even if a newer import completes while a check is in flight.
+        guard let importEnd = pass.importEnd else { return }
 
-        for id in evaluation.candidates.sorted() {
-            remoteDeleteVerifiedAfter[id] = importEnd
+        for id in pass.toVerify {
+            // Before the await: a pass that starts meanwhile must not
+            // nominate this dictionary again for the same import.
+            remoteDeletes.willVerify(id, importEnd: importEnd)
             let exists = await DictionaryFileSyncService.shared.remoteManifestExists(dictId: id)
-            switch exists {
-            case .some(false):
+            switch remoteDeletes.resolve(id, RemoteExistence(exists)) {
+            case .applyDelete:
                 debugLog("☁️ Remote delete CONFIRMED for \(id.prefix(16)) — manifest no longer in CloudKit")
-                pendingRemoteDeletes.removeValue(forKey: id)
-                remoteDeleteVerifiedAfter.removeValue(forKey: id)
                 applyRemoteDelete(id)
-            case .some(true):
+            case .keep:
                 debugLog("☁️ Remote delete REJECTED for \(id.prefix(16)) — manifest still in CloudKit (mirroring reset?)")
-            case .none:
+            case .retryNextPass:
                 // CloudKit unreachable — try again on the next pass.
-                remoteDeleteVerifiedAfter.removeValue(forKey: id)
+                break
             }
         }
     }
