@@ -42,6 +42,7 @@
 //
 
 import Foundation
+import PadReaderData
 
 final class iCloudResetOrchestrator {
 

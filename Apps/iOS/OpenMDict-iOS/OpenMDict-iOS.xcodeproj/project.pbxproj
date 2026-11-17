@@ -147,6 +147,8 @@
 		F8B103072F70AB0000B10307 /* OpenMDict-East5.icon in Resources */ = {isa = PBXBuildFile; fileRef = F8B100272F70AB0000B10027 /* OpenMDict-East5.icon */; };
 		F8B104082F70AB0000B10408 /* OpenMDict-East114514.icon in Resources */ = {isa = PBXBuildFile; fileRef = F8B100282F70AB0000B10028 /* OpenMDict-East114514.icon */; };
 		F8B105191926F70AB0000002 /* OpenMDict-Preview.png in Resources */ = {isa = PBXBuildFile; fileRef = F8B105191926F70AB0000001 /* OpenMDict-Preview.png */; };
+		F8AA00152FC0000000AA0015 /* PadReaderData in Frameworks */ = {isa = PBXBuildFile; productRef = F8AA00052FC0000000AA0005 /* PadReaderData */; };
+		F8AA00162FC0000000AA0016 /* PadReaderData in Frameworks */ = {isa = PBXBuildFile; productRef = F8AA00062FC0000000AA0006 /* PadReaderData */; };
 		F8AA00112FC0000000AA0011 /* PadReaderCore in Frameworks */ = {isa = PBXBuildFile; productRef = F8AA00012FC0000000AA0001 /* PadReaderCore */; };
 		F8AA00122FC0000000AA0012 /* PadReaderUI in Frameworks */ = {isa = PBXBuildFile; productRef = F8AA00022FC0000000AA0002 /* PadReaderUI */; };
 		F8AA00132FC0000000AA0013 /* PadReaderUI in Frameworks */ = {isa = PBXBuildFile; productRef = F8AA00032FC0000000AA0003 /* PadReaderUI */; };
@@ -440,6 +442,7 @@
 				F8E12D9B2F1CA97800D8E524 /* OpenMDict in Frameworks */,
 				F8E12D992F1CA93800D8E524 /* OpenMDictKit in Frameworks */,
 				F8AA00112FC0000000AA0011 /* PadReaderCore in Frameworks */,
+				F8AA00152FC0000000AA0015 /* PadReaderData in Frameworks */,
 				F8AA00122FC0000000AA0012 /* PadReaderUI in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -457,6 +460,7 @@
 			files = (
 				F8F7974C2F42EBEE00D47B41 /* OpenMDict in Frameworks */,
 				F8AA00142FC0000000AA0014 /* PadReaderCore in Frameworks */,
+				F8AA00162FC0000000AA0016 /* PadReaderData in Frameworks */,
 				F8AA00132FC0000000AA0013 /* PadReaderUI in Frameworks */,
 				F8F797382F42EBB600D47B41 /* UniformTypeIdentifiers.framework in Frameworks */,
 			);
@@ -687,6 +691,7 @@
 				F8E12D982F1CA93800D8E524 /* OpenMDictKit */,
 				F8E12D9A2F1CA97800D8E524 /* OpenMDict */,
 				F8AA00012FC0000000AA0001 /* PadReaderCore */,
+				F8AA00052FC0000000AA0005 /* PadReaderData */,
 				F8AA00022FC0000000AA0002 /* PadReaderUI */,
 			);
 			productName = "OpenMDict-iOS";
@@ -732,6 +737,7 @@
 			packageProductDependencies = (
 				F8F7974B2F42EBEE00D47B41 /* OpenMDict */,
 				F8AA00042FC0000000AA0004 /* PadReaderCore */,
+				F8AA00062FC0000000AA0006 /* PadReaderData */,
 				F8AA00032FC0000000AA0003 /* PadReaderUI */,
 			);
 			productName = "OpenMDict-ActionExtension";
@@ -1605,6 +1611,16 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		F8AA00052FC0000000AA0005 /* PadReaderData */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F8E12CC62F1C685F00D8E524 /* XCLocalSwiftPackageReference ".." */;
+			productName = PadReaderData;
+		};
+		F8AA00062FC0000000AA0006 /* PadReaderData */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F8E12CC62F1C685F00D8E524 /* XCLocalSwiftPackageReference ".." */;
+			productName = PadReaderData;
+		};
 		F8AA00012FC0000000AA0001 /* PadReaderCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = F8E12CC62F1C685F00D8E524 /* XCLocalSwiftPackageReference ".." */;

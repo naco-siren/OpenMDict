@@ -11,6 +11,7 @@ let package = Package(
         .library(name: "OpenMDict", targets: ["OpenMDict"]),
         .library(name: "OpenMDictKit", targets: ["OpenMDictKit"]),
         .library(name: "PadReaderCore", targets: ["PadReaderCore"]),
+        .library(name: "PadReaderData", targets: ["PadReaderData"]),
         .library(name: "PadReaderUI", targets: ["PadReaderUI"]),
         .executable(name: "openmdict", targets: ["OpenMDictCLI"]),
         .executable(name: "openmdict-bench", targets: ["OpenMDictBench"])
@@ -26,6 +27,13 @@ let package = Package(
         .target(
             name: "PadReaderCore",
             path: "Sources/PadReaderCore"
+        ),
+
+        // Stores for what the user keeps, on the app's own Core Data stack.
+        .target(
+            name: "PadReaderData",
+            dependencies: ["PadReaderCore"],
+            path: "Sources/PadReaderData"
         ),
 
         // UIKit / WebKit layer.
@@ -76,6 +84,12 @@ let package = Package(
             name: "PadReaderCoreTests",
             dependencies: ["PadReaderCore"],
             path: "Tests/PadReaderCoreTests"
+        ),
+
+        .testTarget(
+            name: "PadReaderDataTests",
+            dependencies: ["PadReaderData"],
+            path: "Tests/PadReaderDataTests"
         ),
 
         .testTarget(

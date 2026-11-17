@@ -19,7 +19,7 @@ struct NeutralityTests {
         "dictionar", "headword", "lemma", "inflect", "pronunciation",
     ]
 
-    static let frameworkTargets = ["PadReaderCore", "PadReaderUI"]
+    static let frameworkTargets = ["PadReaderCore", "PadReaderData", "PadReaderUI"]
 
     static var sourcesRoot: URL {
         // <package>/Tests/PadReaderCoreTests/NeutralityTests.swift
