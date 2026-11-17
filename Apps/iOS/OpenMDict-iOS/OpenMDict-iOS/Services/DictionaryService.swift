@@ -98,8 +98,7 @@ final class DictionaryService: ObservableObject {
     // MARK: Remote-change bookkeeping (see handleRemoteChange)
 
     /// Single-flight guard + "run again when done" flag for handleRemoteChange.
-    private var isHandlingRemoteChange = false
-    private var remoteChangeRerunPending = false
+    private var remoteChangeGate = SingleFlightGate()
 
     /// Last known cloudSyncStatus per dictionary, remembered from every
     /// metadata pass so it is still available after a metadata row vanished.
@@ -122,7 +121,7 @@ final class DictionaryService: ObservableObject {
     /// (dictId, advertised counts). Metadata written by older builds can
     /// advertise files that were never uploaded; this caps the cost until
     /// the origin device re-saves its counts under the current rule.
-    private var resourceReconcileAttempts: [String: Int] = [:]
+    private var resourceReconcileAttempts = AttemptBudget(limit: 3)
 
     /// `true` when setupGroups found no group rows and created the default
     /// group in memory (first launch): the next persistGroups() may then
@@ -135,7 +134,7 @@ final class DictionaryService: ObservableObject {
     /// so remote-change passes retry — with backoff (30 s doubling up to
     /// 30 min) rather than on every pass or never again after a few
     /// transient failures.
-    private var downloadFailures: [String: (count: Int, retryAfter: Date)] = [:]
+    private var downloadFailures = RetryBackoff(base: 30, ceiling: 1800)
 
     /// Presets whose MDX is being replaced right now (see updatePresetFile).
     private var presetFileUpdatesInFlight = Set<String>()
@@ -223,14 +222,13 @@ final class DictionaryService: ObservableObject {
         remoteChangeCancellable = nil
         importCompletedCancellable?.cancel()
         importCompletedCancellable = nil
-        isHandlingRemoteChange = false
-        remoteChangeRerunPending = false
+        remoteChangeGate.reset()
         lastKnownSyncStatus.removeAll()
         pendingRemoteDeletes.removeAll()
         remoteDeleteVerifiedAfter.removeAll()
         loggedUnrecoverable.removeAll()
-        resourceReconcileAttempts.removeAll()
-        downloadFailures.removeAll()
+        resourceReconcileAttempts.reset()
+        downloadFailures.reset()
         collectionBootstrap.reset()
 
         allDictionaries.removeAll()
@@ -413,16 +411,10 @@ final class DictionaryService: ObservableObject {
     /// (including the ones this pass's own saves post) coalesce into one
     /// follow-up pass instead of spawning concurrent passes.
     private func handleRemoteChange() {
-        guard !isHandlingRemoteChange else {
-            remoteChangeRerunPending = true
-            return
-        }
-        isHandlingRemoteChange = true
+        guard remoteChangeGate.begin() else { return }
         Task {
             await processRemoteChange()
-            isHandlingRemoteChange = false
-            if remoteChangeRerunPending {
-                remoteChangeRerunPending = false
+            if remoteChangeGate.finish() {
                 debugLog("☁️ DictionaryService: re-running remote change pass (notifications arrived mid-pass)")
                 handleRemoteChange()
             }
@@ -446,55 +438,66 @@ final class DictionaryService: ObservableObject {
         let missingIds = metadataIds.subtracting(loadedIds)
         for dictId in missingIds {
             let dictDir = storage.dictionaryDirectoryURL(id: dictId)
-            var hasLocalFiles = FileManager.default.fileExists(atPath: dictDir.path)
-            if hasLocalFiles && !storage.hasCompleteDictionary(id: dictId) {
-                // A folder without a manifest or MDX (an import killed half
-                // way) would count as "installed" forever and block the
-                // download. Remove it once it is clearly abandoned.
-                if storage.isAbandonedIncompleteFolder(id: dictId) {
-                    debugLog("🧹 Removing an incomplete folder for \(dictId.prefix(16)) so it can be downloaded")
-                    try? FileManager.default.removeItem(at: dictDir)
-                    storage.invalidateDictManifestCache(id: dictId)
-                    hasLocalFiles = false
-                } else {
-                    continue
-                }
-            }
-
-            if hasLocalFiles {
+            // What is on this device decides first. Each later predicate is
+            // only evaluated when the earlier ones leave the question open.
+            switch RemoteAddGate.local(
+                folderExists: FileManager.default.fileExists(atPath: dictDir.path),
+                isComplete: storage.hasCompleteDictionary(id: dictId),
+                isAbandoned: storage.isAbandonedIncompleteFolder(id: dictId)
+            ) {
+            case .skip:
+                continue
+            case .loadLocal:
                 // Files exist but MDict not loaded (race on launch, or the
                 // metadata row came back after a mirroring reset).
                 await refreshAfterImport(dictId)
+                continue
+            case .clearLeftoversThenConsiderFetch:
+                // A folder without a manifest or MDX (an import killed half
+                // way) would count as "installed" forever and block the
+                // download. Remove it once it is clearly abandoned.
+                debugLog("🧹 Removing an incomplete folder for \(dictId.prefix(16)) so it can be downloaded")
+                try? FileManager.default.removeItem(at: dictDir)
+                storage.invalidateDictManifestCache(id: dictId)
+            case .considerFetch:
+                break
+            }
+
+            // Check cloudSyncStatus before attempting download.
+            // If the originating device hasn't finished uploading yet
+            // (status == .pending), the CKRecord doesn't exist —
+            // skip to avoid pointless "Record not found" errors.
+            let metadata = allMetadata.first { $0.dictId == dictId }
+            let syncStatus = metadata.flatMap {
+                CloudSyncStatus(rawValue: $0.cloudSyncStatus)
+            } ?? .pending
+
+            switch RemoteAddGate.fetch(
+                isRecoverableFromCloud: syncStatus == .synced,
+                transferInFlight: DictionaryFileSyncService.shared.isDownloading(dictId),
+                backingOff: downloadFailures.isWaiting(dictId, now: Date())
+            ) {
+            case .notUploadedYet:
+                debugLog("☁️ Skipping download for \(dictId.prefix(16)): cloudSyncStatus=\(syncStatus)")
+                continue
+            case .transferInFlight, .backingOff:
+                continue
+            case .fetch:
+                break
+            }
+
+            // Files not on device → download from CloudKit
+            DictMetadataService.shared.markDownloading(dictId)
+            let downloaded = await DictionaryFileSyncService.shared
+                .downloadDictionary(dictId: dictId)
+            DictMetadataService.shared.clearDownloading(dictId)
+            if downloaded {
+                downloadFailures.recordSuccess(dictId)
+                await refreshAfterImport(dictId)
             } else {
-                // Check cloudSyncStatus before attempting download.
-                // If the originating device hasn't finished uploading yet
-                // (status == .pending), the CKRecord doesn't exist —
-                // skip to avoid pointless "Record not found" errors.
-                let metadata = allMetadata.first { $0.dictId == dictId }
-                let syncStatus = metadata.flatMap {
-                    CloudSyncStatus(rawValue: $0.cloudSyncStatus)
-                } ?? .pending
-
-                guard syncStatus == .synced else {
-                    debugLog("☁️ Skipping download for \(dictId.prefix(16)): cloudSyncStatus=\(syncStatus)")
-                    continue
-                }
-                guard !DictionaryFileSyncService.shared.isDownloading(dictId) else { continue }
-                if let failure = downloadFailures[dictId], failure.retryAfter > Date() { continue }
-
-                // Files not on device → download from CloudKit
-                DictMetadataService.shared.markDownloading(dictId)
-                let downloaded = await DictionaryFileSyncService.shared
-                    .downloadDictionary(dictId: dictId)
-                DictMetadataService.shared.clearDownloading(dictId)
-                if downloaded {
-                    downloadFailures.removeValue(forKey: dictId)
-                    await refreshAfterImport(dictId)
-                } else {
-                    let count = (downloadFailures[dictId]?.count ?? 0) + 1
-                    let delay = min(30 * pow(2, Double(count - 1)), 1800)
-                    downloadFailures[dictId] = (count, Date().addingTimeInterval(delay))
-                }
+                // 30 s, doubling per consecutive failure, capped at 30 min;
+                // measured from now, i.e. from when the download gave up.
+                downloadFailures.recordFailure(dictId, now: Date())
             }
         }
 
@@ -522,9 +525,7 @@ final class DictionaryService: ObservableObject {
             // satisfy. Three attempts per process cover a genuine update
             // whose manifest upload is still in flight.
             let memoKey = "\(dictId)|\(advertised.mdd),\(advertised.css),\(advertised.js),\(advertised.fonts)"
-            let attempts = resourceReconcileAttempts[memoKey, default: 0]
-            guard attempts < 3 else { continue }
-            resourceReconcileAttempts[memoKey] = attempts + 1
+            guard resourceReconcileAttempts.spend(memoKey) else { continue }
 
             debugLog("☁️ Remote update detected for \(dictId.prefix(16)): "
                 + "mdd \(local.mdd)→\(advertised.mdd), "
