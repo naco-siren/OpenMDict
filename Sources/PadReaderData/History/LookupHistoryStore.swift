@@ -332,6 +332,7 @@ public final class LookupHistoryStore {
             }
         } catch {
             Self.logger.failure("delete", error)
+            context.rollback()
         }
 
         revision &+= 1

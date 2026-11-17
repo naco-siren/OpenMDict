@@ -152,6 +152,7 @@ public final class BookmarkStore {
             return true
         } catch {
             Self.logger.failure("toggle", error)
+            context.rollback()
             return false
         }
     }
@@ -208,6 +209,7 @@ public final class BookmarkStore {
             revision &+= 1
         } catch {
             Self.logger.failure("delete", error)
+            context.rollback()
         }
     }
 

@@ -236,7 +236,7 @@ public final class CollectionStore {
             reconcileMembers(
                 of: collection.id,
                 incoming: CollectionMembership.merge(
-                    incoming: collection.sourceIDs,
+                    incoming: Self.removingRepeats(collection.sourceIDs),
                     existing: storedMembers.map { string($0, schema.memberSourceIDAttribute) },
                     preserved: preserving
                 ),
@@ -251,6 +251,9 @@ public final class CollectionStore {
             return true
         } catch {
             Self.logger.failure("save", error)
+            // Undo what could not be saved, so it neither shows up in later
+            // reads nor makes every later save on the context fail.
+            context.rollback()
             return false
         }
     }
@@ -288,6 +291,12 @@ public final class CollectionStore {
                 member.setValue(NSNumber(value: Int32(index)), forKey: schema.memberSortOrderAttribute)
             }
         }
+    }
+
+    /// A source is in a collection once: later repeats of an id are dropped.
+    private nonisolated static func removingRepeats(_ ids: [String]) -> [String] {
+        var seen = Set<String>()
+        return ids.filter { seen.insert($0).inserted }
     }
 
     private func string(_ record: NSManagedObject, _ attribute: String) -> String {
