@@ -10,10 +10,32 @@ let package = Package(
     products: [
         .library(name: "OpenMDict", targets: ["OpenMDict"]),
         .library(name: "OpenMDictKit", targets: ["OpenMDictKit"]),
+        .library(name: "PadReaderCore", targets: ["PadReaderCore"]),
+        .library(name: "PadReaderUI", targets: ["PadReaderUI"]),
         .executable(name: "openmdict", targets: ["OpenMDictCLI"]),
         .executable(name: "openmdict-bench", targets: ["OpenMDictBench"])
     ],
     targets: [
+        // ── PadReader framework ────────────────────────────────────────────
+        // Format-neutral building blocks for an offline reference reader:
+        // a library of content sources, keyword lookup, and HTML pages in a
+        // web view. Nothing here may know about any particular content
+        // format or product; `NeutralityTests` enforces the vocabulary.
+
+        // Models, policies and file utilities (Foundation only).
+        .target(
+            name: "PadReaderCore",
+            path: "Sources/PadReaderCore"
+        ),
+
+        // UIKit / WebKit layer.
+        .target(
+            name: "PadReaderUI",
+            dependencies: ["PadReaderCore"],
+            path: "Sources/PadReaderUI"
+        ),
+
+        // ── MDict ───────────────────────────────────────────────────────
         // Core parsing library (platform-agnostic, pure Swift)
         .target(
             name: "OpenMDict",
@@ -50,6 +72,18 @@ let package = Package(
         ),
         
         // Tests
+        .testTarget(
+            name: "PadReaderCoreTests",
+            dependencies: ["PadReaderCore"],
+            path: "Tests/PadReaderCoreTests"
+        ),
+
+        .testTarget(
+            name: "PadReaderUITests",
+            dependencies: ["PadReaderUI"],
+            path: "Tests/PadReaderUITests"
+        ),
+
         .testTarget(
             name: "OpenMDictTests",
             dependencies: ["OpenMDict"],

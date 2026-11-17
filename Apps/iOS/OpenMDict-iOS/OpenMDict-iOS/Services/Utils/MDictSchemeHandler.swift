@@ -8,46 +8,38 @@
 
 import WebKit
 import OpenMDictKit
+import PadReaderCore
+import PadReaderUI
 
-final class MDictSchemeHandler: NSObject, WKURLSchemeHandler {
-    
+/// The `mdict://` scheme as registered with every article web view.
+/// The URL handling itself is `PadReaderUI.WebResourceSchemeHandler`; what is
+/// specific to MDict — where a dictionary's files live — is
+/// `MDictResourceProvider` below.
+enum MDictSchemeHandler {
+
     static let scheme = AppIdentifiers.ResourceScheme.scheme
-    static let shared = MDictSchemeHandler()
-    
-    private override init() {
-        super.init()
+    static let shared = WebResourceSchemeHandler(scheme: scheme, provider: MDictResourceProvider())
+
+    /// Rewrite resource paths in HTML to use mdict:// scheme.
+    /// Delegates to `HTMLResourceRewriter` (shared with Action Extension).
+    static func rewriteResourcePaths(in html: String, dictId: String) -> String {
+        HTMLResourceRewriter.rewriteResourcePaths(in: html, dictId: dictId)
     }
-    
-    // MARK: - WKURLSchemeHandler
-    
-    func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
-        guard let url = urlSchemeTask.request.url,
-              url.scheme == Self.scheme else {
-            urlSchemeTask.didFailWithError(URLError(.badURL))
-            return
-        }
-        
-        // Parse URL: mdict://dictId/path/to/resource
-        // host = dictId, path = /path/to/resource
-        guard let dictId = url.host, !dictId.isEmpty else {
-            print("⚠️ MDictSchemeHandler: Missing dictId in URL: \(url)")
-            urlSchemeTask.didFailWithError(URLError(.badURL))
-            return
-        }
-        
-        let resourcePath = url.path  // e.g., "/1.png" or "/css/style.css"
-        
+}
+
+/// Resolves `mdict://dictId/path/to/resource` to the dictionary's data.
+final class MDictResourceProvider: WebResourceProvider {
+
+    func resource(sourceID dictId: String, path filename: String) -> WebResourceResponse? {
         // Get dictionary from service
         guard let dict = DictionaryService.shared.dict(id: dictId) else {
             print("⚠️ MDictSchemeHandler: Dictionary not found: \(dictId)")
-            urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
-            return
+            return nil
         }
-        
+
         // Load resource - try multiple sources in order
         // All dictionaries live in Library/Dictionaries/{sha256}/ (no bundled/imported distinction)
         var resourceData: Data?
-        let filename = String(resourcePath.dropFirst()) // Remove leading /
         let fileExtension = (filename as NSString).pathExtension.lowercased()
         // Loose files in the dict's css/ js/ fonts/ storage dirs OVERRIDE the
         // MDD-embedded copy.  This matches the GoldenDict / Eudic(欧路)
@@ -67,9 +59,9 @@ final class MDictSchemeHandler: NSObject, WKURLSchemeHandler {
         // 1. Try MDD with multiple path variations
         if resourceData == nil {
             let pathsToTry = [
-                resourcePath,                           // /1.png
-                String(resourcePath.dropFirst()),       // 1.png (without leading /)
-                "\\" + String(resourcePath.dropFirst()) // \1.png (MDD format)
+                "/" + filename,   // /1.png
+                filename,         // 1.png (without leading /)
+                "\\" + filename   // \1.png (MDD format)
             ]
 
             for path in pathsToTry {
@@ -92,11 +84,10 @@ final class MDictSchemeHandler: NSObject, WKURLSchemeHandler {
                 }
             }
         }
-        
+
         guard var data = resourceData else {
-            print("⚠️ MDictSchemeHandler: Resource not found: \(resourcePath) in \(dictId)")
-            urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
-            return
+            print("⚠️ MDictSchemeHandler: Resource not found: /\(filename) in \(dictId)")
+            return nil
         }
 
         // For CSS, rewrite any `url(file://...)` font / image references inside
@@ -111,24 +102,7 @@ final class MDictSchemeHandler: NSObject, WKURLSchemeHandler {
             }
         }
 
-        // Determine MIME type
-        let mimeType = Self.mimeType(for: resourcePath)
-
-        // Create response
-        let response = URLResponse(
-            url: url,
-            mimeType: mimeType,
-            expectedContentLength: data.count,
-            textEncodingName: mimeType.hasPrefix("text/") ? "utf-8" : nil
-        )
-
-        urlSchemeTask.didReceive(response)
-        urlSchemeTask.didReceive(data)
-        urlSchemeTask.didFinish()
-    }
-    
-    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {
-        // Nothing to cancel - we complete synchronously
+        return WebResourceResponse(data: data)
     }
 
     // MARK: - Loose CSS/JS/Font Override
@@ -158,64 +132,14 @@ final class MDictSchemeHandler: NSObject, WKURLSchemeHandler {
             return nil
         }
 
-        // Exact match
-        let exactURL = dirURL.appendingPathComponent(filename)
-        if FileManager.default.fileExists(atPath: exactURL.path),
-           let data = try? Data(contentsOf: exactURL, options: options) {
+        guard let match = DirectoryFileLookup.read(filename, in: dirURL, options: options) else {
+            return nil
+        }
+        if match.isExact {
             print("📄 MDictSchemeHandler: Loaded from storage [\(fileExtension)]: \(filename)")
-            return data
+        } else {
+            print("📄 MDictSchemeHandler: Loaded from storage (case-insensitive) [\(fileExtension)]: \(match.fileName)")
         }
-
-        // Case-insensitive match
-        if let contents = try? FileManager.default.contentsOfDirectory(at: dirURL, includingPropertiesForKeys: nil) {
-            let lowercasedFilename = filename.lowercased()
-            for fileURL in contents where fileURL.lastPathComponent.lowercased() == lowercasedFilename {
-                if let data = try? Data(contentsOf: fileURL, options: options) {
-                    print("📄 MDictSchemeHandler: Loaded from storage (case-insensitive) [\(fileExtension)]: \(fileURL.lastPathComponent)")
-                    return data
-                }
-            }
-        }
-
-        return nil
-    }
-
-    // MARK: - MIME Type Detection
-    
-    private static func mimeType(for path: String) -> String {
-        let ext = (path as NSString).pathExtension.lowercased()
-        switch ext {
-        case "css":  return "text/css"
-        case "js":   return "application/javascript"
-        case "html", "htm": return "text/html"
-        case "png":  return "image/png"
-        case "jpg", "jpeg": return "image/jpeg"
-        case "gif":  return "image/gif"
-        case "svg":  return "image/svg+xml"
-        case "webp": return "image/webp"
-        case "ico":  return "image/x-icon"
-        case "mp3":  return "audio/mpeg"
-        case "wav":  return "audio/wav"
-        case "ogg":  return "audio/ogg"
-        case "spx":  return "audio/x-speex"
-        case "ttf":  return "font/ttf"
-        case "otf":  return "font/otf"
-        case "woff": return "font/woff"
-        case "woff2": return "font/woff2"
-        case "json": return "application/json"
-        case "xml":  return "application/xml"
-        default:     return "application/octet-stream"
-        }
-    }
-}
-
-// MARK: - HTML Resource Path Rewriting
-
-extension MDictSchemeHandler {
-
-    /// Rewrite resource paths in HTML to use mdict:// scheme.
-    /// Delegates to `HTMLResourceRewriter` (shared with Action Extension).
-    static func rewriteResourcePaths(in html: String, dictId: String) -> String {
-        HTMLResourceRewriter.rewriteResourcePaths(in: html, dictId: dictId)
+        return match.data
     }
 }

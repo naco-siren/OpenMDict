@@ -20,6 +20,7 @@ import UIKit
 import WebKit
 import CoreData
 import OpenMDict
+import PadReaderUI
 
 // MARK: - ArticleResult
 
@@ -225,7 +226,7 @@ class ActionViewController: UIViewController {
             )
             // Same-origin base URL so `@font-face` fonts load from
             // mdict://<dictId> without being blocked as cross-origin.
-            let baseURL = URL(string: "\(ActionExtensionSchemeHandler.scheme)://\(result.dictId)/")
+            let baseURL = URL(string: "\(ActionExtensionResourceProvider.scheme)://\(result.dictId)/")
             page.loadHTMLContent(renderedHTML, baseURL: baseURL)
         }
     }
@@ -1055,11 +1056,14 @@ class ActionViewController: UIViewController {
         // MDD resources are pre-extracted to Caches/MDD/ during scan; scheme handler serves from disk.
         let config = WKWebViewConfiguration()
         config.defaultWebpagePreferences.allowsContentJavaScript = true
-        let handler = ActionExtensionSchemeHandler(
-            dictionariesRoot: Self.dictionariesRoot,
-            mddCacheRoot: MDDResourceExtractor.cacheRootURL
+        let handler = WebResourceSchemeHandler(
+            scheme: ActionExtensionResourceProvider.scheme,
+            provider: ActionExtensionResourceProvider(
+                dictionariesRoot: Self.dictionariesRoot,
+                mddCacheRoot: MDDResourceExtractor.cacheRootURL
+            )
         )
-        config.setURLSchemeHandler(handler, forURLScheme: ActionExtensionSchemeHandler.scheme)
+        config.setURLSchemeHandler(handler, forURLScheme: handler.scheme)
         self.webViewConfiguration = config
 
         // Scroll View (paging) — from safe area top (headers are per-page now)
@@ -1267,7 +1271,7 @@ class ActionViewController: UIViewController {
         )
         // Same-origin base URL so `@font-face` fonts load from mdict://<dictId>
         // without being blocked as cross-origin.
-        let baseURL = URL(string: "\(ActionExtensionSchemeHandler.scheme)://\(result.dictId)/")
+        let baseURL = URL(string: "\(ActionExtensionResourceProvider.scheme)://\(result.dictId)/")
         pageView.loadHTMLContent(renderedHTML, baseURL: baseURL)
     }
 

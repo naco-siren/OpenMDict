@@ -1,6 +1,6 @@
 import Testing
 import Foundation
-@testable import OpenMDictKit
+@testable import PadReaderCore
 
 @Suite
 struct RemoteDeletePolicyTests {
@@ -8,7 +8,7 @@ struct RemoteDeletePolicyTests {
     static let t0 = Date(timeIntervalSince1970: 1_759_900_000)
     static func at(_ seconds: TimeInterval) -> Date { t0.addingTimeInterval(seconds) }
 
-    static let eleven: Set<String> = Set((1...11).map { "dict-\($0)" })
+    static let eleven: Set<String> = Set((1...11).map { "source-\($0)" })
 
     /// 2026-10-08 iPad mini 4: every metadata row vanished while the
     /// mirroring delegate was resetting. Nothing may be nominated.
@@ -48,7 +48,7 @@ struct RemoteDeletePolicyTests {
         #expect(e.pending.count == 11)
     }
 
-    @Test("Never-uploaded dictionaries are unrecoverable and never candidates")
+    @Test("Never-uploaded sources are unrecoverable and never candidates")
     func unrecoverableNeverNominated() {
         let e = RemoteDeletePolicy.evaluate(
             loadedIds: ["imported", "kjv"],
@@ -125,7 +125,7 @@ struct RemoteDeletePolicyTests {
         #expect(e == RemoteDeleteEvaluation())
     }
 
-    @Test("A genuine remote delete of one dictionary is nominated while the others stay untouched")
+    @Test("A genuine remote delete of one source is nominated while the others stay untouched")
     func singleRemoteDelete() {
         let e = RemoteDeletePolicy.evaluate(
             loadedIds: ["a", "b", "c"], metadataIds: ["a", "c"], previousPending: [:],

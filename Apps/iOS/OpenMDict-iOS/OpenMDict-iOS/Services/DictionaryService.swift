@@ -17,6 +17,7 @@ import Foundation
 import Combine
 import os
 import OpenMDictKit
+import PadReaderCore
 
 /// iOS app-level signposter for dictionary bulk-load performance.
 /// Shares the same subsystem as the core lib's `mdictPerfSignposter` so

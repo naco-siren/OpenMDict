@@ -1,42 +1,42 @@
 //
 //  RemoteDeletePolicy.swift
-//  OpenMDictKit
+//  PadReaderCore
 //
-//  Decides what a dictionary whose CloudKit-mirrored metadata row has
+//  Decides what a content source whose CloudKit-mirrored metadata row has
 //  disappeared means, WITHOUT ever treating the absence of a row as proof
-//  that another device deleted the dictionary.
+//  that another device deleted the source.
 //
 //  Why: `NSPersistentCloudKitContainer` can reset its mirror at any time
 //  (expired persistent-history token, expired server change token, zone
 //  deleted, account change). A reset purges every mirrored row locally and
 //  re-imports the zone afterwards. On 2026-10-08 an iPad that had been idle
-//  for three months went through exactly that, and the app — which equated
-//  "row gone" with "remote delete" — removed all eleven dictionaries from
+//  for three months went through exactly that, and an app that equated
+//  "row gone" with "remote delete" removed all eleven of its sources from
 //  disk and then re-downloaded them.
 //
 //  The policy therefore only nominates *candidates* for deletion. The caller
-//  must still confirm each candidate against CloudKit itself (the manifest
-//  record is deleted by a real remote delete, but survives a mirror reset)
-//  before touching any file. Dictionaries that were never uploaded are never
-//  nominated: CloudKit has no copy to recover them from.
+//  must still confirm each candidate against CloudKit itself (a record the
+//  app writes directly is deleted by a real remote delete, but survives a
+//  mirror reset) before touching any file. Sources that were never uploaded
+//  are never nominated: CloudKit has no copy to recover them from.
 //
 
 import Foundation
 
 public struct RemoteDeleteEvaluation: Equatable, Sendable {
-    /// Every loaded dictionary whose metadata row is currently missing,
-    /// with the time the absence was first observed.
+    /// Every loaded source whose metadata row is currently missing, with
+    /// the time the absence was first observed.
     public var pending: [String: Date]
-    /// Missing dictionaries the caller should now verify against CloudKit.
+    /// Missing sources the caller should now verify against CloudKit.
     public var candidates: Set<String>
-    /// Previously pending dictionaries whose row is back. Nothing to do:
-    /// they were never unloaded.
+    /// Previously pending sources whose row is back. Nothing to do: they
+    /// were never unloaded.
     public var reappeared: Set<String>
-    /// Missing dictionaries that CloudKit cannot restore (never uploaded).
+    /// Missing sources that CloudKit cannot restore (never uploaded).
     /// These are never auto-deleted.
     public var unrecoverable: Set<String>
-    /// `true` when every missing dictionary was held back because a
-    /// mirroring reset is in progress.
+    /// `true` when every missing source was held back because a mirroring
+    /// reset is in progress.
     public var heldForReset: Bool
 
     public init(
@@ -57,18 +57,18 @@ public struct RemoteDeleteEvaluation: Equatable, Sendable {
 public enum RemoteDeletePolicy {
 
     /// - Parameters:
-    ///   - loadedIds: Dictionaries currently loaded in memory.
-    ///   - metadataIds: Dictionaries that currently have a metadata row.
+    ///   - loadedIds: Sources currently loaded in memory.
+    ///   - metadataIds: Sources that currently have a metadata row.
     ///   - previousPending: The `pending` map returned by the previous call.
-    ///   - recoverableFromCloud: Dictionaries whose last known sync status
-    ///     said their files are in CloudKit (`.synced`).
+    ///   - recoverableFromCloud: Sources whose last known sync status said
+    ///     their files are in CloudKit.
     ///   - lastSuccessfulImportEnd: End time of the most recent successful
     ///     CloudKit import, if any was observed in this process.
     ///   - resetSuspected: A mirroring reset has been detected and no
     ///     successful import has completed since.
-    ///   - lastVerifiedAfter: Per dictionary, the import end time that was
+    ///   - lastVerifiedAfter: Per source, the import end time that was
     ///     current when the caller last verified it against CloudKit. A
-    ///     dictionary is only re-verified once a newer import has completed.
+    ///     source is only re-verified once a newer import has completed.
     ///   - now: Current time (injected for tests).
     public static func evaluate(
         loadedIds: Set<String>,

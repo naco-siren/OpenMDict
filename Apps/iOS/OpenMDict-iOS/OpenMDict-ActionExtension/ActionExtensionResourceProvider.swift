@@ -1,17 +1,18 @@
 //
-//  ActionExtensionSchemeHandler.swift
+//  ActionExtensionResourceProvider.swift
 //  OpenMDict-ActionExtension
 //
-//  Lightweight WKURLSchemeHandler for the Action Extension.
+//  Resolves `mdict://dictId/path/to/resource` for the Action Extension's
+//  web views (the URL handling is `PadReaderUI.WebResourceSchemeHandler`).
 //  Serves resources from disk: dictionary directory, MDD cache, and css/js subdirs.
 //  MDD resources are pre-extracted by MDDResourceExtractor during the scan loop.
 //
-//  URL format: mdict://dictId/path/to/resource
-//
 
-import WebKit
+import Foundation
+import PadReaderCore
+import PadReaderUI
 
-final class ActionExtensionSchemeHandler: NSObject, WKURLSchemeHandler {
+final class ActionExtensionResourceProvider: WebResourceProvider {
 
     nonisolated static let scheme = AppIdentifiers.ResourceScheme.scheme
 
@@ -24,28 +25,13 @@ final class ActionExtensionSchemeHandler: NSObject, WKURLSchemeHandler {
     init(dictionariesRoot: URL, mddCacheRoot: URL) {
         self.dictionariesRoot = dictionariesRoot
         self.mddCacheRoot = mddCacheRoot
-        super.init()
     }
 
-    // MARK: - WKURLSchemeHandler
+    // MARK: - WebResourceProvider
 
-    nonisolated func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
-        guard let url = urlSchemeTask.request.url,
-              url.scheme == Self.scheme else {
-            urlSchemeTask.didFailWithError(URLError(.badURL))
-            return
-        }
-
-        guard let dictId = url.host, !dictId.isEmpty else {
-            urlSchemeTask.didFailWithError(URLError(.badURL))
-            return
-        }
-
-        let resourcePath = url.path  // e.g., "/1.png" or "/css/style.css"
-
+    func resource(sourceID dictId: String, path filename: String) -> WebResourceResponse? {
         // Load resource data
         var resourceData: Data?
-        let filename = String(resourcePath.dropFirst()) // Remove leading /
         let fileExtension = (filename as NSString).pathExtension.lowercased()
         let isLooseOverridable = AppIdentifiers.ResourceExtension.looseOverridable.contains(fileExtension)
 
@@ -54,7 +40,7 @@ final class ActionExtensionSchemeHandler: NSObject, WKURLSchemeHandler {
         //    GoldenDict/Eudic(欧路) convention where a dictionary ships loose
         //    .css/.js/.ttf to patch resources baked into the MDD without
         //    repacking it (fonts are *only* ever shipped loose).  Kept in sync
-        //    with the main app's MDictSchemeHandler.
+        //    with the main app's MDictResourceProvider.
         if isLooseOverridable {
             resourceData = loadFromLooseSubdir(dictId: dictId, filename: filename, fileExtension: fileExtension)
             if resourceData != nil {
@@ -90,14 +76,13 @@ final class ActionExtensionSchemeHandler: NSObject, WKURLSchemeHandler {
 
         guard var data = resourceData else {
             print("🌐 scheme[\(dictId)] MISS all tiers: '\(filename)'")
-            urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
-            return
+            return nil
         }
 
         // For CSS, rewrite any `url(file://...)` font / image references
         // inside the file (e.g. `@font-face` directives) so they
         // route through this same mdict:// scheme handler.  See the main
-        // app's MDictSchemeHandler for the matching write of this rewrite.
+        // app's MDictResourceProvider for the matching write of this rewrite.
         if fileExtension == "css", let cssText = String(data: data, encoding: .utf8) {
             let rewritten = HTMLResourceRewriter.rewriteResourcePathsInCSS(cssText, dictId: dictId)
             if let rewrittenData = rewritten.data(using: .utf8) {
@@ -105,23 +90,7 @@ final class ActionExtensionSchemeHandler: NSObject, WKURLSchemeHandler {
             }
         }
 
-        // Determine MIME type
-        let mimeType = Self.mimeType(for: resourcePath)
-
-        let response = URLResponse(
-            url: url,
-            mimeType: mimeType,
-            expectedContentLength: data.count,
-            textEncodingName: mimeType.hasPrefix("text/") ? "utf-8" : nil
-        )
-
-        urlSchemeTask.didReceive(response)
-        urlSchemeTask.didReceive(data)
-        urlSchemeTask.didFinish()
-    }
-
-    nonisolated func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {
-        // Nothing to cancel — we complete synchronously
+        return WebResourceResponse(data: data)
     }
 
     // MARK: - Loose CSS/JS Override
@@ -133,7 +102,7 @@ final class ActionExtensionSchemeHandler: NSObject, WKURLSchemeHandler {
     ///
     /// Fonts are memory-mapped (`.mappedIfSafe`) — large, read-only, so they
     /// stay file-backed clean pages off the dirty footprint.
-    private nonisolated func loadFromLooseSubdir(dictId: String, filename: String, fileExtension: String) -> Data? {
+    private func loadFromLooseSubdir(dictId: String, filename: String, fileExtension: String) -> Data? {
         let dictDir = dictionariesRoot.appendingPathComponent(dictId)
         let dirURL: URL
         let options: Data.ReadingOptions
@@ -147,51 +116,6 @@ final class ActionExtensionSchemeHandler: NSObject, WKURLSchemeHandler {
             return nil
         }
 
-        // Exact match
-        let exactURL = dirURL.appendingPathComponent(filename)
-        if FileManager.default.fileExists(atPath: exactURL.path),
-           let data = try? Data(contentsOf: exactURL, options: options) {
-            return data
-        }
-
-        // Case-insensitive fallback
-        if let contents = try? FileManager.default.contentsOfDirectory(at: dirURL, includingPropertiesForKeys: nil) {
-            let lowercased = filename.lowercased()
-            for fileURL in contents where fileURL.lastPathComponent.lowercased() == lowercased {
-                if let data = try? Data(contentsOf: fileURL, options: options) {
-                    return data
-                }
-            }
-        }
-
-        return nil
-    }
-
-    // MARK: - MIME Type Detection
-
-    private nonisolated static func mimeType(for path: String) -> String {
-        let ext = (path as NSString).pathExtension.lowercased()
-        switch ext {
-        case "css":  return "text/css"
-        case "js":   return "application/javascript"
-        case "html", "htm": return "text/html"
-        case "png":  return "image/png"
-        case "jpg", "jpeg": return "image/jpeg"
-        case "gif":  return "image/gif"
-        case "svg":  return "image/svg+xml"
-        case "webp": return "image/webp"
-        case "ico":  return "image/x-icon"
-        case "mp3":  return "audio/mpeg"
-        case "wav":  return "audio/wav"
-        case "ogg":  return "audio/ogg"
-        case "spx":  return "audio/x-speex"
-        case "ttf":  return "font/ttf"
-        case "otf":  return "font/otf"
-        case "woff": return "font/woff"
-        case "woff2": return "font/woff2"
-        case "json": return "application/json"
-        case "xml":  return "application/xml"
-        default:     return "application/octet-stream"
-        }
+        return DirectoryFileLookup.read(filename, in: dirURL, options: options)?.data
     }
 }
