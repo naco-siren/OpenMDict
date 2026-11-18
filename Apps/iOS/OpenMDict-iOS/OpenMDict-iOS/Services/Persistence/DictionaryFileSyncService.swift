@@ -41,6 +41,7 @@ import Combine
 import CoreData
 import Foundation
 import OpenMDictKit
+import PadReaderCore
 
 // MARK: - Sync Status Enum
 
@@ -630,6 +631,15 @@ final class DictionaryFileSyncService {
 
     // MARK: - Fetch Remote Manifest
 
+    /// Whether a manifest fetched from CloudKit can be used for `dictId`:
+    /// it carries that id, and every file name in it names a file directly
+    /// inside the folder it will be written to. The uploader publishes a
+    /// subset of its own local manifest, which always is; anything else is
+    /// treated as a failed fetch.
+    private nonisolated static func isWellFormed(_ manifest: DictManifest, for dictId: String) -> Bool {
+        manifest.isConfined(toID: dictId, isUsableFileName: SourcePathRules.isUsableFileName)
+    }
+
     /// Fetch the manifest CKRecord from CloudKit and decode it as DictManifest.
     func fetchRemoteManifest(dictId: String) async -> DictManifest? {
         let name = manifestRecordName(dictId: dictId)
@@ -653,7 +663,12 @@ final class DictionaryFileSyncService {
             let data = try Data(contentsOf: assetURL)
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
-            return try decoder.decode(DictManifest.self, from: data)
+            let manifest = try decoder.decode(DictManifest.self, from: data)
+            guard Self.isWellFormed(manifest, for: dictId) else {
+                debugLog("❌ Manifest for \(dictId.prefix(16)) rejected: foreign id or a file name that leaves the folder")
+                return nil
+            }
+            return manifest
         } catch {
             debugLog("❌ Manifest decode failed for \(dictId.prefix(16)): \(error)")
             return nil
@@ -678,6 +693,10 @@ final class DictionaryFileSyncService {
         do {
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
+            // Not checked with `isWellFormed`: the only caller derives
+            // CloudKit record names from it to delete them, never a path,
+            // and refusing a malformed manifest here would leave its
+            // records in CloudKit for good.
             return .success(try decoder.decode(DictManifest.self, from: Data(contentsOf: url)))
         } catch {
             return .failure(error)

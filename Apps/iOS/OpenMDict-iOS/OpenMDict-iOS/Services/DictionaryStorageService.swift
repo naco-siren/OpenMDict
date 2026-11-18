@@ -354,8 +354,16 @@ final class DictionaryStorageService {
     /// Cache of loaded dict manifests (avoid repeated disk reads)
     private var dictManifestCache: [String: DictManifest] = [:]
     
+    /// Dictionaries whose manifest.json exists and decodes but names an MDX
+    /// outside its folder, so it is not used. Such a folder is not the
+    /// leftovers of an interrupted import and must not be removed as one.
+    private var refusedManifestIds: Set<String> = []
+
     /// Load dict manifest for a specific dictionary
-    /// - Returns: The dict manifest, or nil if not found (legacy dictionary)
+    /// - Returns: The manifest as it applies to the folder `id` (the
+    ///   folder's id, without resource entries whose name could leave the
+    ///   folder), or nil when there is none (legacy dictionary), it cannot
+    ///   be decoded, or its MDX name could leave the folder.
     func loadDictManifest(id: String) -> DictManifest? {
         // Check cache first
         if let cached = dictManifestCache[id] {
@@ -372,7 +380,21 @@ final class DictionaryStorageService {
             let data = try Data(contentsOf: url)
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
-            let dictManifest = try decoder.decode(DictManifest.self, from: data)
+            let decoded = try decoder.decode(DictManifest.self, from: data)
+            // The file may have been written from another device's copy:
+            // the folder, not the file, says which dictionary this is, and
+            // every name in it must stay inside the folder.
+            guard let dictManifest = decoded.confined(
+                toID: id, isUsableFileName: SourcePathRules.isUsableFileName
+            ) else {
+                print("❌ Dict manifest for \(id.prefix(8))... names an MDX outside its folder")
+                refusedManifestIds.insert(id)
+                return nil
+            }
+            refusedManifestIds.remove(id)
+            if dictManifest != decoded {
+                print("⚠️ Dict manifest for \(id.prefix(8))... had a foreign id or unusable file names — ignored those")
+            }
             dictManifestCache[id] = dictManifest
             print("📄 Loaded dict manifest for \(id.prefix(8))...")
             return dictManifest
@@ -388,6 +410,11 @@ final class DictionaryStorageService {
     ///   only concern this device's copy, such as a preset's MDX updated in
     ///   place.
     func saveDictManifest(_ dictManifest: DictManifest, syncCountsToMetadata: Bool = true) throws {
+        // The id becomes a folder name: never write under one that could
+        // name the library root or a path out of it.
+        guard SourcePathRules.isUsableSourceID(dictManifest.id) else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
         let url = dictManifestURL(id: dictManifest.id)
         
         let encoder = JSONEncoder()
@@ -419,7 +446,9 @@ final class DictionaryStorageService {
     func isAbandonedIncompleteFolder(id: String) -> Bool {
         let dir = dictionaryDirectoryURL(id: id)
         return SourceFolderState.isAbandoned(
-            isComplete: hasCompleteDictionary(id: id),
+            // A folder whose manifest was refused holds a whole dictionary
+            // this build will not open; it is kept, not cleaned up.
+            isComplete: hasCompleteDictionary(id: id) || refusedManifestIds.contains(id),
             lastModified: (try? FileManager.default.attributesOfItem(atPath: dir.path))?[.modificationDate] as? Date,
             now: Date(),
             threshold: 600
