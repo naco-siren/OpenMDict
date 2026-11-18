@@ -16,6 +16,7 @@
 
 import UIKit
 import OpenMDict
+import PadReaderUI
 import WebKit
 
 // MARK: - ArticlePageView
@@ -578,13 +579,7 @@ class ArticlePageView: UIView {
         // (middle-dot keywords showed up in the DOM as `Â·` instead
         // of `·`, breaking cross-ref lookup).  The explicit-encoding load
         // API tells WebKit unambiguously to decode as UTF-8.
-        let data = html.data(using: .utf8) ?? Data()
-        webView.load(
-            data,
-            mimeType: "text/html",
-            characterEncodingName: "utf-8",
-            baseURL: baseURL ?? URL(string: "about:blank")!
-        )
+        webView.loadPage(html: html, baseURL: baseURL)
     }
 
     /// Scroll to an in-page anchor id (set from an `entry://word#anchor`
@@ -837,50 +832,57 @@ class ArticlePageView: UIView {
 // MARK: - WKNavigationDelegate
 
 extension ArticlePageView: WKNavigationDelegate {
+
+    /// Which navigations the article web view allows, hands to the app, or
+    /// leaves unhandled (and so refused).
+    private static let linkPolicy = PageLinkPolicy(
+        interceptedSchemes: ["entry", "sound"],
+        resourceScheme: AppIdentifiers.ResourceScheme.scheme
+    )
+
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else {
             decisionHandler(.allow)
             return
         }
 
-        let scheme = url.scheme?.lowercased() ?? ""
+        let decision = Self.linkPolicy.decide(
+            scheme: url.scheme,
+            isOtherNavigation: navigationAction.navigationType == .other,
+            hasFragment: url.fragment != nil,
+            host: url.host,
+            documentHost: webView.url?.host
+        )
 
-        switch scheme {
-        case "entry":
-            // Always parse via absoluteString + UTF-8 percent-decode — see
-            // `parseEntryNavigation` for the iOS `URL.host` Latin-1 mojibake
-            // gotcha.  HTML-side UTF-8 enforcement happens in
-            // `loadHTMLContent` (explicit characterEncodingName:"utf-8");
-            // both fixes together fix the `entry://bank · n.` round-trip.
-            let (targetWord, fragment) = Self.parseEntryNavigation(url)
-            if !targetWord.isEmpty {
-                onEntryLinkTapped?(targetWord, fragment)
+        switch decision {
+        case .intercept(let scheme):
+            if scheme == "entry" {
+                // Always parse via absoluteString + UTF-8 percent-decode — see
+                // `parseEntryNavigation` for the iOS `URL.host` Latin-1 mojibake
+                // gotcha.  HTML-side UTF-8 enforcement happens in
+                // `loadHTMLContent` (explicit characterEncodingName:"utf-8");
+                // both fixes together fix the `entry://bank · n.` round-trip.
+                let (targetWord, fragment) = Self.parseEntryNavigation(url)
+                if !targetWord.isEmpty {
+                    onEntryLinkTapped?(targetWord, fragment)
+                }
+            } else {
+                // "sound" — the only other intercepted scheme.
+                onSoundLinkTapped?(url)
             }
             decisionHandler(.cancel)
 
-        case "sound":
-            onSoundLinkTapped?(url)
-            decisionHandler(.cancel)
-
-        case "about":
+        case .allow:
+            // about:, loads the web view starts itself, and same-document
+            // in-page anchor jumps (e.g. <a href="#sense2">). The article
+            // loads under an `mdict://<dictId>/` base URL (so `@font-face`
+            // fonts are same-origin), which makes such relative links
+            // resolve to the mdict scheme instead of about:blank. Allow
+            // them so WebKit scrolls within the page.
             decisionHandler(.allow)
 
-        default:
-            if navigationAction.navigationType == .other {
-                decisionHandler(.allow)
-            } else if scheme == AppIdentifiers.ResourceScheme.scheme,
-                      url.fragment != nil,
-                      url.host == webView.url?.host {
-                // Same-document in-page anchor jump (e.g. <a href="#sense2">).
-                // The article now loads under an `mdict://<dictId>/` base URL
-                // (so `@font-face` fonts are same-origin), which makes such
-                // relative links resolve to the mdict scheme instead of
-                // about:blank. Allow them so WebKit scrolls within the page
-                // rather than cancelling the navigation.
-                decisionHandler(.allow)
-            } else {
-                decisionHandler(.cancel)
-            }
+        case .unhandled:
+            decisionHandler(.cancel)
         }
     }
 

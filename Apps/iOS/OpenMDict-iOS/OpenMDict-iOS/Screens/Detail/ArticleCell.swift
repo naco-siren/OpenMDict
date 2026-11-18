@@ -7,6 +7,7 @@
 //  WKNavigationDelegate, drag, and jump search are handled by ArticlePageView.
 //
 
+import PadReaderUI
 import UIKit
 import WebKit
 
@@ -36,12 +37,8 @@ class ArticleCell: UICollectionViewCell {
 
     // MARK: - Shared WKWebViewConfiguration
 
-    private static let sharedWebViewConfiguration: WKWebViewConfiguration = {
-        let config = WKWebViewConfiguration()
-        config.dataDetectorTypes = []
-        config.setURLSchemeHandler(MDictSchemeHandler.shared, forURLScheme: MDictSchemeHandler.scheme)
-        return config
-    }()
+    private static let sharedWebViewConfiguration: WKWebViewConfiguration =
+        MDictSchemeHandler.shared.makeConfiguration()
 
     // MARK: - Init
 

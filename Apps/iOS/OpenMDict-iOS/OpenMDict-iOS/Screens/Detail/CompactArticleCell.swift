@@ -16,6 +16,7 @@
 //  Recycling caps the live cell/WKWebView working set to the visible window.
 //
 
+import PadReaderUI
 import UIKit
 import WebKit
 
@@ -31,12 +32,8 @@ final class CompactArticleCell: UICollectionViewCell {
 
     // MARK: - Shared WKWebViewConfiguration
 
-    private static let sharedWebViewConfiguration: WKWebViewConfiguration = {
-        let config = WKWebViewConfiguration()
-        config.dataDetectorTypes = []
-        config.setURLSchemeHandler(MDictSchemeHandler.shared, forURLScheme: MDictSchemeHandler.scheme)
-        return config
-    }()
+    private static let sharedWebViewConfiguration: WKWebViewConfiguration =
+        MDictSchemeHandler.shared.makeConfiguration()
 
     // MARK: - Init
 
