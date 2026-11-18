@@ -135,7 +135,7 @@ public final class WebResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     /// Whether a decoded path has a ".." component. Dots inside a name
     /// ("a..b.png", "...hidden") are not components and do not count.
     nonisolated static func containsParentDirectoryComponent(_ path: String) -> Bool {
-        path.split(separator: "/", omittingEmptySubsequences: true).contains("..")
+        SourcePathRules.hasParentLevel(path)
     }
 
     public func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {

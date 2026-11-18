@@ -37,7 +37,7 @@ public enum DirectoryFileLookup {
         in directory: URL,
         options: Data.ReadingOptions = []
     ) -> Match? {
-        guard !fileName.split(separator: "/").contains("..") else { return nil }
+        guard !SourcePathRules.hasParentLevel(fileName) else { return nil }
 
         let fileManager = FileManager.default
 
