@@ -20,6 +20,7 @@ import UIKit
 import WebKit
 import CoreData
 import OpenMDict
+import PadReaderCore
 import PadReaderUI
 
 // MARK: - ArticleResult
@@ -815,6 +816,9 @@ class ActionViewController: UIViewController {
                     return []
                 }
             }
+            // Rows are synced from other devices and each id names a folder:
+            // leave out any that could not name a dictionary's folder.
+            .filter { SourcePathRules.isUsableSourceID($0.dictId) }
 
             guard !records.isEmpty else {
                 await MainActor.run { self.showNoDictionaries() }

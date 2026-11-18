@@ -30,6 +30,9 @@ final class ActionExtensionResourceProvider: WebResourceProvider {
     // MARK: - WebResourceProvider
 
     func resource(sourceID dictId: String, path filename: String) -> WebResourceResponse? {
+        // The id is the host of a URL written by page content; it must name
+        // a dictionary's folder, not the library root or a path out of it.
+        guard SourcePathRules.isUsableSourceID(dictId) else { return nil }
         // Load resource data
         var resourceData: Data?
         let fileExtension = (filename as NSString).pathExtension.lowercased()

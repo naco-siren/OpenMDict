@@ -77,8 +77,16 @@ extension SourceMetadataStore {
     // MARK: - Read
 
     /// Load all dictionary metadata records, ordered by importedAt ascending.
+    ///
+    /// Rows arrive from other devices through CloudKit, and a row's id
+    /// names a folder on disk. A row whose id cannot name a dictionary's
+    /// folder (empty, "..", containing "/", …) is left out: with such an id
+    /// "the dictionary's folder" would be the library root or something
+    /// outside it, and code that removes or fills that folder must never
+    /// see it.
     func loadAll() -> [DictMetadata] {
         records().compactMap { ($0 as? DictionaryMetadataRecord)?.toDTO() }
+            .filter { SourcePathRules.isUsableSourceID($0.dictId) }
     }
 
     /// Find a single record by dictId.

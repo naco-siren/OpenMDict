@@ -428,6 +428,9 @@ final class DictionaryService: ObservableObject {
         // Metadata records whose dictionary files aren't loaded yet.
         let missingIds = metadataIds.subtracting(loadedIds)
         for dictId in missingIds {
+            // `loadAll()` already leaves such rows out; checked again here
+            // because this loop removes the folder the id names.
+            guard SourcePathRules.isUsableSourceID(dictId) else { continue }
             let dictDir = storage.dictionaryDirectoryURL(id: dictId)
             // What is on this device decides first. Each later predicate is
             // only evaluated when the earlier ones leave the question open.
