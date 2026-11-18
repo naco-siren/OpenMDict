@@ -101,7 +101,30 @@ struct ManifestSyncRulesTests {
         #expect(plan.merged.mdd.count == 1)
     }
 
-    @Test("Merged manifest keeps the remote mdx entry and id")
+    @Test("With a local manifest, the merged manifest keeps the local mdx entry and id")
+    func mergedKeepsLocalBase() {
+        let local = DictManifest(
+            id: "local-id",
+            mdx: .init(fileName: "mine.mdx", sizeBytes: 10, importedAt: Date(timeIntervalSince1970: 1)),
+            css: [Self.entry("c.css", hash: "old")]
+        )
+        let remote = DictManifest(
+            id: "remote-id",
+            mdx: .init(fileName: "theirs.mdx", sizeBytes: 99, importedAt: Date(timeIntervalSince1970: 2)),
+            css: [Self.entry("c.css", hash: "new")]
+        )
+        let plan = ManifestSyncRules.merge(local: local, remote: remote)
+        #expect(plan.merged.mdx == local.mdx)
+        #expect(plan.merged.id == "local-id")
+        // The resources still follow the remote.
+        #expect(plan.merged.css == [Self.entry("c.css", hash: "new")])
+        #expect(plan.download.css == [Self.entry("c.css", hash: "new")])
+        // The differing MDX entry and id are not changes in themselves.
+        #expect(plan.delete.isEmpty)
+        #expect(plan.changeCount == 1)
+    }
+
+    @Test("Without a local manifest, the merged manifest keeps the remote mdx entry and id")
     func mergedUsesRemoteBase() {
         let remote = Self.manifest(css: [Self.entry("c.css")])
         let plan = ManifestSyncRules.merge(local: nil, remote: remote)

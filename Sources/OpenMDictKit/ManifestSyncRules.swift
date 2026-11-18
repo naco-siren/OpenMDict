@@ -121,6 +121,8 @@ public enum ManifestSyncRules {
         public var delete: ResourceSet
         /// The manifest to write locally once `download`/`delete` are applied:
         /// the remote syncable entries plus every local non-syncable entry.
+        /// Its id and MDX entry are the local manifest's when there is one,
+        /// otherwise the remote's.
         public var merged: DictManifest
 
         public var changeCount: Int { download.count + delete.count }
@@ -133,6 +135,10 @@ public enum ManifestSyncRules {
     ///   CloudKit assets, so they are neither downloaded nor written locally.
     /// - Local entries above the size cap are never deleted and always survive
     ///   in `merged`, because CloudKit has no copy of them.
+    /// - `merged` keeps the local id and MDX entry when `local` is non-nil:
+    ///   a reconcile never fetches or renames the MDX. With `local == nil`
+    ///   it takes the remote's. A differing MDX entry is not a change: it
+    ///   adds nothing to `download` or `delete`.
     public static func merge(
         local: DictManifest?,
         remote: DictManifest,
@@ -166,7 +172,12 @@ public enum ManifestSyncRules {
         let js = reconcile(local?.js ?? [], remote.js)
         let fonts = reconcile(local?.fonts ?? [], remote.fonts)
 
-        var merged = remote
+        // The MDX is never fetched or renamed by a reconcile, so when a
+        // local manifest exists its MDX entry (and id) describe what is on
+        // this device and stay. Taking the remote entry would, for a device
+        // that stores the same dictionary under another file name, leave a
+        // manifest that names a file this folder does not have.
+        var merged = local.map { DictManifest(id: $0.id, mdx: $0.mdx) } ?? remote
         merged.mdd = mdd.merged
         merged.css = css.merged
         merged.js = js.merged
