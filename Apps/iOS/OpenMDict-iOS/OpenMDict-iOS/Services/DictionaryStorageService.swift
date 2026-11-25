@@ -274,6 +274,11 @@ final class DictionaryStorageService {
             manifestFileName: "manifest.json",
             stagingFolderName: ".downloading"
         )
+        manifestStore = ManifestFileStore(
+            layout: layout,
+            encode: { try DictManifest.makeFileEncoder().encode($0) },
+            decode: { try DictManifest.makeFileDecoder().decode(DictManifest.self, from: $0) }
+        )
     }
 
     // MARK: - Paths
@@ -351,8 +356,9 @@ final class DictionaryStorageService {
 
     // MARK: - Dict Manifest (per-dictionary)
     
-    /// Cache of loaded dict manifests (avoid repeated disk reads)
-    private var dictManifestCache: [String: DictManifest] = [:]
+    /// Reads and writes each dictionary's manifest.json and keeps the
+    /// loaded manifests in memory (avoid repeated disk reads).
+    private var manifestStore: ManifestFileStore<DictManifest>
     
     /// Dictionaries whose manifest.json exists and decodes but names an MDX
     /// outside its folder, so it is not used. Such a folder is not the
@@ -365,42 +371,36 @@ final class DictionaryStorageService {
     ///   folder), or nil when there is none (legacy dictionary), it cannot
     ///   be decoded, or its MDX name could leave the folder.
     func loadDictManifest(id: String) -> DictManifest? {
-        // Check cache first
-        if let cached = dictManifestCache[id] {
-            return cached
+        // The file may have been written from another device's copy:
+        // the folder, not the file, says which dictionary this is, and
+        // every name in it must stay inside the folder.
+        //
+        // This closure must not touch `manifestStore` (nor call anything
+        // that does, such as loadDictManifest): the store is being changed
+        // while the closure runs, and a second access stops the app.
+        let outcome = manifestStore.load(id: id) { decoded in
+            decoded.confined(toID: id, isUsableFileName: SourcePathRules.isUsableFileName)
         }
-        
-        let url = dictManifestURL(id: id)
-        guard FileManager.default.fileExists(atPath: url.path) else {
+        switch outcome {
+        case .cached(let cached):
+            return cached
+        case .missing:
             // Legacy dictionary without dict manifest - this is OK
             return nil
-        }
-        
-        do {
-            let data = try Data(contentsOf: url)
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            let decoded = try decoder.decode(DictManifest.self, from: data)
-            // The file may have been written from another device's copy:
-            // the folder, not the file, says which dictionary this is, and
-            // every name in it must stay inside the folder.
-            guard let dictManifest = decoded.confined(
-                toID: id, isUsableFileName: SourcePathRules.isUsableFileName
-            ) else {
-                print("❌ Dict manifest for \(id.prefix(8))... names an MDX outside its folder")
-                refusedManifestIds.insert(id)
-                return nil
-            }
+        case .unreadable(let error):
+            print("❌ Failed to load dict manifest for \(id.prefix(8))...: \(error)")
+            return nil
+        case .rejected:
+            print("❌ Dict manifest for \(id.prefix(8))... names an MDX outside its folder")
+            refusedManifestIds.insert(id)
+            return nil
+        case .loaded(let dictManifest, let decoded):
             refusedManifestIds.remove(id)
             if dictManifest != decoded {
                 print("⚠️ Dict manifest for \(id.prefix(8))... had a foreign id or unusable file names — ignored those")
             }
-            dictManifestCache[id] = dictManifest
             print("📄 Loaded dict manifest for \(id.prefix(8))...")
             return dictManifest
-        } catch {
-            print("❌ Failed to load dict manifest for \(id.prefix(8))...: \(error)")
-            return nil
         }
     }
     
@@ -415,23 +415,15 @@ final class DictionaryStorageService {
         guard SourcePathRules.isUsableSourceID(dictManifest.id) else {
             throw CocoaError(.fileWriteInvalidFileName)
         }
-        let url = dictManifestURL(id: dictManifest.id)
-        
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        
-        let data = try encoder.encode(dictManifest)
-        try data.write(to: url, options: .atomic)
-        
-        // Update cache
-        dictManifestCache[dictManifest.id] = dictManifest
-        
+        // Encodes, writes the file atomically, then keeps the manifest as
+        // passed. A throw leaves the cached manifest as it was.
+        try manifestStore.save(dictManifest, id: dictManifest.id)
+
         // Sync counts to CoreData metadata
         if syncCountsToMetadata {
             syncDictManifestToMetadata(dictManifest)
         }
-        
+
         print("📄 Saved dict manifest for \(dictManifest.id.prefix(8))...")
     }
     
@@ -617,7 +609,7 @@ final class DictionaryStorageService {
     
     /// Invalidate cached dict manifest (e.g., after external changes)
     func invalidateDictManifestCache(id: String) {
-        dictManifestCache.removeValue(forKey: id)
+        manifestStore.invalidate(id: id)
     }
     
     /// Sync dict manifest resource counts to CoreData metadata.
