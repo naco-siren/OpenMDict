@@ -205,9 +205,7 @@ final class DictionaryFileSyncService {
     /// `ManifestSyncRules`).
     private func cloudManifestFile(for manifest: DictManifest) -> (url: URL, sizeBytes: Int64)? {
         let subset = ManifestSyncRules.syncableSubset(of: manifest)
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let encoder = DictManifest.makeFileEncoder()
         guard let data = try? encoder.encode(subset) else { return nil }
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("cloud-manifest-\(manifest.id).json")
@@ -592,9 +590,7 @@ final class DictionaryFileSyncService {
 
         // 5. Save manifest into staging (last, so a complete staging dir
         //    always has one), then publish atomically.
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let encoder = DictManifest.makeFileEncoder()
         // The same dictionary may have been installed meanwhile on this
         // device (e.g. the same preset picked in the preset list while its
         // iCloud copy was downloading). That copy is complete; keep it.
@@ -661,8 +657,7 @@ final class DictionaryFileSyncService {
 
         do {
             let data = try Data(contentsOf: assetURL)
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
+            let decoder = DictManifest.makeFileDecoder()
             let manifest = try decoder.decode(DictManifest.self, from: data)
             guard Self.isWellFormed(manifest, for: dictId) else {
                 debugLog("❌ Manifest for \(dictId.prefix(16)) rejected: foreign id or a file name that leaves the folder")
@@ -691,8 +686,7 @@ final class DictionaryFileSyncService {
             return .failure(CKError(.assetFileNotFound))
         }
         do {
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
+            let decoder = DictManifest.makeFileDecoder()
             // Not checked with `isWellFormed`: the only caller derives
             // CloudKit record names from it to delete them, never a path,
             // and refusing a malformed manifest here would leave its
@@ -805,9 +799,7 @@ final class DictionaryFileSyncService {
 
         // Save merged manifest locally
         let manifestURL = storage.dictManifestURL(id: dictId)
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let encoder = DictManifest.makeFileEncoder()
         if let data = try? encoder.encode(plan.merged) {
             try? data.write(to: manifestURL, options: .atomic)
         }
