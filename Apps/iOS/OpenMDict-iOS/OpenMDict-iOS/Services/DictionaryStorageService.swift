@@ -457,11 +457,8 @@ final class DictionaryStorageService {
     /// the manifest and never uploaded.
     func recordedMDXSha256(id: String) -> String? {
         guard let manifest = loadDictManifest(id: id),
-              let data = try? Data(contentsOf: mdxHashURL(id: id)),
-              let record = try? JSONDecoder().decode(MDXHashRecord.self, from: data),
-              let current = Self.fileStamp(mdxURL(id: id, fileName: manifest.mdx.fileName)),
-              current == record.stamp else { return nil }
-        return record.sha256
+              let record = StampedContentHash.read(at: mdxHashURL(id: id)) else { return nil }
+        return record.hash(ifCurrentFor: FileStamp.of(mdxURL(id: id, fileName: manifest.mdx.fileName)))
     }
 
     /// Record the SHA-256 of the dictionary's MDX file as it is now.
@@ -476,25 +473,12 @@ final class DictionaryStorageService {
     func recordMDXSha256(_ sha256: String, id: String, stamp: FileStamp) {
         guard let manifest = loadDictManifest(id: id),
               Self.fileStamp(mdxURL(id: id, fileName: manifest.mdx.fileName)) == stamp,
-              let data = try? JSONEncoder().encode(MDXHashRecord(sha256: sha256.lowercased(), stamp: stamp)) else { return }
+              let data = try? StampedContentHash(hash: sha256, stamp: stamp).encoded() else { return }
         try? data.write(to: mdxHashURL(id: id), options: .atomic)
     }
 
-    private struct MDXHashRecord: Codable {
-        let sha256: String
-        let stamp: FileStamp
-    }
-
-    struct FileStamp: Codable, Equatable {
-        let size: Int64
-        let modified: Double
-    }
-
     nonisolated static func fileStamp(_ url: URL) -> FileStamp? {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let size = (attrs[.size] as? NSNumber)?.int64Value,
-              let date = attrs[.modificationDate] as? Date else { return nil }
-        return FileStamp(size: size, modified: date.timeIntervalSince1970)
+        FileStamp.of(url)
     }
 
     private func mdxHashURL(id: String) -> URL {
@@ -509,62 +493,24 @@ final class DictionaryStorageService {
     // old file open keeps its (now unlinked) copy. ".previous" is removed
     // once the new file has opened, or renamed back if it does not.
 
-    private nonisolated static func stagedURL(for mdxURL: URL) -> URL {
-        mdxURL.deletingLastPathComponent().appendingPathComponent(".\(mdxURL.lastPathComponent).updating")
-    }
-
-    private nonisolated static func previousURL(for mdxURL: URL) -> URL {
-        mdxURL.deletingLastPathComponent().appendingPathComponent(".\(mdxURL.lastPathComponent).previous")
-    }
-
     /// Copy `source` next to `mdxURL` under a temporary name.
     nonisolated static func stageReplacement(for mdxURL: URL, from source: URL) async throws -> URL {
-        let staged = stagedURL(for: mdxURL)
-        try await Task.detached(priority: .userInitiated) {
-            try? FileManager.default.removeItem(at: staged)
-            do {
-                try FileManager.default.copyItem(at: source, to: staged)
-            } catch {
-                // e.g. disk full: do not leave a partial copy behind
-                try? FileManager.default.removeItem(at: staged)
-                throw error
-            }
-        }.value
-        return staged
+        try await FileReplacement.stage(source, for: mdxURL)
     }
 
     /// Swap the staged file in; the old one is kept as ".previous".
     nonisolated static func swapInReplacement(_ staged: URL, for mdxURL: URL) async throws {
-        let previous = previousURL(for: mdxURL)
-        try await Task.detached(priority: .userInitiated) {
-            try? FileManager.default.removeItem(at: previous)
-            guard rename(mdxURL.path, previous.path) == 0 else {
-                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-            }
-            guard rename(staged.path, mdxURL.path) == 0 else {
-                let code = POSIXErrorCode(rawValue: errno) ?? .EIO
-                _ = rename(previous.path, mdxURL.path)
-                throw POSIXError(code)
-            }
-        }.value
+        try await FileReplacement.swapIn(staged, for: mdxURL)
     }
 
     /// Put the ".previous" file back (the replacement did not open).
     nonisolated static func restoreReplaced(_ mdxURL: URL) async {
-        let previous = previousURL(for: mdxURL)
-        await Task.detached(priority: .userInitiated) {
-            if FileManager.default.fileExists(atPath: previous.path) {
-                _ = rename(previous.path, mdxURL.path)
-            }
-        }.value
+        await FileReplacement.restore(mdxURL)
     }
 
     /// Remove the ".previous" file (the replacement opened).
     nonisolated static func discardReplaced(_ mdxURL: URL) async {
-        let previous = previousURL(for: mdxURL)
-        await Task.detached(priority: .utility) {
-            try? FileManager.default.removeItem(at: previous)
-        }.value
+        await FileReplacement.discardPrevious(for: mdxURL)
     }
 
     /// Repair replacements interrupted by a kill. Call before dictionaries are
@@ -579,11 +525,15 @@ final class DictionaryStorageService {
             guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { continue }
             for name in names where name.hasPrefix(".") {
                 let url = dir.appendingPathComponent(name)
-                if name.hasSuffix(".updating") {
+                // `url` is built above for every hidden name, leftover or
+                // not, and the `where` stays: both as before.
+                switch FileReplacement.leftover(named: name) {
+                case .notALeftover:
+                    break
+                case .staged:
                     try? fm.removeItem(at: url)
                     debugLog("🧹 Removed an interrupted preset update's staged file in \(folder.prefix(16))")
-                } else if name.hasSuffix(".previous") {
-                    let original = String(name.dropFirst().dropLast(".previous".count))
+                case .previous(let original):
                     let mdx = dir.appendingPathComponent(original)
                     if fm.fileExists(atPath: mdx.path) {
                         try? fm.removeItem(at: url)
