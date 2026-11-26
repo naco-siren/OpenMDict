@@ -27,6 +27,7 @@
 //
 
 import Foundation
+import PadReaderCore
 import Combine
 import OpenMDict
 import OpenMDictKit
@@ -88,8 +89,7 @@ final class ArticleLookupSession: ObservableObject, LookupSessionProtocol {
     private func runSearch(query: String, context: SearchContext) {
         searchTask?.cancel()
 
-        let trimmed = query.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else {
+        guard let trimmed = QueryChange.searchTerm(for: query) else {
             results = []
             isSearchSettled = true
             return
@@ -179,11 +179,15 @@ final class ArticleLookupSession: ObservableObject, LookupSessionProtocol {
     // MARK: - LookupSessionProtocol API
 
     func updateQuery(_ query: String) {
-        guard query != querySubject.value else { return }
-        if !query.isEmpty {
-            isSearchSettled = false
+        switch QueryChange.decide(new: query, current: querySubject.value) {
+        case .ignore:
+            return
+        case .send(let unsettles):
+            if unsettles {
+                isSearchSettled = false
+            }
+            querySubject.send(query)
         }
-        querySubject.send(query)
     }
 
     func setContext(_ context: SearchContext) {

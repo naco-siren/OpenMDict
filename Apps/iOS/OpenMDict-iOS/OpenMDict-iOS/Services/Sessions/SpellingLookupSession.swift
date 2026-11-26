@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import PadReaderCore
 import Combine
 import OpenMDictKit
 
@@ -84,8 +85,7 @@ final class SpellingLookupSession: ObservableObject, LookupSessionProtocol {
         )
         .map { query, context, volume -> AnyPublisher<[WordSearchResult], Never> in
             // Trim whitespace so trailing spaces (e.g. "look ") still match "look"
-            let searchQuery = query.trimmingCharacters(in: .whitespaces)
-            guard !searchQuery.isEmpty,
+            guard let searchQuery = QueryChange.searchTerm(for: query),
                   let lookupable = context.lookupable else {
                 return Just([]).eraseToAnyPublisher()
             }
@@ -123,7 +123,7 @@ final class SpellingLookupSession: ObservableObject, LookupSessionProtocol {
             self.results = direct
             self.publishRelatedRows()
             // Fast path: enough direct results → lemma/suggestions will be skipped.
-            if direct.count >= LookupPipelineConfig.resultThreshold, self.isSearchSettled == false {
+            if self.stageGate.settlesEarly(rowCount: direct.count, isSettled: self.isSearchSettled) {
                 self.isSearchSettled = true
             }
             if !items.isEmpty {
@@ -133,11 +133,16 @@ final class SpellingLookupSession: ObservableObject, LookupSessionProtocol {
         .store(in: &cancellables)
     }
 
+    /// The thresholds that decide whether the direct rows are enough or a
+    /// further stage (related forms, then suggestions) should run.
+    private var stageGate: LookupStageGate {
+        LookupStageGate(threshold: LookupPipelineConfig.resultThreshold)
+    }
+
     /// Publish `lemmaResults`: the related forms, then the fallback rows
     /// that are not among them.
     private func publishRelatedRows() {
-        let shown = Set(relatedForms.map(\.id))
-        let rows = relatedForms + fallbackResults.filter { !shown.contains($0.id) }
+        let rows = RowMerge.appending(fallbackResults, to: relatedForms, id: { $0.id })
         if rows != lemmaResults {
             lemmaResults = rows
         }
@@ -182,7 +187,7 @@ final class SpellingLookupSession: ObservableObject, LookupSessionProtocol {
         lemmaTask?.cancel()
 
         let query = querySubject.value
-        guard results.count < LookupPipelineConfig.resultThreshold, !query.isEmpty else {
+        guard stageGate.wantsFurtherStage(rowCount: results.count, queryIsEmpty: query.isEmpty) else {
             if !query.isEmpty {
                 print("🔍 Lemma: skipped (\(results.count) direct results ≥ 3)")
             }
@@ -281,7 +286,7 @@ final class SpellingLookupSession: ObservableObject, LookupSessionProtocol {
 
         let query = querySubject.value
         let totalResults = results.count + relatedForms.count
-        guard totalResults < LookupPipelineConfig.resultThreshold, !query.isEmpty else {
+        guard stageGate.wantsFurtherStage(rowCount: totalResults, queryIsEmpty: query.isEmpty) else {
             if !query.isEmpty {
                 print("🔍 Suggestions: skipped (\(totalResults) total results ≥ 3) → settled")
             }
@@ -355,11 +360,15 @@ final class SpellingLookupSession: ObservableObject, LookupSessionProtocol {
         // This lets callers (e.g. WordListVC mirroring searchBar.text from
         // the active session's currentQuery on scope flip) safely call
         // updateQuery without worrying about double-fires.
-        guard query != querySubject.value else { return }
-        if !query.isEmpty {
-            isSearchSettled = false
+        switch QueryChange.decide(new: query, current: querySubject.value) {
+        case .ignore:
+            return
+        case .send(let unsettles):
+            if unsettles {
+                isSearchSettled = false
+            }
+            querySubject.send(query)
         }
-        querySubject.send(query)
     }
     
     func setContext(_ context: SearchContext) {

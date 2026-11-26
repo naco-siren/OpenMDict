@@ -36,6 +36,7 @@
 //
 
 import Foundation
+import PadReaderCore
 import Combine
 import OpenMDict
 import OpenMDictKit
@@ -131,8 +132,7 @@ final class SemanticLookupSession: ObservableObject, LookupSessionProtocol {
     private func runSearch(query: String, context: SearchContext, tier: RelatedWordsTier) {
         searchTask?.cancel()
 
-        let trimmed = query.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else {
+        guard let trimmed = QueryChange.searchTerm(for: query) else {
             results = []
             suggestions = []
             isSearchSettled = true
@@ -207,7 +207,8 @@ final class SemanticLookupSession: ObservableObject, LookupSessionProtocol {
             // and avoids triggering fuzzy fallback for legitimate "common
             // word with sprawling-but-shallow neighborhood" queries.
             let topSim = matches.first?.similarity ?? 0
-            let needsSpellingFallback = matches.count < Self.spellingFallbackThreshold
+            let needsSpellingFallback = LookupStageGate(threshold: Self.spellingFallbackThreshold)
+                .isBelowThreshold(matches.count)
 
             var spellingSuggestions: [String] = []
             if needsSpellingFallback {
@@ -297,11 +298,15 @@ final class SemanticLookupSession: ObservableObject, LookupSessionProtocol {
         // See SpellingLookupSession.updateQuery — same idempotency contract:
         // skipping no-op writes keeps isSearchSettled / spinner state from
         // being toggled to false without a corresponding settle path.
-        guard query != querySubject.value else { return }
-        if !query.isEmpty {
-            isSearchSettled = false
+        switch QueryChange.decide(new: query, current: querySubject.value) {
+        case .ignore:
+            return
+        case .send(let unsettles):
+            if unsettles {
+                isSearchSettled = false
+            }
+            querySubject.send(query)
         }
-        querySubject.send(query)
     }
 
     func setContext(_ context: SearchContext) {
