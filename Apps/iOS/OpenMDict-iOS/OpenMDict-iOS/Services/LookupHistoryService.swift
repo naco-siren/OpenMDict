@@ -83,13 +83,7 @@ extension LookupScope {
     /// The scope for a search context. Exactly one of the two ids should be
     /// non-nil; both nil means the lookup did not come from a search.
     init?(contextDictId: String?, contextGroupId: String?) {
-        if let contextDictId {
-            self = .source(contextDictId)
-        } else if let contextGroupId {
-            self = .collection(contextGroupId)
-        } else {
-            return nil
-        }
+        self.init(sourceID: contextDictId, collectionID: contextGroupId)
     }
 }
 
