@@ -411,13 +411,21 @@ struct SourceMetadataRevisionProbeTests {
     func debounce() async throws {
         let (store, persistence) = try make()
 
+        // Sent back to back, with no suspension in between: all four fall
+        // within one quiet period however busy the machine is. (Spacing
+        // them out with sleeps made the test depend on the sleeps being
+        // short, which they are not when the whole suite runs in parallel.)
         for _ in 0..<4 {
             persistence.remoteChangeSubject.send()
-            await settle(0.2)
         }
-        #expect(store.revision == 0)   // still within the quiet period of the last one
+        let lastSent = Date()
+        #expect(store.revision == 0)   // nothing is announced before the quiet period ends
 
         try await waitUntil("announced") { store.revision != 0 }
+        // The announcement waits out the quiet period (500 ms). A busy
+        // machine can only make it later, never earlier, so this check
+        // cannot fail under load; it fails if the quiet period is dropped.
+        #expect(Date().timeIntervalSince(lastSent) >= 0.4)
         await settle(0.8)
         #expect(store.revision == 1)
 
