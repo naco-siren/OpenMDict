@@ -722,17 +722,24 @@ class DetailContainerViewController: UIViewController {
     // MARK: - Public API (called by MainSplitVC)
 
     func pushArticle(_ article: ArticleDisplayItem, animated: Bool) {
+        // The article that ends up in the list: the incoming one, or the
+        // one already shown under the same id when that one knows more.
+        var shown = article
         // Check if already exists (by id, not full Equatable which includes contentState)
         if let existingIndex = articles.firstIndex(where: { $0.id == article.id }) {
-            // Update content state if the existing one is pending and the new one is loaded
-            var updated = article
-            if case .pending = articles[existingIndex].contentState,
-               case .pending = article.contentState {
-                // Both pending — just move to front
-                updated = articles[existingIndex]
+            let existing = articles.remove(at: existingIndex)
+            let decision = PageRepush.decide(
+                open: Self.repushPhase(of: existing.contentState),
+                new: Self.repushPhase(of: article.contentState))
+            if decision.choice == .keepOpen {
+                shown = existing
             }
-            articles.remove(at: existingIndex)
-            articles.insert(updated, at: 0)
+            articles.insert(shown, at: 0)
+            // A pending article must always have its dictionary watched,
+            // or nothing would ever fill it.
+            if decision.needsResolver {
+                subscribeToDict(id: shown.dictId)
+            }
         } else {
             articles.insert(article, at: 0)
             // If pending, subscribe to the dictionary's load state
@@ -747,16 +754,22 @@ class DetailContainerViewController: UIViewController {
         // Update child
         if activeChild === articlesVC {
             articlesVC.configure(articles: articles, animated: animated)
-            articlesVC.scrollToArticle(article, animated: animated)
+            articlesVC.scrollToArticle(shown, animated: animated)
         } else {
             currentCompactIndex = 0
             articleVC.configure(articles: articles, currentIndex: 0)
         }
 
         // Donate the activity for Siri Suggestions, Spotlight search, and Handoff.
-        self.userActivity = article.userActivity
+        self.userActivity = shown.userActivity
     }
-    
+
+    private static func repushPhase(of state: ArticleContentState) -> PageRepush.Phase {
+        if case .pending = state { return .waiting }
+        if case .notFound = state { return .missing }
+        return .shown
+    }
+
     func preloadArticle(_ article: ArticleDisplayItem) {
         guard !articles.contains(article),
               articles.count < articlesCapacityLimit else { return }
