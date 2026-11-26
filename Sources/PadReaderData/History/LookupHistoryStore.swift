@@ -651,11 +651,7 @@ public final class LookupHistoryStore {
 
     /// The two scope columns for a scope: (source id, collection id).
     private nonisolated static func columns(for scope: LookupScope?) -> (String?, String?) {
-        switch scope {
-        case .source(let id): return (id, nil)
-        case .collection(let id): return (nil, id)
-        case nil: return (nil, nil)
-        }
+        (scope?.sourceID, scope?.collectionID)
     }
 
     /// Matches the record(s) for an entry in a scope. An empty scope column
