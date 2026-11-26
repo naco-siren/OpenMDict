@@ -9,6 +9,7 @@
 import UIKit
 import Combine
 import OpenMDictKit
+import PadReaderCore
 import PadReaderData
 
 class DetailContainerViewController: UIViewController {
@@ -353,12 +354,8 @@ class DetailContainerViewController: UIViewController {
             debugLog("📤 [\(instanceID)] Removed dragged article: \(articleId)")
 
             // Adjust compact index
-            if index < currentCompactIndex {
-                currentCompactIndex -= 1
-            } else if index == currentCompactIndex {
-                currentCompactIndex = min(currentCompactIndex, articles.count - 1)
-            }
-            currentCompactIndex = max(0, currentCompactIndex)
+            currentCompactIndex = OpenPageIndex.afterRemoving(
+                at: index, current: currentCompactIndex, remainingCount: articles.count)
 
             syncStateToActiveChild()
 
@@ -462,38 +459,43 @@ class DetailContainerViewController: UIViewController {
     /// instead (as `handleEntryLink` does) so that no two articles share an
     /// id. Returns whether any article changed.
     private func fillPendingArticles(from dictionary: (ArticleDisplayItem) -> MDict?) -> Bool {
-        var didUpdate = false
-        var duplicates: [Int] = []
-        for (index, article) in articles.enumerated() {
-            guard case .pending = article.contentState, let dict = dictionary(article) else { continue }
-
-            if let entry = dict.lookup(article.word) {
-                let filled = article.filled(with: entry)
-                if filled.id != article.id,
-                   articles.enumerated().contains(where: { $0.offset != index && $0.element.id == filled.id }) {
-                    duplicates.append(index)
-                    debugLog("📖 Pending article \(article.word) found \(entry.key), already shown; dropped")
-                } else {
-                    articles[index] = filled
-                    debugLog("📖 Loaded pending article: \(article.word) from \(dict.id)")
+        // Set by the resolver for the page it was just asked about; the step
+        // for that page is reported before the resolver runs again.
+        var sourceID = ""
+        let result = PendingPageResolution.resolve(
+            articles,
+            currentIndex: currentCompactIndex,
+            id: { $0.id },
+            isPending: { article in
+                if case .pending = article.contentState { return true }
+                return false
+            },
+            resolve: { article in
+                guard let dict = dictionary(article) else { return nil }
+                sourceID = dict.id
+                if let entry = dict.lookup(article.word) {
+                    return .found(article.filled(with: entry))
                 }
-            } else {
-                articles[index].contentState = .notFound
-                debugLog("⚠️ Word not found: \(article.word) in \(dict.id)")
+                var missing = article
+                missing.contentState = .notFound
+                return .missing(missing)
+            },
+            onStep: { step in
+                switch step {
+                case .dropped(_, let pending, let resolved):
+                    debugLog("📖 Pending article \(pending.word) found \(resolved.word), already shown; dropped")
+                case .filled(_, let pending, _):
+                    debugLog("📖 Loaded pending article: \(pending.word) from \(sourceID)")
+                case .markedMissing(_, let pending):
+                    debugLog("⚠️ Word not found: \(pending.word) in \(sourceID)")
+                }
             }
-            didUpdate = true
+        )
+        if result.didChange {
+            articles = result.pages
+            currentCompactIndex = result.currentIndex
         }
-
-        for index in duplicates.reversed() {
-            articles.remove(at: index)
-            if index < currentCompactIndex {
-                currentCompactIndex -= 1
-            }
-        }
-        if !duplicates.isEmpty {
-            currentCompactIndex = articles.isEmpty ? 0 : min(currentCompactIndex, articles.count - 1)
-        }
-        return didUpdate
+        return result.didChange
     }
     
     // MARK: - Child Management
@@ -699,8 +701,8 @@ class DetailContainerViewController: UIViewController {
 
     /// Remove oldest articles (from the tail) until count is within capacity limit.
     private func trimToCapacity() {
-        guard articles.count > articlesCapacityLimit else { return }
-        let excess = articles.count - articlesCapacityLimit
+        let excess = OpenPageIndex.excess(count: articles.count, limit: articlesCapacityLimit)
+        guard excess > 0 else { return }
         articles.removeLast(excess)
         debugLog("📦 [\(instanceID)] Evicted \(excess) oldest articles (capacity: \(articlesCapacityLimit))")
     }
@@ -812,12 +814,8 @@ class DetailContainerViewController: UIViewController {
             articlesVC.configure(articles: articles, animated: true)
         } else {
             // Smart index adjustment for compact pager
-            if index < currentCompactIndex {
-                currentCompactIndex -= 1
-            } else if index == currentCompactIndex {
-                currentCompactIndex = min(currentCompactIndex, articles.count - 1)
-            }
-            currentCompactIndex = max(0, currentCompactIndex)
+            currentCompactIndex = OpenPageIndex.afterRemoving(
+                at: index, current: currentCompactIndex, remainingCount: articles.count)
             articleVC.configure(articles: articles, currentIndex: currentCompactIndex)
         }
 
