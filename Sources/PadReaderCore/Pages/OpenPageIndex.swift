@@ -25,6 +25,11 @@
 //  `excess` is the count for that capacity trim, nothing more: the caller
 //  removes the pages and clamps its position by its own rule.
 //
+//  `limited` and `afterTrim` are the clamps for the last two cases above:
+//  the first for a bulk removal, and for a list replaced wholesale, the
+//  second for a capacity trim. They give different results only when no
+//  page is left and the current index is negative, and must not be merged.
+//
 
 import Foundation
 
@@ -69,5 +74,34 @@ public enum OpenPageIndex {
     /// holds when `limit` is negative.
     public static func excess(count: Int, limit: Int) -> Int {
         count > limit ? count - limit : 0
+    }
+
+    /// The current index held to the last of `count` pages, or 0 when no
+    /// page is left: `count == 0 ? 0 : min(current, count - 1)`.
+    ///
+    /// This is the rule for pages that left in bulk and for a list that
+    /// was replaced wholesale. Nothing is shifted: when pages in front of
+    /// the current one went, the index then names a different page. It
+    /// has no lower limit: a negative `current` stays negative while any
+    /// page is left.
+    ///
+    /// - Parameters:
+    ///   - current: The current index before the change, taken as given.
+    ///   - count: How many pages the list holds now.
+    static func limited(_ current: Int, count: Int) -> Int {
+        count == 0 ? 0 : min(current, count - 1)
+    }
+
+    /// The current index after pages were cut off the tail:
+    /// `min(current, max(0, remainingCount - 1))`.
+    ///
+    /// It has no lower limit, and unlike `limited` it keeps a negative
+    /// `current` negative even when no page is left.
+    ///
+    /// - Parameters:
+    ///   - current: The current index before the trim, taken as given.
+    ///   - remainingCount: How many pages are left after the trim.
+    static func afterTrim(current: Int, remainingCount: Int) -> Int {
+        min(current, max(0, remainingCount - 1))
     }
 }

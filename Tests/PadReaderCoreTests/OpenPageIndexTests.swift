@@ -65,6 +65,60 @@ private struct Reference {
     }
 }
 
+// MARK: - Reference implementation for the two clamps
+
+/// A transcription of the three inline clamps of the same container file as
+/// of commit 2aa53872, where they sit in `removeOrphanedArticles`,
+/// `restoreArticles` and `enforceCapacity`. The stored state is replaced by
+/// plain values; only the count of the list is read.
+private struct ClampReference {
+    /// Stands for an array of which only `isEmpty` and `count` are read.
+    struct Articles {
+        var count: Int
+        var isEmpty: Bool { count == 0 }
+    }
+
+    var articles: Articles
+    var currentCompactIndex: Int
+
+    /// The clamp of `removeOrphanedArticles`, after its removals.
+    mutating func clampAfterOrphanRemoval() {
+        currentCompactIndex = articles.isEmpty ? 0 : min(currentCompactIndex, articles.count - 1)
+    }
+
+    /// The two assignments of `restoreArticles`. `newArticles` is the list
+    /// handed in, `currentIndex` the index handed in.
+    mutating func restoreArticles(_ newArticles: Articles, currentIndex: Int) {
+        articles = newArticles
+        currentCompactIndex = newArticles.isEmpty ? 0 : min(currentIndex, newArticles.count - 1)
+    }
+
+    /// The clamp of `enforceCapacity`, after its trim.
+    mutating func clampAfterCapacityTrim() {
+        currentCompactIndex = min(currentCompactIndex, max(0, articles.count - 1))
+    }
+
+    static func afterOrphanRemoval(current: Int, count: Int) -> Int {
+        var reference = ClampReference(articles: .init(count: count), currentCompactIndex: current)
+        reference.clampAfterOrphanRemoval()
+        return reference.currentCompactIndex
+    }
+
+    static func afterRestore(current: Int, count: Int) -> Int {
+        // The state before a restore plays no part; it is set to values the
+        // result cannot be mistaken for.
+        var reference = ClampReference(articles: .init(count: 99), currentCompactIndex: 77)
+        reference.restoreArticles(.init(count: count), currentIndex: current)
+        return reference.currentCompactIndex
+    }
+
+    static func afterCapacityTrim(current: Int, count: Int) -> Int {
+        var reference = ClampReference(articles: .init(count: count), currentCompactIndex: current)
+        reference.clampAfterCapacityTrim()
+        return reference.currentCompactIndex
+    }
+}
+
 // MARK: - Deterministic generator
 
 /// Linear congruential generator (Knuth's MMIX constants), fixed seed.
@@ -354,5 +408,174 @@ struct OpenPageIndexTests {
         // Not range checked: a negative limit asks for more than there is.
         #expect(OpenPageIndex.excess(count: 7, limit: -1) == 8)
         #expect(OpenPageIndex.excess(count: 0, limit: -1) == 1)
+    }
+
+    // MARK: limited — differential
+
+    @Test("limited matches both original clamps on every small case")
+    func limitedExhaustive() {
+        var comparisons = 0
+        var emptied = 0
+        var pulledIn = 0
+        var kept = 0
+        var negativeKept = 0
+        let currents = Array(-3...12)
+        let counts = Array(0...9)
+        for count in counts {
+            for current in currents {
+                let orphan = ClampReference.afterOrphanRemoval(current: current, count: count)
+                let restore = ClampReference.afterRestore(current: current, count: count)
+                let actual = OpenPageIndex.limited(current, count: count)
+                // The two originals are one rule.
+                #expect(orphan == restore, "current \(current), count \(count)")
+                #expect(actual == orphan, "current \(current), count \(count)")
+                comparisons += 1
+                if count == 0 { emptied += 1 } else if current > count - 1 { pulledIn += 1 } else { kept += 1 }
+                if count > 0, current < 0, actual == current { negativeKept += 1 }
+            }
+        }
+        #expect(comparisons == currents.count * counts.count)
+        #expect(emptied > 0)
+        #expect(pulledIn > 0)
+        #expect(kept > 0)
+        #expect(negativeKept > 0)
+    }
+
+    @Test("limited matches both original clamps on seeded wide-range cases")
+    func limitedSeeded() {
+        var generator = Generator(seed: 0x11B1_7ED0_C1A5)
+        var comparisons = 0
+        var emptied = 0
+        var pulledIn = 0
+        var negative = 0
+        for round in 0..<20_000 {
+            // Every eighth round is an empty list, which a uniform draw
+            // would hit too rarely.
+            let count = round % 8 == 0 ? 0 : generator.within(0...400)
+            let current = generator.within(-50...450)
+            let orphan = ClampReference.afterOrphanRemoval(current: current, count: count)
+            let restore = ClampReference.afterRestore(current: current, count: count)
+            let actual = OpenPageIndex.limited(current, count: count)
+            #expect(orphan == restore, "current \(current), count \(count)")
+            #expect(actual == orphan, "current \(current), count \(count)")
+            comparisons += 1
+            if count == 0 { emptied += 1 } else if current > count - 1 { pulledIn += 1 }
+            if current < 0 { negative += 1 }
+        }
+        #expect(comparisons == 20_000)
+        #expect(emptied > 0)
+        #expect(pulledIn > 0)
+        #expect(negative > 0)
+    }
+
+    // MARK: limited — edges
+
+    @Test("limited gives 0 for an empty list, whatever the index was")
+    func limitedEmptyList() {
+        #expect(OpenPageIndex.limited(0, count: 0) == 0)
+        #expect(OpenPageIndex.limited(7, count: 0) == 0)
+        #expect(OpenPageIndex.limited(-3, count: 0) == 0)
+    }
+
+    @Test("limited pulls an index beyond the end to the last page and keeps a negative one")
+    func limitedEdges() {
+        #expect(OpenPageIndex.limited(2, count: 5) == 2)
+        #expect(OpenPageIndex.limited(4, count: 5) == 4)
+        #expect(OpenPageIndex.limited(5, count: 5) == 4)
+        #expect(OpenPageIndex.limited(40, count: 1) == 0)
+        // No lower limit while a page is left.
+        #expect(OpenPageIndex.limited(-1, count: 5) == -1)
+        #expect(OpenPageIndex.limited(-9, count: 1) == -9)
+    }
+
+    // MARK: afterTrim — differential
+
+    @Test("afterTrim matches the original clamp on every small case")
+    func afterTrimExhaustive() {
+        var comparisons = 0
+        var emptied = 0
+        var pulledIn = 0
+        var kept = 0
+        var negativeKeptWhenEmpty = 0
+        let currents = Array(-3...12)
+        let counts = Array(0...9)
+        for count in counts {
+            for current in currents {
+                let expected = ClampReference.afterCapacityTrim(current: current, count: count)
+                let actual = OpenPageIndex.afterTrim(current: current, remainingCount: count)
+                #expect(actual == expected, "current \(current), remaining \(count)")
+                comparisons += 1
+                if count == 0 { emptied += 1 }
+                if current > max(0, count - 1) { pulledIn += 1 } else { kept += 1 }
+                if count == 0, current < 0, actual == current { negativeKeptWhenEmpty += 1 }
+            }
+        }
+        #expect(comparisons == currents.count * counts.count)
+        #expect(emptied > 0)
+        #expect(pulledIn > 0)
+        #expect(kept > 0)
+        #expect(negativeKeptWhenEmpty > 0)
+    }
+
+    @Test("afterTrim matches the original clamp on seeded wide-range cases")
+    func afterTrimSeeded() {
+        var generator = Generator(seed: 0x7A11_7B1A_AF7E)
+        var comparisons = 0
+        var emptied = 0
+        var pulledIn = 0
+        var negative = 0
+        for round in 0..<20_000 {
+            let count = round % 8 == 0 ? 0 : generator.within(0...400)
+            let current = generator.within(-50...450)
+            let expected = ClampReference.afterCapacityTrim(current: current, count: count)
+            let actual = OpenPageIndex.afterTrim(current: current, remainingCount: count)
+            #expect(actual == expected, "current \(current), remaining \(count)")
+            comparisons += 1
+            if count == 0 { emptied += 1 }
+            if current > max(0, count - 1) { pulledIn += 1 }
+            if current < 0 { negative += 1 }
+        }
+        #expect(comparisons == 20_000)
+        #expect(emptied > 0)
+        #expect(pulledIn > 0)
+        #expect(negative > 0)
+    }
+
+    // MARK: afterTrim — edges
+
+    @Test("afterTrim pulls an index beyond the end to the last page and keeps a negative one, even with no page left")
+    func afterTrimEdges() {
+        #expect(OpenPageIndex.afterTrim(current: 2, remainingCount: 5) == 2)
+        #expect(OpenPageIndex.afterTrim(current: 9, remainingCount: 5) == 4)
+        #expect(OpenPageIndex.afterTrim(current: 9, remainingCount: 0) == 0)
+        #expect(OpenPageIndex.afterTrim(current: 0, remainingCount: 0) == 0)
+        #expect(OpenPageIndex.afterTrim(current: -2, remainingCount: 5) == -2)
+        #expect(OpenPageIndex.afterTrim(current: -2, remainingCount: 0) == -2)
+    }
+
+    // MARK: The two clamps are not one rule
+
+    @Test("limited and afterTrim disagree only for an empty list with a negative index")
+    func theTwoClampsDisagreeInOnePlace() {
+        var comparisons = 0
+        var disagreements = 0
+        let currents = Array(-3...12)
+        let counts = Array(0...9)
+        for count in counts {
+            for current in currents {
+                let limited = OpenPageIndex.limited(current, count: count)
+                let trimmed = OpenPageIndex.afterTrim(current: current, remainingCount: count)
+                comparisons += 1
+                if count == 0, current < 0 {
+                    #expect(limited == 0, "current \(current)")
+                    #expect(trimmed == current, "current \(current)")
+                    disagreements += 1
+                } else {
+                    #expect(limited == trimmed, "current \(current), count \(count)")
+                }
+            }
+        }
+        #expect(comparisons == currents.count * counts.count)
+        #expect(disagreements == currents.filter { $0 < 0 }.count)
     }
 }
