@@ -18,8 +18,15 @@ class DetailContainerViewController: UIViewController {
     
     // MARK: - Source of Truth
     
-    private var articles: [ArticleDisplayItem] = []
-    private var currentCompactIndex: Int = 0
+    /// The open articles, the compact pager's position and the capacity
+    /// limit, with the rules for every change to them.
+    private var openPages = OpenPages<ArticleDisplayItem>(
+        limit: UserDefaults.standard.articlesCapacity.limit)
+    private var articles: [ArticleDisplayItem] { openPages.pages }
+    private var currentCompactIndex: Int {
+        get { openPages.currentIndex }
+        set { openPages.currentIndex = newValue }
+    }
     private var layoutMode: ArticleLayoutMode = .columns
     private var appearanceMode: AppearanceMode = UserDefaults.standard.appearanceMode
     /// Seeded from the persisted level when the user has the Remember Zoom Level
@@ -42,7 +49,10 @@ class DetailContainerViewController: UIViewController {
     private weak var zoomInItem: UIBarButtonItem?
 
     /// Current articles capacity limit from Settings.bundle, scaled by device RAM.
-    private var articlesCapacityLimit: Int = UserDefaults.standard.articlesCapacity.limit
+    private var articlesCapacityLimit: Int {
+        get { openPages.limit }
+        set { openPages.limit = newValue }
+    }
      
     /// Current lookup context for recording entry-link lookups.
     /// Set by MainSplitViewController whenever the search context changes.
@@ -349,13 +359,8 @@ class DetailContainerViewController: UIViewController {
         }
 
         // Remove the article from this window
-        if let index = articles.firstIndex(where: { $0.id == articleId }) {
-            articles.remove(at: index)
+        if openPages.removePage(withID: articleId, id: { $0.id }) != nil {
             debugLog("📤 [\(instanceID)] Removed dragged article: \(articleId)")
-
-            // Adjust compact index
-            currentCompactIndex = OpenPageIndex.afterRemoving(
-                at: index, current: currentCompactIndex, remainingCount: articles.count)
 
             syncStateToActiveChild()
 
@@ -406,21 +411,12 @@ class DetailContainerViewController: UIViewController {
 
     /// Remove pending articles whose dictionary no longer exists (e.g. deleted after session save).
     private func removeOrphanedArticles(dictId: String) {
-        var indicesToRemove: [Int] = []
-        for (index, article) in articles.enumerated() {
-            if article.dictId == dictId, case .pending = article.contentState {
-                indicesToRemove.append(index)
-            }
-        }
-        guard !indicesToRemove.isEmpty else { return }
+        let removed = openPages.removePages { $0.dictId == dictId && Self.isPending($0) }
+        guard !removed.isEmpty else { return }
 
-        for index in indicesToRemove.reversed() {
-            debugLog("🗑️ Removing orphaned article: \(articles[index].word) (dict \(dictId) not imported)")
-            articles.remove(at: index)
+        for article in removed.reversed() {
+            debugLog("🗑️ Removing orphaned article: \(article.word) (dict \(dictId) not imported)")
         }
-
-        // Adjust compact index
-        currentCompactIndex = articles.isEmpty ? 0 : min(currentCompactIndex, articles.count - 1)
 
         syncStateToActiveChild()
 
@@ -462,14 +458,11 @@ class DetailContainerViewController: UIViewController {
         // Set by the resolver for the page it was just asked about; the step
         // for that page is reported before the resolver runs again.
         var sourceID = ""
-        let result = PendingPageResolution.resolve(
-            articles,
-            currentIndex: currentCompactIndex,
+        // The closures run while `openPages` is being changed: they must
+        // not read `articles`, `currentCompactIndex` or `openPages`.
+        return openPages.resolvePending(
             id: { $0.id },
-            isPending: { article in
-                if case .pending = article.contentState { return true }
-                return false
-            },
+            isPending: { Self.isPending($0) },
             resolve: { article in
                 guard let dict = dictionary(article) else { return nil }
                 sourceID = dict.id
@@ -491,11 +484,6 @@ class DetailContainerViewController: UIViewController {
                 }
             }
         )
-        if result.didChange {
-            articles = result.pages
-            currentCompactIndex = result.currentIndex
-        }
-        return result.didChange
     }
     
     // MARK: - Child Management
@@ -699,20 +687,22 @@ class DetailContainerViewController: UIViewController {
 
     // MARK: - Articles Capacity
 
-    /// Remove oldest articles (from the tail) until count is within capacity limit.
-    private func trimToCapacity() {
-        let excess = OpenPageIndex.excess(count: articles.count, limit: articlesCapacityLimit)
-        guard excess > 0 else { return }
-        articles.removeLast(excess)
-        debugLog("📦 [\(instanceID)] Evicted \(excess) oldest articles (capacity: \(articlesCapacityLimit))")
+    private func logEviction(_ evicted: Int) {
+        guard evicted > 0 else { return }
+        debugLog("📦 [\(instanceID)] Evicted \(evicted) oldest articles (capacity: \(articlesCapacityLimit))")
+    }
+
+    private nonisolated static func isPending(_ article: ArticleDisplayItem) -> Bool {
+        if case .pending = article.contentState { return true }
+        return false
     }
 
     /// Called when the capacity setting changes to a lower value.
     /// Trims excess articles, adjusts compact index, and syncs to active child.
     private func enforceCapacity() {
-        guard articles.count > articlesCapacityLimit else { return }
-        trimToCapacity()
-        currentCompactIndex = min(currentCompactIndex, max(0, articles.count - 1))
+        let evicted = openPages.enforceLimit()
+        guard evicted > 0 else { return }
+        logEviction(evicted)
         syncStateToActiveChild()
         if articles.isEmpty {
             onArticlesEmptied?()
@@ -722,41 +712,26 @@ class DetailContainerViewController: UIViewController {
     // MARK: - Public API (called by MainSplitVC)
 
     func pushArticle(_ article: ArticleDisplayItem, animated: Bool) {
+        let pushed = openPages.push(
+            article,
+            id: { $0.id },
+            phase: { Self.repushPhase(of: $0.contentState) },
+            resetsCurrent: activeChild !== articlesVC)
         // The article that ends up in the list: the incoming one, or the
         // one already shown under the same id when that one knows more.
-        var shown = article
-        // Check if already exists (by id, not full Equatable which includes contentState)
-        if let existingIndex = articles.firstIndex(where: { $0.id == article.id }) {
-            let existing = articles.remove(at: existingIndex)
-            let decision = PageRepush.decide(
-                open: Self.repushPhase(of: existing.contentState),
-                new: Self.repushPhase(of: article.contentState))
-            if decision.choice == .keepOpen {
-                shown = existing
-            }
-            articles.insert(shown, at: 0)
-            // A pending article must always have its dictionary watched,
-            // or nothing would ever fill it.
-            if decision.needsResolver {
-                subscribeToDict(id: shown.dictId)
-            }
-        } else {
-            articles.insert(article, at: 0)
-            // If pending, subscribe to the dictionary's load state
-            if case .pending = article.contentState {
-                subscribeToDict(id: article.dictId)
-            }
+        let shown = pushed.shown
+        // A pending article must always have its dictionary watched,
+        // or nothing would ever fill it.
+        if pushed.needsResolver {
+            subscribeToDict(id: shown.dictId)
         }
-
-        // Enforce capacity: evict oldest articles from the tail
-        trimToCapacity()
+        logEviction(pushed.evicted)
 
         // Update child
         if activeChild === articlesVC {
             articlesVC.configure(articles: articles, animated: animated)
             articlesVC.scrollToArticle(shown, animated: animated)
         } else {
-            currentCompactIndex = 0
             articleVC.configure(articles: articles, currentIndex: 0)
         }
 
@@ -764,17 +739,15 @@ class DetailContainerViewController: UIViewController {
         self.userActivity = shown.userActivity
     }
 
-    private static func repushPhase(of state: ArticleContentState) -> PageRepush.Phase {
+    private nonisolated static func repushPhase(of state: ArticleContentState) -> PageRepush.Phase {
         if case .pending = state { return .waiting }
         if case .notFound = state { return .missing }
         return .shown
     }
 
     func preloadArticle(_ article: ArticleDisplayItem) {
-        guard !articles.contains(article),
-              articles.count < articlesCapacityLimit else { return }
-        articles.append(article)
-        
+        guard openPages.preload(article) else { return }
+
         // If pending, subscribe to the dictionary's load state
         if case .pending = article.contentState {
             subscribeToDict(id: article.dictId)
@@ -784,8 +757,7 @@ class DetailContainerViewController: UIViewController {
     /// Clear all articles and cancel pending subscriptions.
     /// Called after a layout transfer so only the receiving side owns the data.
     func clearArticles() {
-        articles = []
-        currentCompactIndex = 0
+        openPages.clear()
         pendingDictSubscriptions.removeAll()
         if isViewLoaded {
             syncStateToActiveChild()
@@ -802,8 +774,7 @@ class DetailContainerViewController: UIViewController {
         // Cancel stale subscriptions from previous transfer
         pendingDictSubscriptions.removeAll()
 
-        articles = newArticles
-        currentCompactIndex = newArticles.isEmpty ? 0 : min(currentIndex, newArticles.count - 1)
+        openPages.restore(newArticles, currentIndex: currentIndex)
 
         // Subscribe to pending dict loads — articles transferred from another
         // DetailContainer lose their Combine subscriptions, so we must re-subscribe.
@@ -820,15 +791,11 @@ class DetailContainerViewController: UIViewController {
     }
 
     func closeArticle(_ article: ArticleDisplayItem) {
-        guard let index = articles.firstIndex(of: article) else { return }
-        articles.remove(at: index)
+        guard openPages.close(article, tracksCurrent: activeChild !== articlesVC) != nil else { return }
 
         if activeChild === articlesVC {
             articlesVC.configure(articles: articles, animated: true)
         } else {
-            // Smart index adjustment for compact pager
-            currentCompactIndex = OpenPageIndex.afterRemoving(
-                at: index, current: currentCompactIndex, remainingCount: articles.count)
             articleVC.configure(articles: articles, currentIndex: currentCompactIndex)
         }
 
@@ -1152,11 +1119,11 @@ extension DetailContainerViewController: ArticleCellDelegate, ArticleViewControl
         // The key the article shown for this link is of: the word itself,
         // or the key a lookup fallback matched (shown as "word → key").
         var shownWord = word
-        // Check if we already have this article
-        if let existingIndex = articles.firstIndex(where: { $0.id == "\(dictId):\(word)" }) {
-            // Move to front
-            let article = articles.remove(at: existingIndex)
-            articles.insert(article, at: 0)
+        let resetsCurrent = activeChild === articleVC
+        // Check if we already have this article; if so it moves to the front
+        if let evicted = openPages.bringToFront(
+            withID: "\(dictId):\(word)", id: { $0.id }, resetsCurrent: resetsCurrent) {
+            logEviction(evicted)
         } else {
             // Create new article - try to load content if dictionary is ready.
             // Use preferredTitle (userDisplayName → extractedTitle → metadata.title
@@ -1174,18 +1141,12 @@ extension DetailContainerViewController: ArticleCellDelegate, ArticleViewControl
                 subscribeToDict(id: dictId)
             }
             shownWord = article.word
-            if let existingIndex = articles.firstIndex(where: { $0.id == article.id }) {
-                // A fallback matched a key that is already shown
-                articles.remove(at: existingIndex)
-            }
-            articles.insert(article, at: 0)
+            // A fallback may have matched a key that is already shown;
+            // that article is replaced.
+            logEviction(openPages.insertAtFront(article, id: { $0.id }, resetsCurrent: resetsCurrent))
         }
 
-        // Enforce capacity: evict oldest articles from the tail
-        trimToCapacity()
-
         if activeChild === articleVC {
-            currentCompactIndex = 0
             articleVC.configure(articles: articles, currentIndex: 0)
             articleVC.scrollFirstPage(toAnchor: fragment)
         } else {
