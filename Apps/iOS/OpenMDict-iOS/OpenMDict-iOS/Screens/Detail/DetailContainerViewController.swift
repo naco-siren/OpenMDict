@@ -436,7 +436,7 @@ class DetailContainerViewController: UIViewController {
         case .resolve:
             if let dict { handleDictLoaded(dict) }
         case .giveUp:
-            assertionFailure("a failed dictionary is not reported until .error maps to .failed")
+            markLoadFailed(dictId: id)
         case .sourceGone:
             endWaitForGoneDict(dictId: id)
         case .keepWaiting:
@@ -453,8 +453,8 @@ class DetailContainerViewController: UIViewController {
         case .unloaded, .loading, .metadataLoaded:
             return .opening
         case .error:
-            // A failed dictionary keeps its articles waiting, as before.
-            return .opening
+            // Nothing loads a failed dictionary again by itself.
+            return .failed
         }
     }
 
@@ -511,6 +511,28 @@ class DetailContainerViewController: UIViewController {
         if marked { syncStateToActiveChild() }
         // What still waits on `dictId` was restored.
         removeOrphanedArticles(dictId: dictId)
+    }
+
+    /// A dictionary whose load ended in an error does not load again by itself;
+    /// its pending articles stop waiting and say so. Re-opening one looks it up again.
+    private func markLoadFailed(dictId: String) {
+        // The closures run while `openPages` is being changed: they must
+        // not read `articles`, `currentCompactIndex` or `openPages`.
+        let changed = openPages.resolvePending(
+            id: { $0.id },
+            isPending: { Self.isPending($0) },
+            resolve: { article in
+                guard article.dictId == dictId else { return nil }
+                var failed = article
+                failed.contentState = .loadFailed
+                return .missing(failed)
+            },
+            onStep: { step in
+                if case .markedMissing(_, let pending) = step {
+                    debugLog("⚠️ Dictionary failed to load: \(pending.word) in \(dictId)")
+                }
+            })
+        if changed { syncStateToActiveChild() }
     }
 
     /// Remove pending articles whose dictionary no longer exists (e.g. deleted after session save).

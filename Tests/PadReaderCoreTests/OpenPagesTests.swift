@@ -305,7 +305,8 @@ private enum Fix: Hashable {
     case linkRetries
     /// One watch per id replaces the two stages. Each check reads the object
     /// the collection holds now: it fills the pages from a ready object,
-    /// keeps them waiting on one still opening (or failed), keeps them
+    /// keeps them waiting on one still opening (or failed, without
+    /// `failedEnds`), keeps them
     /// waiting on none while the collection is empty, and removes them when
     /// the collection holds none otherwise. A check with no page waiting on
     /// the id drops the watch, and a check that ends the wait removes it
@@ -323,10 +324,13 @@ private enum Fix: Hashable {
     /// always looks an open not-imported page up again, and names a page of
     /// a source missing from the collection after an open page of that id.
     case gonePagesStay
+    /// A check that finds the source failed marks every waiting page of the
+    /// id as failed in place, instead of keeping it waiting.
+    case failedEnds
 
     /// The fixes the app has now; the faithful Reference of the sweep and
     /// the grids is built with them.
-    static let landed: Set<Fix> = [.linkRetries, .watchFollowsCurrent, .absenceJudged, .gonePagesStay]
+    static let landed: Set<Fix> = [.linkRetries, .watchFollowsCurrent, .absenceJudged, .gonePagesStay, .failedEnds]
 }
 
 /// Which child the container shows: `activeChild` being nil, `articlesVC`
@@ -351,6 +355,7 @@ private enum LogLine: Equatable, CustomStringConvertible {
     case restore(count: Int, currentIndex: Int, isViewLoaded: Bool, activeChild: String)
     case pendingCheck(id: String, action: PendingPageSource.Action)
     case notImported(word: String, dictId: String)
+    case loadFailed(word: String, dictId: String)
 
     var description: String {
         switch self {
@@ -376,6 +381,8 @@ private enum LogLine: Equatable, CustomStringConvertible {
             return "⏳ [ID] Pending on \(id): \(action)"
         case .notImported(let word, let dictId):
             return "📭 Dictionary not imported: \(word) in \(dictId)"
+        case .loadFailed(let word, let dictId):
+            return "⚠️ Dictionary failed to load: \(word) in \(dictId)"
         }
     }
 }
@@ -820,7 +827,10 @@ private final class Reference: Container {
             pendingDictSubscriptions[id] = .watch(dict)
             recorder.record(.rearmed(id))
         }
-        let readiness: PendingPageSource.Readiness? = dict.map { $0.isLoaded ? .ready : .opening }
+        let readiness: PendingPageSource.Readiness? = dict.map { source in
+            if source.isLoaded { return .ready }
+            return source.hasFailed && fixes.contains(.failedEnds) ? .failed : .opening
+        }
         let action = PendingPageSource.decide(
             source: readiness, expected: dict == nil && isDictExpected(id: id))
         debugLog(.pendingCheck(id: id, action: action))
@@ -829,7 +839,7 @@ private final class Reference: Container {
         recorder.record(.subscriptionsRemove(id))
         switch action {
         case .resolve: handleDictLoaded(dict!)
-        case .giveUp: preconditionFailure("a failed source reads as opening")
+        case .giveUp: markLoadFailed(dictId: id)
         case .sourceGone:
             if fixes.contains(.gonePagesStay), mutation != .goneClosesOpenedPages {
                 endWaitForGoneDict(dictId: id)
@@ -855,6 +865,20 @@ private final class Reference: Container {
         }
         if marked { syncStateToActiveChild() }
         removeOrphanedArticles(dictId: dictId)
+    }
+
+    /// `Fix.failedEnds`: every waiting page of `dictId` is marked failed in
+    /// place.
+    private func markLoadFailed(dictId: String) {
+        var changed = false
+        for index in articles.indices {
+            let article = articles[index]
+            guard article.dictId == dictId, case .pending = article.contentState else { continue }
+            articles[index].contentState = .failed
+            debugLog(.loadFailed(word: article.word, dictId: dictId))
+            changed = true
+        }
+        if changed { syncStateToActiveChild() }
     }
 
     /// `Fix.gonePagesStay`: the front page, asked for again under `id`, counts
@@ -1466,12 +1490,30 @@ private final class Rewired: Container {
         case .resolve:
             if let dict { handleDictLoaded(dict) }
         case .giveUp:
-            preconditionFailure("a failed source reads as opening")
+            markLoadFailed(dictId: id)
         case .sourceGone:
             endWaitForGoneDict(dictId: id)
         case .keepWaiting:
             break
         }
+    }
+
+    private func markLoadFailed(dictId: String) {
+        let changed = openPages.resolvePending(
+            id: { $0.id },
+            isPending: { Self.isPending($0) },
+            resolve: { article in
+                guard article.dictId == dictId else { return nil }
+                var failed = article
+                failed.contentState = .failed
+                return .missing(failed)
+            },
+            onStep: { step in
+                if case .markedMissing(_, let pending) = step {
+                    debugLog(.loadFailed(word: pending.word, dictId: dictId))
+                }
+            })
+        if changed { syncStateToActiveChild() }
     }
 
     private func endWaitForGoneDict(dictId: String) {
@@ -1495,8 +1537,8 @@ private final class Rewired: Container {
     }
 
     private nonisolated static func readiness(of source: TestSource) -> PendingPageSource.Readiness {
-        // A failed source keeps its pages waiting, as before.
-        source.isLoaded ? .ready : .opening
+        if source.isLoaded { return .ready }
+        return source.hasFailed ? .failed : .opening
     }
 
     private func isDictExpected(id: String) -> Bool {
@@ -2387,6 +2429,7 @@ private struct Coverage {
             "watch: followed an object that replaced the bound one",
             "watch: filled a page after the source finished loading",
             "watch: removed pages of a source that is gone",
+            "watch: marked the pages of a failed source",
             "watch: checked after a source appeared in an empty World",
             "watch: dropped with nothing pending", "watch: stopped by a layout transfer",
             "hidden: the World changed while not watching", "hidden: ended by a restore or clear",
@@ -2580,8 +2623,13 @@ private struct Coverage {
                 if bound != nil, bound?.serial == pre.serials[id], !filled.isEmpty {
                     hit("watch: filled a page after the source finished loading")
                 }
-            case .notLoaded, .failed:
+            case .notLoaded:
                 break
+            case .failed:
+                func failed(_ pages: [TestPage]) -> Int {
+                    pages.filter { $0.dictId == id && $0.contentState == .failed }.count
+                }
+                if failed(post.articles) > failed(pre.articles) { hit("watch: marked the pages of a failed source") }
             case .absent:
                 func notImported(_ pages: [TestPage]) -> Int {
                     pages.filter { $0.dictId == id && $0.contentState == .unavailable }.count
@@ -3261,6 +3309,28 @@ private struct SweepResult {
     /// Closes of a page that is not open after which Rewired holds the
     /// regular child and the Reference does not.
     var closeMissCreatedRegularEarly = 0
+    /// Points at which the quiescence invariant was asserted.
+    var quiescentPoints = 0
+}
+
+/// What is wrong with the waiting pages of a watching container whose every
+/// watch has been checked since the last change, with the library read, or
+/// nil when nothing is: no page waits on a source that is ready, failed, or
+/// missing and not expected, and every page that waits has a watch.
+private func quiescenceViolation(_ container: any Container) -> String? {
+    let world = container.world
+    for page in container.articles where page.contentState == .pending {
+        let id = page.dictId
+        switch world.status(of: id) {
+        case .loaded, .failed:
+            return "\(page) waits on a source that is \(world.status(of: id))"
+        case .absent where !world.expected.contains(id):
+            return "\(page) waits on a source that is gone"
+        case .notLoaded, .absent:
+            if container.pendingDictSubscriptions[id] == nil { return "\(page) waits with no watch" }
+        }
+    }
+    return nil
 }
 
 private func describeDifference(_ a: Snapshot, _ b: Snapshot) -> String {
@@ -3299,6 +3369,9 @@ private func sweep(rounds: Int, seed: UInt64, verbose: Bool, mutations: [Mutatio
         // snapshot taken when it was cleared.
         var watching = true
         var hiddenSince: Snapshot?
+        // Watched ids not checked since the last operation that was not a
+        // check. A check changes only the pages of its own id.
+        var unchecked: Set<String> = []
 
         for step in 0..<plan.length {
             let pre = State(reference)
@@ -3352,6 +3425,23 @@ private func sweep(rounds: Int, seed: UInt64, verbose: Bool, mutations: [Mutatio
                     if expected.articles != hiddenSince.articles || expected.index != hiddenSince.index {
                         Issue.record("round \(round) op \(step): \(op): a container not watching changed its pages; script \(script)")
                     }
+                }
+            }
+
+            // A watching container whose every watch has been checked since
+            // the last change leaves no page waiting for nothing. While it is
+            // not watching its pages have no watches, by design, and the
+            // check above holds instead.
+            if case .deliver(let id) = op {
+                unchecked.remove(id)
+            } else {
+                unchecked = Set(reference.pendingDictSubscriptions.keys)
+            }
+            unchecked.formIntersection(reference.pendingDictSubscriptions.keys)
+            if watching, reference.world.listed, unchecked.isEmpty {
+                result.quiescentPoints += 1
+                if let violation = quiescenceViolation(reference) {
+                    Issue.record("round \(round) op \(step): \(op): \(violation); script \(script)")
                 }
             }
 
@@ -4234,32 +4324,41 @@ struct OpenPagesTests {
         }
     }
 
-    @Test("A page whose source fails while it waits keeps waiting, and that watch blocks a new one")
+    @Test("A page whose source fails while it waits is marked failed, and a later page of that source arms a new watch")
     func pinWaitOnAFailedSource() {
         for (name, container) in fixedHarnesses({ Fixtures.world([.notLoaded]) }) {
             let page = TestPage.pending(word: "w1", dictId: "a", dictName: "A", origin: .restored)
             container.preloadArticle(page)
             container.viewDidLoad(target: .compact)
             deliverAll(container)
-            guard case .watch(let bound?)? = container.pendingDictSubscriptions["a"] else {
+            guard case .watch(_?)? = container.pendingDictSubscriptions["a"] else {
                 Issue.record("\(name): no watch bound to an object for a")
                 continue
             }
             container.world.fail("a")
-            deliverAll(container)
-            #expect(container.articles == [page], "\(name)")
-            #expect(container.pendingDictSubscriptions == ["a": .watch(bound)], "\(name)")
-
-            // Another page of the source finds the watch and arms nothing.
             _ = container.recorder.drain()
+            deliverAll(container)
+            var failed = page
+            failed.contentState = .failed
+            #expect(container.articles == [failed], "\(name)")
+            #expect(container.articles.map(\.origin) == [.restored], "\(name)")
+            #expect(container.pendingDictSubscriptions.isEmpty, "\(name)")
+            let events = container.recorder.drain()
+            #expect(events.contains(.log(.loadFailed(word: "w1", dictId: "a"))), "\(name)")
+            #expect(!events.contains(.emptied), "\(name)")
+
+            // Another page of the source arms a watch of its own, which marks
+            // it failed too.
             let another = TestPage.pending(word: "w3", dictId: "a", dictName: "A")
             container.pushArticle(another, animated: false)
-            let events = container.recorder.drain()
-            #expect(events.contains(.subscribe("a")), "\(name)")
-            #expect(!events.contains(.armed("a")), "\(name)")
+            let pushed = container.recorder.drain()
+            #expect(pushed.contains(.subscribe("a")), "\(name)")
+            #expect(pushed.contains(.armed("a")), "\(name)")
             deliverAll(container)
-            #expect(container.articles == [another, page], "\(name)")
-            #expect(container.pendingDictSubscriptions == ["a": .watch(bound)], "\(name)")
+            var anotherFailed = another
+            anotherFailed.contentState = .failed
+            #expect(container.articles == [anotherFailed, failed], "\(name)")
+            #expect(container.pendingDictSubscriptions.isEmpty, "\(name)")
         }
     }
 
@@ -4933,6 +5032,79 @@ struct OpenPagesTests {
         }
     }
 
+    // MARK: A source that fails
+
+    @Test("Every waiting page of a failed source is marked failed in place, whatever its origin")
+    func failedSourceMarksItsPages() {
+        for (name, container) in fixedHarnesses({ Fixtures.world([.notLoaded, .loaded]) }) {
+            container.viewDidLoad(target: .compact)
+            let other = TestPage(word: "w3", dictId: "b", dictName: "B", contentState: .loaded(html: "b3"))
+            container.restoreArticles([other], currentIndex: 0)
+            let opened = TestPage.pending(word: "w1", dictId: "a", dictName: "A")
+            container.pushArticle(opened, animated: false)
+            let restored = TestPage.pending(word: "w3", dictId: "a", dictName: "A", origin: .restored)
+            container.preloadArticle(restored)
+            deliverAll(container)
+            #expect(container.articles == [opened, other, restored], "\(name)")
+            container.userDidSwipe(to: 2)
+            let index = container.currentCompactIndex
+
+            container.world.fail("a")
+            _ = container.recorder.drain()
+            container.deliver("a")
+            var openedFailed = opened
+            openedFailed.contentState = .failed
+            var restoredFailed = restored
+            restoredFailed.contentState = .failed
+            #expect(container.articles == [openedFailed, other, restoredFailed], "\(name)")
+            #expect(container.articles.map(\.origin) == [.opened, .opened, .restored], "\(name)")
+            #expect(container.currentCompactIndex == index, "\(name)")
+            #expect(container.pendingDictSubscriptions.isEmpty, "\(name)")
+            let events = container.recorder.drain()
+            #expect(events.contains(.log(.loadFailed(word: "w1", dictId: "a"))), "\(name)")
+            #expect(events.contains(.log(.loadFailed(word: "w3", dictId: "a"))), "\(name)")
+            #expect(!events.contains(.emptied), "\(name)")
+        }
+    }
+
+    @Test("Re-opening a failed page looks it up again: failed again while the source fails, filled once a new object loads")
+    func reopeningAFailedPageRetries() {
+        for (name, container) in fixedHarnesses({ Fixtures.world([.notLoaded]) }) {
+            container.viewDidLoad(target: .compact)
+            let page = TestPage.pending(word: "w1", dictId: "a", dictName: "A")
+            container.pushArticle(page, animated: false)
+            deliverAll(container)
+            container.world.fail("a")
+            deliverAll(container)
+            var failed = page
+            failed.contentState = .failed
+            #expect(container.articles == [failed], "\(name)")
+
+            // A re-push with a waiting newcomer takes the newcomer and watches.
+            _ = container.recorder.drain()
+            container.pushArticle(page, animated: false)
+            #expect(container.articles == [page], "\(name) after a re-push")
+            #expect(container.recorder.drain().contains(.armed("a")), "\(name) after a re-push")
+            deliverAll(container)
+            #expect(container.articles == [failed], "\(name) after a re-push")
+
+            // A link to it while its source is listed looks it up again too.
+            container.handleEntryLink(word: "w1", fragment: nil, dictId: "a")
+            #expect(container.articles == [page], "\(name) after a link")
+            deliverAll(container)
+            #expect(container.articles == [failed], "\(name) after a link")
+
+            // A new object of the source loads: a re-push fills the page.
+            container.world.replace("a")
+            container.world.finishLoading("a")
+            container.pushArticle(page, animated: false)
+            deliverAll(container)
+            let entry = container.world.dict(id: "a")!.entries["w1"]!
+            #expect(container.articles == [page.filled(with: entry)], "\(name) after a new object loaded")
+            #expect(container.pendingDictSubscriptions.isEmpty, "\(name)")
+        }
+    }
+
     // MARK: The sequence sweep
 
     @Test("Reference and Rewired agree after every operation of 800 generated scripts, and every wrong rule is noticed")
@@ -4948,6 +5120,7 @@ struct OpenPagesTests {
         // The one known difference in which children exist is reached, not
         // only allowed.
         #expect(result.closeMissCreatedRegularEarly > 0, "no generated input reached close miss created the regular child early")
+        #expect(result.quiescentPoints > 0, "the quiescence invariant was never asserted")
 
         #expect(Mutation.allCases.count == 18)
         // The early return of removeOrphanedArticles for no match is met when
