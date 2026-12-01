@@ -27,6 +27,7 @@ private enum ContentState: Equatable {
     case pending
     case loaded(html: String)
     case notFound
+    case unavailable
 }
 
 /// Stands for `MDictWordEntry`: the key the entry is stored under, its
@@ -85,6 +86,7 @@ private struct TestPage: Equatable, CustomStringConvertible {
         case .pending: state = "pending"
         case .loaded(let html): state = "loaded \(html)"
         case .notFound: state = "notFound"
+        case .unavailable: state = "unavailable"
         }
         return "\(id)(\(dictName))[\(state)]" + (resolvedFrom.map { "<-\($0)" } ?? "")
     }
@@ -1044,6 +1046,7 @@ private final class Reference: Container {
     private static func repushPhase(of state: ContentState) -> PageRepush.Phase { // 767
         if case .pending = state { return .waiting }                            // 768
         if case .notFound = state { return .missing }                           // 769
+        if case .unavailable = state { return .missing }
         return .shown                                                           // 770
     }
 
@@ -1537,9 +1540,11 @@ private final class Rewired: Container {
     }
 
     private nonisolated static func repushPhase(of state: ContentState) -> PageRepush.Phase {
-        if case .pending = state { return .waiting }
-        if case .notFound = state { return .missing }
-        return .shown
+        switch state {
+        case .pending: return .waiting
+        case .loaded: return .shown
+        case .notFound, .unavailable: return .missing
+        }
     }
 
     func preloadArticle(_ article: TestPage) {
@@ -2278,7 +2283,7 @@ private struct Coverage {
         switch page.contentState {
         case .pending: return .waiting
         case .loaded: return .shown
-        case .notFound: return .missing
+        case .notFound, .unavailable: return .missing
         }
     }
 
@@ -2507,7 +2512,7 @@ private func phase(_ page: TestPage) -> PageRepush.Phase {
     switch page.contentState {
     case .pending: return .waiting
     case .loaded: return .shown
-    case .notFound: return .missing
+    case .notFound, .unavailable: return .missing
     }
 }
 
@@ -4316,6 +4321,31 @@ struct OpenPagesTests {
             container.pendingDictSubscriptions.removeAll()
 
             container.handleEntryLink(word: "w1", fragment: nil, dictId: "a")
+            #expect(container.articles == [page, other], "\(name)")
+            #expect(container.pendingDictSubscriptions == ["a": .watch(nil)], "\(name)")
+
+            deliverAll(container)
+            container.world.finishLoading("a")
+            deliverAll(container)
+            let filled = TestPage(word: "w1", dictId: "a", dictName: "A", contentState: .loaded(html: "a1"))
+            #expect(container.articles == [filled, other], "\(name)")
+            #expect(container.pendingDictSubscriptions.isEmpty, "\(name)")
+        }
+    }
+
+    // MARK: A page whose source is not imported
+
+    @Test("Pushing a waiting page over an open not-imported page takes the newcomer and watches its source")
+    func pushReplacesAnUnavailablePage() {
+        for (name, container) in fixedHarnesses({ Fixtures.world([.notLoaded, .loaded]) }) {
+            container.viewDidLoad(target: .regular)
+            let other = TestPage(word: "w3", dictId: "b", dictName: "B", contentState: .loaded(html: "b3"))
+            let gone = TestPage(word: "w1", dictId: "a", dictName: "A", contentState: .unavailable)
+            container.restoreArticles([other, gone], currentIndex: 0)
+            #expect(container.pendingDictSubscriptions.isEmpty, "\(name)")
+
+            let page = TestPage.pending(word: "w1", dictId: "a", dictName: "A")
+            container.pushArticle(page, animated: false)
             #expect(container.articles == [page, other], "\(name)")
             #expect(container.pendingDictSubscriptions == ["a": .watch(nil)], "\(name)")
 

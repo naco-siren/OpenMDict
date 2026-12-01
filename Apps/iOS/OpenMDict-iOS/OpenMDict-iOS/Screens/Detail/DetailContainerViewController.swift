@@ -814,9 +814,11 @@ class DetailContainerViewController: UIViewController {
     }
 
     private nonisolated static func repushPhase(of state: ArticleContentState) -> PageRepush.Phase {
-        if case .pending = state { return .waiting }
-        if case .notFound = state { return .missing }
-        return .shown
+        switch state {
+        case .pending: return .waiting
+        case .loaded: return .shown
+        case .notFound, .unavailable: return .missing
+        }
     }
 
     func preloadArticle(_ article: ArticleDisplayItem) {

@@ -17,6 +17,7 @@ nonisolated enum ArticleContentState: Equatable, Hashable {
     case pending                              // Dictionary not loaded yet
     case loaded(html: String, css: String?)   // Content available
     case notFound                             // Dictionary loaded but word not found
+    case unavailable                          // Dictionary not imported here
 
     var html: String? {
         if case .loaded(let html, _) = self { return html }
