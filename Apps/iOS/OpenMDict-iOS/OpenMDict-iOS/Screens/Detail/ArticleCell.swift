@@ -7,6 +7,7 @@
 //  WKNavigationDelegate, drag, and jump search are handled by ArticlePageView.
 //
 
+import PadReaderCore
 import PadReaderUI
 import UIKit
 import WebKit

@@ -16,6 +16,7 @@
 //  Recycling caps the live cell/WKWebView working set to the visible window.
 //
 
+import PadReaderCore
 import PadReaderUI
 import UIKit
 import WebKit

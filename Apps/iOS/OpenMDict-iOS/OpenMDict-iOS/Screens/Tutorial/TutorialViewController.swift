@@ -13,6 +13,7 @@
 
 import UIKit
 import WebKit
+import PadReaderCore
 
 final class TutorialViewController: UIViewController {
 

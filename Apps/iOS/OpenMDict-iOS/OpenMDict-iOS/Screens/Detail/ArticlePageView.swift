@@ -16,6 +16,7 @@
 
 import UIKit
 import OpenMDict
+import PadReaderCore
 import PadReaderUI
 import WebKit
 
