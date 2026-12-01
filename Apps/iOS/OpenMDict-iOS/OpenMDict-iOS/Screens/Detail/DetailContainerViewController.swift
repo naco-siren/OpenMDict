@@ -1120,10 +1120,15 @@ extension DetailContainerViewController: ArticleCellDelegate, ArticleViewControl
         // or the key a lookup fallback matched (shown as "word → key").
         var shownWord = word
         let resetsCurrent = activeChild === articleVC
-        // Check if we already have this article; if so it moves to the front
-        if let evicted = openPages.bringToFront(
-            withID: "\(dictId):\(word)", id: { $0.id }, resetsCurrent: resetsCurrent) {
+        let wantedID = "\(dictId):\(word)"
+        // The article bringToFront would move (first match).
+        let open = articles.first { $0.id == wantedID }
+        let retries = open.map { linkRetries($0, dictId: dictId) } ?? false
+        if let open, !retries,
+           let evicted = openPages.bringToFront(withID: wantedID, id: { $0.id }, resetsCurrent: resetsCurrent) {
             logEviction(evicted)
+            // A waiting article must have its dictionary watched; harmless when it is.
+            if Self.isPending(open) { subscribeToDict(id: dictId) }
         } else {
             // Create new article - try to load content if dictionary is ready.
             // Use preferredTitle (userDisplayName → extractedTitle → metadata.title
@@ -1141,6 +1146,11 @@ extension DetailContainerViewController: ArticleCellDelegate, ArticleViewControl
                 subscribeToDict(id: dictId)
             }
             shownWord = article.word
+            // A fallback may have found it under another key: the article it
+            // retries must not stay behind under the word's id.
+            if open != nil, article.id != wantedID {
+                _ = openPages.removePage(withID: wantedID, id: { $0.id })
+            }
             // A fallback may have matched a key that is already shown;
             // that article is replaced.
             logEviction(openPages.insertAtFront(article, id: { $0.id }, resetsCurrent: resetsCurrent))
@@ -1161,6 +1171,19 @@ extension DetailContainerViewController: ArticleCellDelegate, ArticleViewControl
             word: shownWord, dictId: dictId,
             lookupContextDictId: ctx.dictId, lookupContextGroupId: ctx.groupId
         )
+    }
+
+    /// Whether a link into dictionary `dictId` looks the open article `open`
+    /// up again instead of moving it to the front. Only an article that shows
+    /// nothing is retried, weighed like a request that arrives still waiting,
+    /// as pushArticle weighs one.
+    /// It is retried only while its dictionary is listed: for one that is not,
+    /// a pending copy would be removed or wait for nothing, so the article
+    /// keeps what it says.
+    private func linkRetries(_ open: ArticleDisplayItem, dictId: String) -> Bool {
+        let phase = Self.repushPhase(of: open.contentState)
+        guard PageRepush.decide(open: phase, new: .waiting).choice == .takeNew else { return false }
+        return DictionaryService.shared.dict(id: dictId) != nil
     }
 
     func articleCell(_ cell: ArticleCell, didTapEntryLink word: String, fragment: String?, inDict dictId: String) {

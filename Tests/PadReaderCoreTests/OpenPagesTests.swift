@@ -259,7 +259,16 @@ private enum Stage: Equatable, CustomStringConvertible {
 
 /// A change to the container's rules that a Reference can be built with,
 /// on top of the transcription.
-private enum Fix: Hashable {}
+private enum Fix: Hashable {
+    /// A link to an open page that shows nothing looks it up again while
+    /// its source is listed, and a link to an open waiting page arms a
+    /// watch.
+    case linkRetries
+
+    /// The fixes the app has now; the faithful Reference of the sweep and
+    /// the grids is built with them.
+    static let landed: Set<Fix> = [.linkRetries]
+}
 
 /// Which child the container shows: `activeChild` being nil, `articlesVC`
 /// (many pages side by side) or `articleVC` (one page at a time).
@@ -442,7 +451,9 @@ private protocol Container: AnyObject {
     var articles: [TestPage] { get }
     var currentCompactIndex: Int { get }
     var articlesCapacityLimit: Int { get }
-    var pendingDictSubscriptions: [String: Stage] { get }
+    /// Settable so that a test can put a page in the state of one whose
+    /// watch is gone.
+    var pendingDictSubscriptions: [String: Stage] { get set }
     var isViewLoaded: Bool { get }
     var regularCreated: Bool { get }
     var compactCreated: Bool { get }
@@ -493,8 +504,9 @@ private enum Mutation: String, CaseIterable {
     case pushArmsOnlySurvivors
     /// i. Faithful: push leaves the index with the regular child.
     case pushResetsIndexWithRegularChild
-    /// j. Faithful: a link to an open waiting page arms nothing.
-    case linkToOpenWaitingPageArms
+    /// j. Faithful (`Fix.linkRetries`): a link to an open missing page whose
+    /// source is listed looks it up again.
+    case linkToOpenMissingPageNotRetried
     /// k. Faithful: lookups by id take the first match.
     case byIDTakesLastMatch
     /// l. Faithful: close finds a page equal in every field.
@@ -603,9 +615,9 @@ private final class Reference: Container {
     /// are assigned and the child is put in place without a sync.
     static func fixture(
         _ pages: [TestPage], current: Int, limit: Int, child: Child,
-        mutation: Mutation? = nil, world: World = World(sources: [])
+        mutation: Mutation? = nil, fixes: Set<Fix> = Fix.landed, world: World = World(sources: [])
     ) -> Reference {
-        let reference = Reference(mutation: mutation, world: world, limit: limit)
+        let reference = Reference(mutation: mutation, fixes: fixes, world: world, limit: limit)
         reference.articles = pages
         reference.currentCompactIndex = current
         switch child {
@@ -1020,17 +1032,22 @@ private final class Reference: Container {
 
     func handleEntryLink(word: String, fragment: String?, dictId: String) {     // 1151
         var shownWord = word                                                    // 1154
+        let wantedID = "\(dictId):\(word)"
         let found: Int?
         if mutation == .byIDTakesLastMatch {
-            found = articles.lastIndex(where: { $0.id == "\(dictId):\(word)" })
+            found = articles.lastIndex(where: { $0.id == wantedID })
         } else {
-            found = articles.firstIndex(where: { $0.id == "\(dictId):\(word)" }) // 1156
+            found = articles.firstIndex(where: { $0.id == wantedID })           // 1156
         }
-        if let existingIndex = found {
+        let retries = fixes.contains(.linkRetries)
+            && found.map { linkRetries(articles[$0], dictId: dictId) } ?? false
+        // Armed after the trim, which logs its eviction first.
+        var armsMovedPage = false
+        if let existingIndex = found, !retries {
             let article = articles.remove(at: existingIndex)                    // 1158
             articles.insert(article, at: 0)                                     // 1159
-            if mutation == .linkToOpenWaitingPageArms, case .pending = article.contentState {
-                subscribeToDict(id: dictId)
+            if fixes.contains(.linkRetries), case .pending = article.contentState {
+                armsMovedPage = true
             }
         } else {
             let dict = world.dict(id: dictId)                                   // 1166
@@ -1043,6 +1060,20 @@ private final class Reference: Container {
                 subscribeToDict(id: dictId)                                     // 1174
             }
             shownWord = article.word                                            // 1176
+            // A retry that a fallback renamed leaves no page under the word's id.
+            if retries, article.id != wantedID {
+                let stale: Int?
+                if mutation == .byIDTakesLastMatch {
+                    stale = articles.lastIndex(where: { $0.id == wantedID })
+                } else {
+                    stale = articles.firstIndex(where: { $0.id == wantedID })
+                }
+                if let staleIndex = stale {
+                    articles.remove(at: staleIndex)
+                    currentCompactIndex = OpenPageIndex.afterRemoving(
+                        at: staleIndex, current: currentCompactIndex, remainingCount: articles.count)
+                }
+            }
             if mutation == .linkInsertRemovesEverySameID {
                 articles.removeAll(where: { $0.id == article.id })
             } else if mutation == .byIDTakesLastMatch {
@@ -1058,6 +1089,9 @@ private final class Reference: Container {
         }
 
         trimToCapacity()                                                        // 1185
+        if armsMovedPage {
+            subscribeToDict(id: dictId)
+        }
 
         let showsOnePage: Bool
         if mutation == .linkUsesPushFlag {
@@ -1076,6 +1110,15 @@ private final class Reference: Container {
         }
 
         recorder.record(.history(shownWord))                                    // 1199
+    }
+
+    /// `Fix.linkRetries`: an open page is looked up again when a newcomer
+    /// that waits would replace it and its source is listed.
+    private func linkRetries(_ open: TestPage, dictId: String) -> Bool {
+        let phase = Self.repushPhase(of: open.contentState)
+        guard PageRepush.decide(open: phase, new: .waiting).choice == .takeNew else { return false }
+        if mutation == .linkToOpenMissingPageNotRetried { return false }
+        return world.dict(id: dictId) != nil
     }
 
     func didChangePage(_ index: Int) {                                          // 1219
@@ -1429,9 +1472,15 @@ private final class Rewired: Container {
     func handleEntryLink(word: String, fragment: String?, dictId: String) {
         var shownWord = word
         let resetsCurrent = activeChild === articleVC
-        if let evicted = openPages.bringToFront(
-            withID: "\(dictId):\(word)", id: { $0.id }, resetsCurrent: resetsCurrent) {
+        let wantedID = "\(dictId):\(word)"
+        // The page bringToFront would move (first match).
+        let open = articles.first { $0.id == wantedID }
+        let retries = open.map { linkRetries($0, dictId: dictId) } ?? false
+        if let open, !retries,
+           let evicted = openPages.bringToFront(withID: wantedID, id: { $0.id }, resetsCurrent: resetsCurrent) {
             logEviction(evicted)
+            // A waiting page must have its source watched; harmless when it is.
+            if Self.isPending(open) { subscribeToDict(id: dictId) }
         } else {
             let dict = world.dict(id: dictId)
             let dictName = dict?.preferredTitle ?? dictId
@@ -1443,6 +1492,11 @@ private final class Rewired: Container {
                 subscribeToDict(id: dictId)
             }
             shownWord = article.word
+            // A fallback may have found it under another key: the page it
+            // retries must not stay behind under the word's id.
+            if open != nil, article.id != wantedID {
+                _ = openPages.removePage(withID: wantedID, id: { $0.id })
+            }
             // A fallback may have matched a key that is already shown; that page is replaced.
             logEviction(openPages.insertAtFront(article, id: { $0.id }, resetsCurrent: resetsCurrent))
         }
@@ -1457,6 +1511,12 @@ private final class Rewired: Container {
         }
 
         recorder.record(.history(shownWord))
+    }
+
+    private func linkRetries(_ open: TestPage, dictId: String) -> Bool {
+        let phase = Self.repushPhase(of: open.contentState)
+        guard PageRepush.decide(open: phase, new: .waiting).choice == .takeNew else { return false }
+        return world.dict(id: dictId) != nil
     }
 
     func didChangePage(_ index: Int) {
@@ -2292,6 +2352,15 @@ private func pinHarnesses(_ world: () -> World) -> [(name: String, container: an
     [("Reference", Reference(world: world(), limit: 10)), ("Rewired", Rewired(world: world(), limit: 10))]
 }
 
+/// The Reference with the landed fixes and Rewired, each with its own World
+/// from `world`, named for the messages of a failed expectation.
+private func fixedHarnesses(_ world: () -> World) -> [(name: String, container: any Container)] {
+    [
+        ("Reference", Reference(fixes: Fix.landed, world: world(), limit: 10)),
+        ("Rewired", Rewired(world: world(), limit: 10)),
+    ]
+}
+
 // MARK: - Grid for the per-operation differentials
 
 /// The small cases every operation is run on: both page populations by
@@ -2669,8 +2738,10 @@ private enum Grid {
         let result = run(setups, stopAtFirstDifference: mutation != nil) { test, word, result in
             guard !linkCaseIsLeftOut(test) else { return }
             let word = word ?? "zz"
+            // bringToFront's contract is the transcription's move.
             let reference = Reference.fixture(
-                test.pages, current: test.current, limit: test.limit, child: test.child, mutation: mutation)
+                test.pages, current: test.current, limit: test.limit, child: test.child,
+                mutation: mutation, fixes: [])
             reference.handleEntryLink(word: word, fragment: nil, dictId: "d")
             let events = reference.recorder.drain()
 
@@ -2823,7 +2894,7 @@ private func sweep(rounds: Int, seed: UInt64, verbose: Bool, mutations: [Mutatio
 
     for round in 0..<rounds {
         let plan = writer.plan(round: round)
-        let reference = Reference(world: plan.world(), limit: plan.startLimit, verbose: verbose)
+        let reference = Reference(fixes: Fix.landed, world: plan.world(), limit: plan.startLimit, verbose: verbose)
         let rewired = Rewired(world: plan.world(), limit: plan.startLimit, verbose: verbose)
 
         var script: [Op] = []
@@ -2876,7 +2947,7 @@ private func sweep(rounds: Int, seed: UInt64, verbose: Bool, mutations: [Mutatio
 
         for mutation in mutations {
             let mutant = Reference(
-                mutation: mutation, world: plan.world(), limit: plan.startLimit, verbose: verbose)
+                mutation: mutation, fixes: Fix.landed, world: plan.world(), limit: plan.startLimit, verbose: verbose)
             // Up to the first difference the mutant is in the state the
             // script was drawn for, so every operation is still valid.
             for (step, op) in script.enumerated() {
@@ -3634,7 +3705,7 @@ struct OpenPagesTests {
         // The three that live in the container's own glue are judged by the
         // sequence sweep only.
         let covered = Set(runs.map { $0.0 })
-        let glueOnly: Set<Mutation> = [.linkUsesPushFlag, .linkToOpenWaitingPageArms, .enforceCapacityAlwaysSyncs]
+        let glueOnly: Set<Mutation> = [.linkUsesPushFlag, .linkToOpenMissingPageNotRetried, .enforceCapacityAlwaysSyncs]
         #expect(covered.union(glueOnly) == Set(Mutation.allCases))
         #expect(covered.isDisjoint(with: glueOnly))
     }
@@ -3812,6 +3883,84 @@ struct OpenPagesTests {
         deliverAll(reference)
         #expect(reference.articles == [page.filled(with: bound.entries["w1"]!)])
         #expect(reference.pendingDictSubscriptions.isEmpty)
+    }
+
+    // MARK: A link to an open page that shows nothing
+
+    @Test("A link to an open missing page whose listed source now has the word fills it at the front")
+    func linkRetriesAMissingPage() {
+        for (name, container) in fixedHarnesses({ Fixtures.world([.loaded, .loaded]) }) {
+            container.viewDidLoad(target: .compact)
+            let other = TestPage(word: "w3", dictId: "b", dictName: "B", contentState: .loaded(html: "b3"))
+            let gone = TestPage(word: "w1", dictId: "a", dictName: "A", contentState: .notFound)
+            container.restoreArticles([other, gone], currentIndex: 1)
+            _ = container.recorder.drain()
+
+            container.handleEntryLink(word: "w1", fragment: nil, dictId: "a")
+            let filled = TestPage(word: "w1", dictId: "a", dictName: "A", contentState: .loaded(html: "a1"))
+            #expect(container.articles == [filled, other], "\(name)")
+            #expect(container.currentCompactIndex == 0, "\(name)")
+            #expect(container.pendingDictSubscriptions.isEmpty, "\(name)")
+            #expect(container.recorder.drain().last == .history("w1"), "\(name)")
+        }
+    }
+
+    @Test("A retry that a fallback finds under another key leaves only that key's page")
+    func linkRetryUnderAFallbackKey() {
+        for (name, container) in fixedHarnesses({ Fixtures.world([.loaded]) }) {
+            container.viewDidLoad(target: .compact)
+            let gone = TestPage(word: "w2", dictId: "a", dictName: "A", contentState: .notFound)
+            let key = TestPage(word: "w1", dictId: "a", dictName: "A", contentState: .loaded(html: "old"))
+            let other = TestPage(word: "w3", dictId: "a", dictName: "A", contentState: .loaded(html: "a3"))
+            container.restoreArticles([other, gone, key], currentIndex: 2)
+            _ = container.recorder.drain()
+
+            container.handleEntryLink(word: "w2", fragment: nil, dictId: "a")
+            let found = TestPage(
+                word: "w1", dictId: "a", dictName: "A", contentState: .loaded(html: "a1"), resolvedFrom: "w2")
+            #expect(container.articles == [found, other], "\(name)")
+            #expect(container.currentCompactIndex == 0, "\(name)")
+            #expect(container.recorder.drain().last == .history("w1"), "\(name)")
+        }
+    }
+
+    @Test("A link to an open missing page whose source left moves it to the front unchanged")
+    func linkMovesAMissingPageOfAnUnlistedSource() {
+        for (name, container) in fixedHarnesses({ Fixtures.world([.loaded, .loaded]) }) {
+            container.viewDidLoad(target: .regular)
+            let other = TestPage(word: "w3", dictId: "b", dictName: "B", contentState: .loaded(html: "b3"))
+            let gone = TestPage(word: "w1", dictId: "a", dictName: "A", contentState: .notFound)
+            container.restoreArticles([other, gone], currentIndex: 0)
+            container.world.remove("a")
+            _ = container.recorder.drain()
+
+            container.handleEntryLink(word: "w1", fragment: nil, dictId: "a")
+            #expect(container.articles == [gone, other], "\(name)")
+            #expect(container.pendingDictSubscriptions.isEmpty, "\(name)")
+            #expect(!container.recorder.drain().contains(.subscribe("a")), "\(name)")
+        }
+    }
+
+    @Test("A link to an open waiting page whose watch is gone arms one, and a later load fills the page")
+    func linkArmsAWaitingPage() {
+        for (name, container) in fixedHarnesses({ Fixtures.world([.notLoaded]) }) {
+            container.viewDidLoad(target: .compact)
+            let other = TestPage(word: "w3", dictId: "a", dictName: "A", contentState: .loaded(html: "a3"))
+            let page = TestPage.pending(word: "w1", dictId: "a", dictName: "A")
+            container.restoreArticles([other, page], currentIndex: 0)
+            container.pendingDictSubscriptions.removeAll()
+
+            container.handleEntryLink(word: "w1", fragment: nil, dictId: "a")
+            #expect(container.articles == [page, other], "\(name)")
+            #expect(container.pendingDictSubscriptions == ["a": .stage1], "\(name)")
+
+            deliverAll(container)
+            container.world.finishLoading("a")
+            deliverAll(container)
+            let filled = TestPage(word: "w1", dictId: "a", dictName: "A", contentState: .loaded(html: "a1"))
+            #expect(container.articles == [filled, other], "\(name)")
+            #expect(container.pendingDictSubscriptions.isEmpty, "\(name)")
+        }
     }
 
     // MARK: The sequence sweep
