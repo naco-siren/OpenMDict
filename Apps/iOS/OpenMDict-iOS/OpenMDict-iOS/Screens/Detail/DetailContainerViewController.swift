@@ -856,7 +856,7 @@ class DetailContainerViewController: UIViewController {
         switch state {
         case .pending: return .waiting
         case .loaded: return .shown
-        case .notFound, .unavailable: return .missing
+        case .notFound, .unavailable, .loadFailed: return .missing
         }
     }
 

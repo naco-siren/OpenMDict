@@ -28,6 +28,7 @@ private enum ContentState: Equatable {
     case loaded(html: String)
     case notFound
     case unavailable
+    case failed
 }
 
 /// Stands for `MDictWordEntry`: the key the entry is stored under, its
@@ -102,6 +103,7 @@ private struct TestPage: Equatable, CustomStringConvertible {
         case .loaded(let html): state = "loaded \(html)"
         case .notFound: state = "notFound"
         case .unavailable: state = "unavailable"
+        case .failed: state = "failed"
         }
         return "\(id)(\(dictName))[\(state)]" + (resolvedFrom.map { "<-\($0)" } ?? "")
             + (origin == .restored ? "^r" : "")
@@ -1109,6 +1111,7 @@ private final class Reference: Container {
         if case .pending = state { return .waiting }                            // 768
         if case .notFound = state { return .missing }                           // 769
         if case .unavailable = state { return .missing }
+        if case .failed = state { return .missing }
         return .shown                                                           // 770
     }
 
@@ -1645,7 +1648,7 @@ private final class Rewired: Container {
         switch state {
         case .pending: return .waiting
         case .loaded: return .shown
-        case .notFound, .unavailable: return .missing
+        case .notFound, .unavailable, .failed: return .missing
         }
     }
 
@@ -2414,7 +2417,7 @@ private struct Coverage {
         switch page.contentState {
         case .pending: return .waiting
         case .loaded: return .shown
-        case .notFound, .unavailable: return .missing
+        case .notFound, .unavailable, .failed: return .missing
         }
     }
 
@@ -2680,7 +2683,7 @@ private func phase(_ page: TestPage) -> PageRepush.Phase {
     switch page.contentState {
     case .pending: return .waiting
     case .loaded: return .shown
-    case .notFound, .unavailable: return .missing
+    case .notFound, .unavailable, .failed: return .missing
     }
 }
 

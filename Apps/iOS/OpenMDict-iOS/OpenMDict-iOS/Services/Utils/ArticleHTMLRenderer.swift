@@ -230,6 +230,15 @@ enum ArticleHTMLRenderer {
         return renderStatus(icon: "📭", title: word, detail: detail, traitCollection: traitCollection)
     }
 
+    // MARK: - Load Failed State
+
+    /// A page whose dictionary failed to load. The line is the one the
+    /// sidebar shows for a dictionary that is not loaded.
+    static func renderLoadFailed(word: String, dictName: String, traitCollection: UITraitCollection) -> String {
+        let detail = dictName.isEmpty ? L10n.Sidebar.dictionaryNotLoaded : "\(dictName) · \(L10n.Sidebar.dictionaryNotLoaded)"
+        return renderStatus(icon: "⚠️", title: word, detail: detail, traitCollection: traitCollection)
+    }
+
     /// A centred status page: an icon, a title and one line of detail, laid
     /// out like the not-found page.
     private static func renderStatus(

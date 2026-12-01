@@ -131,6 +131,11 @@ class ArticleCell: UICollectionViewCell {
             pageView.removePendingOverlay()
             let html = ArticleHTMLRenderer.renderUnavailable(word: article.word, dictName: article.dictName, traitCollection: traitCollection)
             pageView.loadHTMLContent(html)
+
+        case .loadFailed:
+            pageView.removePendingOverlay()
+            let html = ArticleHTMLRenderer.renderLoadFailed(word: article.word, dictName: article.dictName, traitCollection: traitCollection)
+            pageView.loadHTMLContent(html)
         }
     }
 
