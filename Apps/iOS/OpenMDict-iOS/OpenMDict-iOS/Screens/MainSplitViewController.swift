@@ -1573,6 +1573,7 @@ extension MainSplitViewController {
             currentArticleIndex: detailContainer.currentVisibleArticleIndex,
             columnTarget: columnTargetSnapshot
         )
+        detailContainer.stopWatchingDictionaries()
     }
 
     /// Read state from the compact tab bar controller and apply to regular-mode VCs.
@@ -1626,6 +1627,7 @@ extension MainSplitViewController {
                 configureColumns(for: .lookup)
             }
         }
+        compactTabBarController.lookupDetailContainer.stopWatchingDictionaries()
     }
 }
 

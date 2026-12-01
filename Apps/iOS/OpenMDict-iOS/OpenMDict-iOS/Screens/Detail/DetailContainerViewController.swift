@@ -86,8 +86,19 @@ class DetailContainerViewController: UIViewController {
     /// Subscriptions
     private var cancellables = Set<AnyCancellable>()
     
-    /// Per-dictionary subscriptions for pending articles (dictId → subscription)
-    private var pendingDictSubscriptions: [String: AnyCancellable] = [:]
+    /// The watch kept for the pending articles of one dictionary id.
+    private struct DictWatch {
+        /// Re-check on changes that can bring, remove or replace the dictionary.
+        var triggers: [AnyCancellable]
+        /// The object the list held for the id at the last check. Weak: a
+        /// freed object reads nil, which differs from any listed object.
+        weak var bound: MDict?
+        /// That object's load-state subscription.
+        var loadState: AnyCancellable?
+    }
+
+    /// Per-dictionary watches for pending articles (dictId → watch)
+    private var pendingDictSubscriptions: [String: DictWatch] = [:]
     
     /// All articles (for state restoration)
     var allArticles: [ArticleDisplayItem] { articles }
@@ -373,41 +384,82 @@ class DetailContainerViewController: UIViewController {
 
     // MARK: - Pending Article Subscriptions
 
-    /// Subscribe to a specific dictionary's load state for pending articles.
-    /// Waits for allDictionaries to populate, then either subscribes to the dict's
-    /// load state or removes orphaned articles if the dict no longer exists.
+    /// Watches dictionary `id` for the pending articles that wait on it until a
+    /// check ends the wait. Each check looks at the object the service lists
+    /// under `id` now, so a deleted, failed or re-imported dictionary is seen.
     private func subscribeToDict(id: String) {
-        // Already subscribed
+        // A watch still in the table keeps its triggers, so it already covers `id`.
         guard pendingDictSubscriptions[id] == nil else { return }
-
-        // Wait for metadata to load (first non-empty emission), then branch
-        pendingDictSubscriptions[id] = DictionaryService.shared.$allDictionaries
-            .first { !$0.isEmpty }
+        let listing = DictionaryService.shared.$allDictionaries
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] dicts in
-                guard let self else { return }
-                self.pendingDictSubscriptions.removeValue(forKey: id)
-
-                guard let dict = dicts.first(where: { $0.id == id }) else {
-                    // Dictionary no longer exists — remove orphaned pending articles
-                    self.removeOrphanedArticles(dictId: id)
-                    return
-                }
-
-                // Dictionary exists — wait for it to finish loading
-                if dict.state == .loaded {
-                    self.handleDictLoaded(dict)
-                } else {
-                    self.pendingDictSubscriptions[id] = dict.$state
-                        .filter { $0 == .loaded }
-                        .first()
-                        .receive(on: DispatchQueue.main)
-                        .sink { [weak self] _ in
-                            self?.handleDictLoaded(dict)
-                        }
-                }
-            }
+            .sink { [weak self] _ in self?.checkPendingDict(id: id) }
+        pendingDictSubscriptions[id] = DictWatch(triggers: [listing])
     }
+
+    /// Decides for the pending articles of dictionary `id`, from the object
+    /// the service lists under `id` now and that object's load state.
+    private func checkPendingDict(id: String) {
+        guard var watch = pendingDictSubscriptions[id] else { return }
+        // Nothing waits on `id` any more (closed or already filled): stop watching.
+        guard articles.contains(where: { $0.dictId == id && Self.isPending($0) }) else {
+            pendingDictSubscriptions.removeValue(forKey: id)
+            return
+        }
+        // Read now, after the main-queue hop: the list and state are current.
+        let dict = DictionaryService.shared.dict(id: id)
+        if dict == nil || dict !== watch.bound {
+            // Added, removed or replaced: follow the object listed now.
+            watch.bound = dict
+            watch.loadState = dict?.$state.dropFirst()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.checkPendingDict(id: id) }
+            pendingDictSubscriptions[id] = watch
+        }
+        let action = PendingPageSource.decide(
+            source: dict.map { Self.readiness(of: $0.state) },
+            expected: dict == nil && isDictExpected(id: id))
+        debugLog("⏳ [\(instanceID)] Pending on \(id): \(action)")
+        guard action != .keepWaiting else { return }
+        // Removed before acting, so that a watch armed meanwhile (for example
+        // from onArticlesEmptied) is not swallowed.
+        pendingDictSubscriptions.removeValue(forKey: id)
+        switch action {
+        case .resolve:
+            if let dict { handleDictLoaded(dict) }
+        case .giveUp:
+            assertionFailure("a failed dictionary is not reported until .error maps to .failed")
+        case .sourceGone:
+            removeOrphanedArticles(dictId: id)
+        case .keepWaiting:
+            break
+        }
+    }
+
+    /// How far a listed dictionary has come, as the pending-article decision
+    /// reads it.
+    private nonisolated static func readiness(of state: MDictLoadState) -> PendingPageSource.Readiness {
+        switch state {
+        case .loaded:
+            return .ready
+        case .unloaded, .loading, .metadataLoaded:
+            return .opening
+        case .error:
+            // A failed dictionary keeps its articles waiting, as before.
+            return .opening
+        }
+    }
+
+    /// Whether a dictionary the service does not list may still join it:
+    /// while the list is empty, the library may not have been read yet.
+    private func isDictExpected(id: String) -> Bool {
+        DictionaryService.shared.allDictionaries.isEmpty
+    }
+
+    /// Stops watching dictionaries for pending articles. Called on the
+    /// container a layout transfer leaves: the next transfer back replaces its
+    /// articles and watches again (restoreArticles), and a container that is
+    /// not shown must not close articles or fire onArticlesEmptied meanwhile.
+    func stopWatchingDictionaries() { pendingDictSubscriptions.removeAll() }
 
     /// Remove pending articles whose dictionary no longer exists (e.g. deleted after session save).
     private func removeOrphanedArticles(dictId: String) {
@@ -430,9 +482,6 @@ class DetailContainerViewController: UIViewController {
         if fillPendingArticles(from: { $0.dictId == dict.id ? dict : nil }) {
             syncStateToActiveChild()
         }
-
-        // Cleanup subscription
-        pendingDictSubscriptions.removeValue(forKey: dict.id)
     }
     
     /// Load pending articles if their dictionaries are already loaded
