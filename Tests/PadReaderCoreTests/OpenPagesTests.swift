@@ -291,10 +291,16 @@ private enum Fix: Hashable {
     /// the id drops the watch, and a check that ends the wait removes it
     /// before acting.
     case watchFollowsCurrent
+    /// A source missing from the collection is expected only while the
+    /// library has not been read or while the records still know it
+    /// (`World.expected`), not merely while the collection is empty. A link
+    /// also looks an open page that shows nothing up again when its source
+    /// is missing but expected.
+    case absenceJudged
 
     /// The fixes the app has now; the faithful Reference of the sweep and
     /// the grids is built with them.
-    static let landed: Set<Fix> = [.linkRetries, .watchFollowsCurrent]
+    static let landed: Set<Fix> = [.linkRetries, .watchFollowsCurrent, .absenceJudged]
 }
 
 /// Which child the container shows: `activeChild` being nil, `articlesVC`
@@ -781,7 +787,7 @@ private final class Reference: Container {
         }
         let readiness: PendingPageSource.Readiness? = dict.map { $0.isLoaded ? .ready : .opening }
         let action = PendingPageSource.decide(
-            source: readiness, expected: dict == nil && world.allDictionaries.isEmpty)
+            source: readiness, expected: dict == nil && isDictExpected(id: id))
         debugLog(.pendingCheck(id: id, action: action))
         guard action != .keepWaiting else { return }
         pendingDictSubscriptions.removeValue(forKey: id)
@@ -792,6 +798,14 @@ private final class Reference: Container {
         case .sourceGone: removeOrphanedArticles(dictId: id)
         case .keepWaiting: break
         }
+    }
+
+    /// Whether a source missing from the collection may still join it.
+    private func isDictExpected(id: String) -> Bool {
+        if fixes.contains(.absenceJudged) {
+            return !world.listed || world.expected.contains(id)
+        }
+        return world.allDictionaries.isEmpty
     }
 
     /// The body of the first sink (382-404).
@@ -1198,12 +1212,14 @@ private final class Reference: Container {
     }
 
     /// `Fix.linkRetries`: an open page is looked up again when a newcomer
-    /// that waits would replace it and its source is listed.
+    /// that waits would replace it and its source is listed, or, with
+    /// `Fix.absenceJudged`, missing but expected.
     private func linkRetries(_ open: TestPage, dictId: String) -> Bool {
         let phase = Self.repushPhase(of: open.contentState)
         guard PageRepush.decide(open: phase, new: .waiting).choice == .takeNew else { return false }
         if mutation == .linkToOpenMissingPageNotRetried { return false }
-        return world.dict(id: dictId) != nil
+        if world.dict(id: dictId) != nil { return true }
+        return fixes.contains(.absenceJudged) && isDictExpected(id: dictId)
     }
 
     func didChangePage(_ index: Int) {                                          // 1219
@@ -1384,7 +1400,7 @@ private final class Rewired: Container {
     }
 
     private func isDictExpected(id: String) -> Bool {
-        world.allDictionaries.isEmpty
+        !world.listed || world.expected.contains(id)
     }
 
     func stopWatchingDictionaries() {
@@ -1622,7 +1638,7 @@ private final class Rewired: Container {
     private func linkRetries(_ open: TestPage, dictId: String) -> Bool {
         let phase = Self.repushPhase(of: open.contentState)
         guard PageRepush.decide(open: phase, new: .waiting).choice == .takeNew else { return false }
-        return world.dict(id: dictId) != nil
+        return world.dict(id: dictId) != nil || isDictExpected(id: dictId)
     }
 
     func didChangePage(_ index: Int) {
@@ -1721,8 +1737,9 @@ private enum Op: CustomStringConvertible {
     case sourceReplaced(String)
     case listingCompletes
     /// The records behind `World.expected` changed, and `expected` with
-    /// them. The container has no subscription to records, so only the
-    /// World changes.
+    /// them. Only the World changes here; the check it triggers in each
+    /// watch is a `deliver` of its own, as the hop to the main queue makes
+    /// it in the app.
     case recordsChanged(expected: Set<String>)
     /// An object that left the collection while loading finishes loading.
     case staleSourceFinishes(String)
@@ -1813,6 +1830,7 @@ private struct State {
     /// The serial of the object the collection holds under each id.
     let serials: [String: Int]
     let listed: Bool
+    let expected: Set<String>
     /// Ids with an object that left the collection while loading.
     let departedStillLoading: [String]
     /// Ids whose subscription entry can deliver now.
@@ -1834,6 +1852,7 @@ private struct State {
         for id in Fixtures.sourceIDs { serials[id] = container.world.dict(id: id)?.serial }
         self.serials = serials
         listed = container.world.listed
+        expected = container.world.expected
         departedStillLoading = container.world.departedStillLoading
         deliverable = Set(table.filter { $0.value.canFire(in: container.world) }.keys)
     }
@@ -2216,6 +2235,7 @@ private struct Coverage {
             "insertAtFront: replaces an open page after a rename", "insertAtFront: inserted waiting",
             "insertAtFront: child none", "insertAtFront: two or more pages with that id",
             "link: direct hit", "link: source not loaded", "link: source absent", "link: loaded without the word",
+            "link to an open missing page of an expected source retried",
             "close: removed in front of the current index, tracked",
             "close: removed at the current index, tracked",
             "close: removed behind the current index, tracked",
@@ -2315,6 +2335,11 @@ private struct Coverage {
                 if evicted { hit("bringToFront: trim above 0") }
                 if pre.child == .none { hit("bringToFront: child none") }
                 if matches.count >= 2 { hit("bringToFront: two or more pages with the wanted id") }
+                if Self.phase(open) == .missing, pre.statuses[dictId] == .absent,
+                   !pre.listed || pre.expected.contains(dictId),
+                   let front = post.articles.first, front.id == open.id, Self.isPending(front) {
+                    hit("link to an open missing page of an expected source retried")
+                }
             } else {
                 if pre.child == .none { hit("insertAtFront: child none") }
                 switch pre.statuses[dictId]! {
@@ -4012,20 +4037,19 @@ struct OpenPagesTests {
 
     // Each page is preloaded, as one restored at launch is.
 
-    @Test("A page preloaded while the listed collection is empty keeps waiting, and no check ends its wait")
+    @Test("A page preloaded while the listed collection is empty is removed: its source is not expected")
     func pinWaitWithNoSourceListed() {
         for (name, container) in fixedHarnesses({ World(sources: [], listed: true) }) {
             let page = TestPage.pending(word: "w1", dictId: "a", dictName: "A")
             container.preloadArticle(page)
             container.viewDidLoad(target: .compact)
-            deliverAll(container)
-            #expect(container.articles == [page], "\(name)")
-            #expect(container.pendingDictSubscriptions == ["a": .watch(nil)], "\(name)")
             _ = container.recorder.drain()
-            container.deliver("a")
-            #expect(container.articles == [page], "\(name)")
-            #expect(container.pendingDictSubscriptions == ["a": .watch(nil)], "\(name)")
-            #expect(!container.recorder.drain().contains(.emptied), "\(name)")
+            deliverAll(container)
+            #expect(container.articles.isEmpty, "\(name)")
+            #expect(container.pendingDictSubscriptions.isEmpty, "\(name)")
+            let events = container.recorder.drain()
+            #expect(events.contains(.log(.orphan(word: "w1", dictId: "a"))), "\(name)")
+            #expect(events.contains(.emptied), "\(name)")
         }
     }
 
@@ -4144,8 +4168,8 @@ struct OpenPagesTests {
             #expect(container.articles == [page], "\(name) after a replacement")
             #expect(container.pendingDictSubscriptions == ["a": .watch(container.world.dict(id: "a"))], "\(name)")
         }
-        // Removed from a collection left empty: the page waits on nothing.
-        for (name, container) in fixedHarnesses({ Fixtures.world([.notLoaded]) }) {
+        // Removed but still expected: the page waits on nothing listed.
+        for (name, container) in fixedHarnesses({ Fixtures.world([.notLoaded], expected: ["a"]) }) {
             let page = TestPage.pending(word: "w1", dictId: "a", dictName: "A")
             container.preloadArticle(page)
             container.viewDidLoad(target: .compact)
@@ -4266,7 +4290,8 @@ struct OpenPagesTests {
 
     @Test("A link to an open missing page whose source left moves it to the front unchanged")
     func linkMovesAMissingPageOfAnUnlistedSource() {
-        for (name, container) in fixedHarnesses({ Fixtures.world([.loaded, .loaded]) }) {
+        // The library has been read and nothing expects the source.
+        for (name, container) in fixedHarnesses({ Fixtures.world([.loaded, .loaded], listed: true, expected: []) }) {
             container.viewDidLoad(target: .regular)
             let other = TestPage(word: "w3", dictId: "b", dictName: "B", contentState: .loaded(html: "b3"))
             let gone = TestPage(word: "w1", dictId: "a", dictName: "A", contentState: .notFound)
@@ -4300,6 +4325,133 @@ struct OpenPagesTests {
             let filled = TestPage(word: "w1", dictId: "a", dictName: "A", contentState: .loaded(html: "a1"))
             #expect(container.articles == [filled, other], "\(name)")
             #expect(container.pendingDictSubscriptions.isEmpty, "\(name)")
+        }
+    }
+
+    // MARK: A missing source is judged once the library has been read
+
+    @Test("With the library read and no source listed, a link to an unknown id ends its wait: the page is removed")
+    func linkToAnUnknownIDInAnEmptyListedWorld() {
+        for (name, container) in fixedHarnesses({ World(sources: [], listed: true) }) {
+            container.viewDidLoad(target: .compact)
+            container.handleEntryLink(word: "w1", fragment: nil, dictId: "a")
+            let page = TestPage.pending(word: "w1", dictId: "a", dictName: "a")
+            #expect(container.articles == [page], "\(name)")
+            #expect(container.pendingDictSubscriptions == ["a": .watch(nil)], "\(name)")
+            _ = container.recorder.drain()
+            deliverAll(container)
+            #expect(container.articles.isEmpty, "\(name)")
+            #expect(container.pendingDictSubscriptions.isEmpty, "\(name)")
+            let events = container.recorder.drain()
+            #expect(events.contains(.log(.orphan(word: "w1", dictId: "a"))), "\(name)")
+            #expect(events.contains(.emptied), "\(name)")
+        }
+    }
+
+    @Test("Before the library is read, a page of a missing source waits")
+    func pageWaitsUntilTheLibraryIsRead() {
+        for (name, container) in fixedHarnesses({ World(sources: [], listed: false) }) {
+            container.viewDidLoad(target: .compact)
+            container.handleEntryLink(word: "w1", fragment: nil, dictId: "a")
+            let page = TestPage.pending(word: "w1", dictId: "a", dictName: "a")
+            deliverAll(container)
+            #expect(container.articles == [page], "\(name)")
+            #expect(container.pendingDictSubscriptions == ["a": .watch(nil)], "\(name)")
+        }
+    }
+
+    @Test("A page of a missing but expected source waits, then fills when the source appears and loads")
+    func expectedSourceFillsItsPage() {
+        for (name, container) in fixedHarnesses({ Fixtures.world([.absent, .loaded], expected: ["a"]) }) {
+            container.viewDidLoad(target: .regular)
+            let page = TestPage.pending(word: "w1", dictId: "a", dictName: "A")
+            container.pushArticle(page, animated: false)
+            deliverAll(container)
+            #expect(container.articles == [page], "\(name)")
+            #expect(container.pendingDictSubscriptions == ["a": .watch(nil)], "\(name)")
+
+            container.world.appear("a")
+            deliverAll(container)
+            #expect(container.articles == [page], "\(name)")
+            #expect(container.pendingDictSubscriptions == ["a": .watch(container.world.dict(id: "a"))], "\(name)")
+
+            container.world.finishLoading("a")
+            deliverAll(container)
+            let filled = TestPage(word: "w1", dictId: "a", dictName: "A", contentState: .loaded(html: "a1"))
+            #expect(container.articles == [filled], "\(name)")
+            #expect(container.pendingDictSubscriptions.isEmpty, "\(name)")
+        }
+    }
+
+    @Test("A page of an expected source ends its wait when the records stop expecting it")
+    func expectationDroppedEndsTheWait() {
+        for (name, container) in fixedHarnesses({ Fixtures.world([.absent, .loaded], expected: ["a"]) }) {
+            container.viewDidLoad(target: .regular)
+            let kept = TestPage(word: "w3", dictId: "b", dictName: "B", contentState: .loaded(html: "b3"))
+            let page = TestPage.pending(word: "w1", dictId: "a", dictName: "A")
+            container.pushArticle(kept, animated: false)
+            container.pushArticle(page, animated: false)
+            deliverAll(container)
+            #expect(container.articles == [page, kept], "\(name)")
+
+            // A record that goes too large to sync, or is deleted.
+            container.world.expected = []
+            _ = container.recorder.drain()
+            container.deliver("a")
+            #expect(container.articles == [kept], "\(name)")
+            #expect(container.pendingDictSubscriptions.isEmpty, "\(name)")
+            let events = container.recorder.drain()
+            #expect(events.contains(.log(.orphan(word: "w1", dictId: "a"))), "\(name)")
+            #expect(!events.contains(.emptied), "\(name)")
+        }
+    }
+
+    @Test("A link to an open missing page of a missing but expected source retries it; the page waits, then fills")
+    func linkRetriesAMissingPageOfAnExpectedSource() {
+        for (name, container) in fixedHarnesses({ Fixtures.world([.absent, .loaded], expected: ["a"]) }) {
+            container.viewDidLoad(target: .compact)
+            let other = TestPage(word: "w3", dictId: "b", dictName: "B", contentState: .loaded(html: "b3"))
+            let gone = TestPage(word: "w1", dictId: "a", dictName: "A", contentState: .notFound)
+            container.restoreArticles([other, gone], currentIndex: 1)
+            _ = container.recorder.drain()
+
+            container.handleEntryLink(word: "w1", fragment: nil, dictId: "a")
+            let retried = TestPage.pending(word: "w1", dictId: "a", dictName: "a")
+            #expect(container.articles == [retried, other], "\(name)")
+            #expect(container.pendingDictSubscriptions == ["a": .watch(nil)], "\(name)")
+            deliverAll(container)
+            #expect(container.articles == [retried, other], "\(name)")
+
+            container.world.appear("a")
+            container.world.finishLoading("a")
+            deliverAll(container)
+            let filled = TestPage(word: "w1", dictId: "a", dictName: "a", contentState: .loaded(html: "a1"))
+            #expect(container.articles == [filled, other], "\(name)")
+            #expect(container.pendingDictSubscriptions.isEmpty, "\(name)")
+        }
+    }
+
+    @Test("A link to an open missing page before the library is read retries it; the wait ends once the library is read")
+    func linkRetriesAMissingPageBeforeTheLibraryIsRead() {
+        for (name, container) in fixedHarnesses({ Fixtures.world([.absent, .absent, .absent], listed: false) }) {
+            container.viewDidLoad(target: .compact)
+            let gone = TestPage(word: "w1", dictId: "a", dictName: "A", contentState: .notFound)
+            container.restoreArticles([gone], currentIndex: 0)
+            _ = container.recorder.drain()
+
+            container.handleEntryLink(word: "w1", fragment: nil, dictId: "a")
+            let retried = TestPage.pending(word: "w1", dictId: "a", dictName: "a")
+            #expect(container.articles == [retried], "\(name)")
+            deliverAll(container)
+            #expect(container.articles == [retried], "\(name)")
+            #expect(container.pendingDictSubscriptions == ["a": .watch(nil)], "\(name)")
+
+            container.world.listed = true
+            _ = container.recorder.drain()
+            deliverAll(container)
+            #expect(container.articles.isEmpty, "\(name)")
+            #expect(container.pendingDictSubscriptions.isEmpty, "\(name)")
+            #expect(container.recorder.drain().contains(.emptied), "\(name)")
         }
     }
 

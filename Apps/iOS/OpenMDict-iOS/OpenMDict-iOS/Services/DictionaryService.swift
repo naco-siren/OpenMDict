@@ -77,6 +77,10 @@ final class DictionaryService: ObservableObject {
     /// All loaded dictionary instances
     @Published private(set) var allDictionaries: [MDict] = []
 
+    /// Whether the library has been read into `allDictionaries` since launch or
+    /// the last reset. Until then a dictionary missing from it may still appear.
+    private(set) var hasListedDictionaries = false
+
     /// All groups (including default + user-defined)
     @Published private(set) var groups: [MDicts] = []
 
@@ -222,6 +226,8 @@ final class DictionaryService: ObservableObject {
         downloadFailures.reset()
         collectionBootstrap.reset()
 
+        // Cleared first, so that a watch the removal wakes keeps waiting.
+        hasListedDictionaries = false
         allDictionaries.removeAll()
         groups.removeAll()
 
@@ -713,6 +719,9 @@ final class DictionaryService: ObservableObject {
             return dict
         }
 
+        // Set first, so that the append (which publishes even when it adds
+        // nothing) lets the watches judge what is missing.
+        hasListedDictionaries = true
         allDictionaries.append(contentsOf: importedDicts)
         print("📚 Found \(importedDicts.count) dictionaries in Library")
     }

@@ -88,7 +88,8 @@ class DetailContainerViewController: UIViewController {
     
     /// The watch kept for the pending articles of one dictionary id.
     private struct DictWatch {
-        /// Re-check on changes that can bring, remove or replace the dictionary.
+        /// Re-check on changes that can bring, remove or replace the
+        /// dictionary, or change whether a missing one is expected.
         var triggers: [AnyCancellable]
         /// The object the list held for the id at the last check. Weak: a
         /// freed object reads nil, which differs from any listed object.
@@ -393,7 +394,15 @@ class DetailContainerViewController: UIViewController {
         let listing = DictionaryService.shared.$allDictionaries
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.checkPendingDict(id: id) }
-        pendingDictSubscriptions[id] = DictWatch(triggers: [listing])
+        // Records and iCloud imports change whether a missing dictionary is
+        // still expected, without changing the list.
+        let records = DictMetadataService.shared.$revision.dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.checkPendingDict(id: id) }
+        let imports = CoreDataStack.shared.cloudKitImportCompletedPublisher
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.checkPendingDict(id: id) }
+        pendingDictSubscriptions[id] = DictWatch(triggers: [listing, records, imports])
     }
 
     /// Decides for the pending articles of dictionary `id`, from the object
@@ -449,10 +458,26 @@ class DetailContainerViewController: UIViewController {
         }
     }
 
-    /// Whether a dictionary the service does not list may still join it:
-    /// while the list is empty, the library may not have been read yet.
+    /// Whether a dictionary the service does not list may still join it: the
+    /// library has not been read yet, or, with iCloud sync on, its files are
+    /// downloading or can still come (its record says they are in iCloud or
+    /// will be uploaded), or its complete folder may be adopted again when its
+    /// record comes back after an iCloud reset. Offline, nothing else arrives.
     private func isDictExpected(id: String) -> Bool {
-        DictionaryService.shared.allDictionaries.isEmpty
+        guard DictionaryService.shared.hasListedDictionaries else { return true }
+        guard SyncModeService.shared.isCloudSyncEnabled,
+              SourcePathRules.isUsableSourceID(id) else { return false }
+        let records = DictMetadataService.shared
+        if records.downloadingDictIds.contains(id) { return true }
+        if let record = records.find(dictId: id) {
+            switch CloudSyncStatus(rawValue: record.cloudSyncStatus) {
+            case .synced?, .pending?, .error?: return true
+            case .tooLarge?, nil: return false
+            }
+        }
+        let stack = CoreDataStack.shared
+        return (stack.isMirroringResetSuspected || stack.lastSuccessfulImportEnd == nil)
+            && DictionaryStorageService.shared.hasCompleteDictionary(id: id)
     }
 
     /// Stops watching dictionaries for pending articles. Called on the
@@ -1226,13 +1251,14 @@ extension DetailContainerViewController: ArticleCellDelegate, ArticleViewControl
     /// up again instead of moving it to the front. Only an article that shows
     /// nothing is retried, weighed like a request that arrives still waiting,
     /// as pushArticle weighs one.
-    /// It is retried only while its dictionary is listed: for one that is not,
-    /// a pending copy would be removed or wait for nothing, so the article
+    /// It is retried while its dictionary is listed, or is not listed but
+    /// expected, where the pending copy waits for it and fills. For a dictionary
+    /// that is neither, a retry could only end without content, so the article
     /// keeps what it says.
     private func linkRetries(_ open: ArticleDisplayItem, dictId: String) -> Bool {
         let phase = Self.repushPhase(of: open.contentState)
         guard PageRepush.decide(open: phase, new: .waiting).choice == .takeNew else { return false }
-        return DictionaryService.shared.dict(id: dictId) != nil
+        return DictionaryService.shared.dict(id: dictId) != nil || isDictExpected(id: dictId)
     }
 
     func articleCell(_ cell: ArticleCell, didTapEntryLink word: String, fragment: String?, inDict dictId: String) {
