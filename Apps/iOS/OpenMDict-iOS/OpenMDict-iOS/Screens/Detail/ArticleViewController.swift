@@ -22,6 +22,7 @@
 import Combine
 import UIKit
 import WebKit
+import PadReaderCore
 import PadReaderData
 
 // MARK: - Delegate

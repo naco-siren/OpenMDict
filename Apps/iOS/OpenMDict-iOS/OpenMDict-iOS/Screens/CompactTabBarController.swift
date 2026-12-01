@@ -18,6 +18,7 @@
 import UIKit
 import Combine
 import OpenMDictKit
+import PadReaderCore
 
 extension UserDefaults {
     private static let searchAutoFocusKey = "searchAutoFocus"

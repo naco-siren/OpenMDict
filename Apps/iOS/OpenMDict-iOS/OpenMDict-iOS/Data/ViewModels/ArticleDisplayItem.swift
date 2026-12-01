@@ -8,97 +8,42 @@
 import CoreSpotlight
 import Foundation
 import OpenMDictKit
+import PadReaderCore
 import UIKit
 
-// MARK: - Content State
+// MARK: - Article Item
 
-/// Content loading state for an article
-nonisolated enum ArticleContentState: Equatable, Hashable {
-    case pending                              // Dictionary not loaded yet
-    case loaded(html: String, css: String?)   // Content available
-    case notFound                             // Dictionary loaded but word not found
-    case unavailable                          // Dictionary not imported here
-    case loadFailed                           // Dictionary failed to load
+/// An article is the framework's page item: the pending/loaded state, why it
+/// is open, and the equality the article lists rely on all live there.
+typealias ArticleContentState = PageContent
+typealias ArticleOrigin = PageOrigin
+typealias ArticleDisplayItem = PageItem
 
-    var html: String? {
-        if case .loaded(let html, _) = self { return html }
-        return nil
+/// The article vocabulary over a page item. Nonisolated because these are
+/// pure data members that nonisolated helpers read and build.
+nonisolated extension PageItem {
+
+    /// Creates an article with the key as its title.
+    init(word: String, dictId: String, dictName: String, contentState: PageContent = .pending,
+         resolvedFrom: String? = nil, origin: PageOrigin = .opened) {
+        self.init(entry: EntryReference(sourceID: dictId, key: word), sourceTitle: dictName, title: nil,
+                  content: contentState, resolvedFrom: resolvedFrom, origin: origin)
     }
 
-    var css: String? {
-        if case .loaded(_, let css) = self { return css }
-        return nil
-    }
-}
-
-// MARK: - Origin
-
-/// Why an article is open. Only the rule for a dictionary that is not
-/// imported reads it: an article the user opened in this session stays to
-/// say so, while one read back from the saved scene closes.
-nonisolated enum ArticleOrigin: Hashable, Sendable {
-    /// Opened by the user in this session: word list, History, Bookmarks,
-    /// an entry link, an openmdict:// URL, a Handoff, Spotlight or Siri
-    /// continuation, or a page moved to a new window.
-    case opened
-    /// Read back from the saved scene state at launch.
-    case restored
-}
-
-// MARK: - ArticleDisplayItem
-
-/// Article cell ViewModel
-/// Contains word reference and content state (pending/loaded/notFound)
-nonisolated struct ArticleDisplayItem: Identifiable, Hashable {
-    let id: String
     /// The key the article is of. Bookmarks, lookup counts and history are
     /// kept under it.
-    let word: String
-    let dictId: String
-    let dictName: String
-    var contentState: ArticleContentState
-    /// What was looked up when a lookup fallback (`MDictWordEntry.fallback`)
-    /// found this article under another key; nil for a direct hit. Shown
-    /// as "query → key" in the header, as the Action Extension does.
-    let resolvedFrom: String?
-    /// Why the article is open; see `==`.
-    var origin: ArticleOrigin
+    var word: String { entry.key }
+    var dictId: String { entry.sourceID }
+    var dictName: String { sourceTitle }
 
-    init(word: String, dictId: String, dictName: String, contentState: ArticleContentState = .pending,
-         resolvedFrom: String? = nil, origin: ArticleOrigin = .opened) {
-        self.id = "\(dictId):\(word)"
-        self.word = word
-        self.dictId = dictId
-        self.dictName = dictName
-        self.contentState = contentState
-        self.resolvedFrom = resolvedFrom
-        self.origin = origin
+    var contentState: PageContent {
+        get { content }
+        set { content = newValue }
     }
 
-    // Equality and hashing leave `origin` out. It says why an article is open,
-    // not what it shows, and lookups by equality must still find a copy made
-    // before the origin changed: the compact pager refreshes a cell's copy
-    // only when the content changes, and closing an article or refusing a
-    // duplicate preload compares in every other field.
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.id == rhs.id && lhs.word == rhs.word && lhs.dictId == rhs.dictId
-            && lhs.dictName == rhs.dictName && lhs.contentState == rhs.contentState
-            && lhs.resolvedFrom == rhs.resolvedFrom
-    }
-
-    func hash(into hasher: inout Hasher) {
-        hasher.combine(id)
-        hasher.combine(word)
-        hasher.combine(dictId)
-        hasher.combine(dictName)
-        hasher.combine(contentState)
-        hasher.combine(resolvedFrom)
-    }
-
-    /// The header title: the key, or "query → key" for a fallback hit.
-    var displayWord: String {
-        resolvedFrom.map { "\($0) → \(word)" } ?? word
-    }
+    /// The header title: the key, or "query → key" for a fallback hit
+    /// (`MDictWordEntry.fallback`), as the Action Extension does.
+    var displayWord: String { displayTitle }
 
     /// This article with `entry`'s content. An entry a fallback found is
     /// shown under the key it matched, labelled with the word looked up
