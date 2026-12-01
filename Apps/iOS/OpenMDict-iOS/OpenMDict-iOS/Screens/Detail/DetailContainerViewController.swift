@@ -438,7 +438,7 @@ class DetailContainerViewController: UIViewController {
         case .giveUp:
             assertionFailure("a failed dictionary is not reported until .error maps to .failed")
         case .sourceGone:
-            removeOrphanedArticles(dictId: id)
+            endWaitForGoneDict(dictId: id)
         case .keepWaiting:
             break
         }
@@ -485,6 +485,33 @@ class DetailContainerViewController: UIViewController {
     /// articles and watches again (restoreArticles), and a container that is
     /// not shown must not close articles or fire onArticlesEmptied meanwhile.
     func stopWatchingDictionaries() { pendingDictSubscriptions.removeAll() }
+
+    /// Dictionary `dictId` is not listed and not expected, so its pending
+    /// articles stop waiting. One the user opened in this session stays and
+    /// says the dictionary is not imported; re-opening it looks it up again.
+    /// One restored from the saved scene closes: the user has not asked for
+    /// it in this session, so there is nothing to answer.
+    private func endWaitForGoneDict(dictId: String) {
+        // The closures run while `openPages` is being changed: they must
+        // not read `articles`, `currentCompactIndex` or `openPages`.
+        let marked = openPages.resolvePending(
+            id: { $0.id },
+            isPending: { Self.isPending($0) },
+            resolve: { article in
+                guard article.dictId == dictId, article.origin == .opened else { return nil }
+                var gone = article
+                gone.contentState = .unavailable
+                return .missing(gone)
+            },
+            onStep: { step in
+                if case .markedMissing(_, let pending) = step {
+                    debugLog("📭 Dictionary not imported: \(pending.word) in \(dictId)")
+                }
+            })
+        if marked { syncStateToActiveChild() }
+        // What still waits on `dictId` was restored.
+        removeOrphanedArticles(dictId: dictId)
+    }
 
     /// Remove pending articles whose dictionary no longer exists (e.g. deleted after session save).
     private func removeOrphanedArticles(dictId: String) {
@@ -794,6 +821,7 @@ class DetailContainerViewController: UIViewController {
         // The article that ends up in the list: the incoming one, or the
         // one already shown under the same id when that one knows more.
         let shown = pushed.shown
+        markOpened(id: shown.id)
         // A pending article must always have its dictionary watched,
         // or nothing would ever fill it.
         if pushed.needsResolver {
@@ -811,6 +839,17 @@ class DetailContainerViewController: UIViewController {
 
         // Donate the activity for Siri Suggestions, Spotlight search, and Handoff.
         self.userActivity = shown.userActivity
+    }
+
+    /// The user asked for the open article `id` again: from now on it counts as
+    /// opened in this session. It is at the front, because the push or move
+    /// that precedes this just put it there and trimmed the list, so the
+    /// replacement evicts nothing and leaves the current index alone.
+    private func markOpened(id: String) {
+        guard let front = articles.first, front.id == id, front.origin == .restored else { return }
+        var opened = front
+        opened.origin = .opened
+        _ = openPages.insertAtFront(opened, id: { $0.id }, resetsCurrent: false)
     }
 
     private nonisolated static func repushPhase(of state: ArticleContentState) -> PageRepush.Phase {
@@ -1203,6 +1242,7 @@ extension DetailContainerViewController: ArticleCellDelegate, ArticleViewControl
         if let open, !retries,
            let evicted = openPages.bringToFront(withID: wantedID, id: { $0.id }, resetsCurrent: resetsCurrent) {
             logEviction(evicted)
+            markOpened(id: wantedID)
             // A waiting article must have its dictionary watched; harmless when it is.
             if Self.isPending(open) { subscribeToDict(id: dictId) }
         } else {
@@ -1212,7 +1252,11 @@ extension DetailContainerViewController: ArticleCellDelegate, ArticleViewControl
             // (e.g. some imported dictionaries) still get a human-readable name in the article header
             // instead of the SHA256 dictId.
             let dict = DictionaryService.shared.dict(id: dictId)
-            let dictName = dict?.preferredTitle ?? dictId
+            // A dictionary that is not listed has no title here; an open article of it
+            // (normally the one whose link was tapped) still carries its name.
+            let dictName = dict?.preferredTitle
+                ?? articles.first(where: { $0.dictId == dictId })?.dictName
+                ?? dictId
 
             var article = ArticleDisplayItem.pending(word: word, dictId: dictId, dictName: dictName)
             if let dict = dict, let entry = dict.lookup(word) {
@@ -1253,13 +1297,16 @@ extension DetailContainerViewController: ArticleCellDelegate, ArticleViewControl
     /// up again instead of moving it to the front. Only an article that shows
     /// nothing is retried, weighed like a request that arrives still waiting,
     /// as pushArticle weighs one.
-    /// It is retried while its dictionary is listed, or is not listed but
-    /// expected, where the pending copy waits for it and fills. For a dictionary
-    /// that is neither, a retry could only end without content, so the article
-    /// keeps what it says.
+    /// A not-imported article is always retried, so its dictionary is judged
+    /// again: it fills, waits for a dictionary now on its way, or says not
+    /// imported again one turn later. Any other is retried while its dictionary
+    /// is listed, or is not listed but expected, where the pending copy waits
+    /// for it and fills. For a dictionary that is neither, a retry could only
+    /// replace it with a not-imported page, so the article keeps what it says.
     private func linkRetries(_ open: ArticleDisplayItem, dictId: String) -> Bool {
         let phase = Self.repushPhase(of: open.contentState)
         guard PageRepush.decide(open: phase, new: .waiting).choice == .takeNew else { return false }
+        if open.contentState == .unavailable { return true }
         return DictionaryService.shared.dict(id: dictId) != nil || isDictExpected(id: dictId)
     }
 

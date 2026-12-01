@@ -30,6 +30,20 @@ nonisolated enum ArticleContentState: Equatable, Hashable {
     }
 }
 
+// MARK: - Origin
+
+/// Why an article is open. Only the rule for a dictionary that is not
+/// imported reads it: an article the user opened in this session stays to
+/// say so, while one read back from the saved scene closes.
+nonisolated enum ArticleOrigin: Hashable, Sendable {
+    /// Opened by the user in this session: word list, History, Bookmarks,
+    /// an entry link, an openmdict:// URL, a Handoff, Spotlight or Siri
+    /// continuation, or a page moved to a new window.
+    case opened
+    /// Read back from the saved scene state at launch.
+    case restored
+}
+
 // MARK: - ArticleDisplayItem
 
 /// Article cell ViewModel
@@ -46,15 +60,38 @@ nonisolated struct ArticleDisplayItem: Identifiable, Hashable {
     /// found this article under another key; nil for a direct hit. Shown
     /// as "query → key" in the header, as the Action Extension does.
     let resolvedFrom: String?
+    /// Why the article is open; see `==`.
+    var origin: ArticleOrigin
 
     init(word: String, dictId: String, dictName: String, contentState: ArticleContentState = .pending,
-         resolvedFrom: String? = nil) {
+         resolvedFrom: String? = nil, origin: ArticleOrigin = .opened) {
         self.id = "\(dictId):\(word)"
         self.word = word
         self.dictId = dictId
         self.dictName = dictName
         self.contentState = contentState
         self.resolvedFrom = resolvedFrom
+        self.origin = origin
+    }
+
+    // Equality and hashing leave `origin` out. It says why an article is open,
+    // not what it shows, and lookups by equality must still find a copy made
+    // before the origin changed: the compact pager refreshes a cell's copy
+    // only when the content changes, and closing an article or refusing a
+    // duplicate preload compares in every other field.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id && lhs.word == rhs.word && lhs.dictId == rhs.dictId
+            && lhs.dictName == rhs.dictName && lhs.contentState == rhs.contentState
+            && lhs.resolvedFrom == rhs.resolvedFrom
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(word)
+        hasher.combine(dictId)
+        hasher.combine(dictName)
+        hasher.combine(contentState)
+        hasher.combine(resolvedFrom)
     }
 
     /// The header title: the key, or "query → key" for a fallback hit.
@@ -69,7 +106,7 @@ nonisolated struct ArticleDisplayItem: Identifiable, Hashable {
         let content = ArticleContentState.loaded(html: entry.article.html, css: nil)
         guard entry.fallback == nil else {
             return ArticleDisplayItem(word: entry.key, dictId: dictId, dictName: dictName,
-                                      contentState: content, resolvedFrom: word)
+                                      contentState: content, resolvedFrom: word, origin: origin)
         }
         var filled = self
         filled.contentState = content
@@ -156,7 +193,7 @@ extension ArticleDisplayItem {
             guard let word = dict["word"],
                   let dictId = dict["dictId"],
                   let dictName = dict["dictName"] else { return nil }
-            return ArticleDisplayItem.pending(word: word, dictId: dictId, dictName: dictName)
+            return ArticleDisplayItem.pending(word: word, dictId: dictId, dictName: dictName, origin: .restored)
         }
 
         let groupId = info["groupId"] as? String ?? ""
@@ -197,7 +234,8 @@ extension ArticleDisplayItem {
     }
     
     /// Create pending article (for state restoration or entry:// links when dict not loaded)
-    static func pending(word: String, dictId: String, dictName: String) -> ArticleDisplayItem {
-        ArticleDisplayItem(word: word, dictId: dictId, dictName: dictName, contentState: .pending)
+    static func pending(word: String, dictId: String, dictName: String,
+                        origin: ArticleOrigin = .opened) -> ArticleDisplayItem {
+        ArticleDisplayItem(word: word, dictId: dictId, dictName: dictName, contentState: .pending, origin: origin)
     }
 }
