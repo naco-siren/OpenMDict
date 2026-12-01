@@ -38,10 +38,22 @@ extension FlowSlot {
 
 /// Builds the app's management screen for each role the shells use.
 struct OpenMDictFlows: ReaderFlows {
+    #if DEBUG
+    /// Launching with `-PadReaderForceFlowPlaceholders` registers no flows, so
+    /// both shells fall back to what the framework resolves for each role,
+    /// which is the placeholder for every role today. This exercises the
+    /// fallback path on real navigation without a fake app.
+    static let forcesPlaceholders = ProcessInfo.processInfo.arguments
+        .contains("-PadReaderForceFlowPlaceholders")
+    #endif
+
     func makeFlow(
         _ role: FlowRole,
         presentation: ManagementPresentation
     ) -> (any ManagementFlow)? {
+        #if DEBUG
+        if Self.forcesPlaceholders { return nil }
+        #endif
         switch role {
         case .sourceInfo:
             let vc = DictInfoViewController()
