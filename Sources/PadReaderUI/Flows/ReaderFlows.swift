@@ -27,4 +27,23 @@ public protocol ReaderFlows {
         presentation: ManagementPresentation
     ) -> (any ManagementFlow)?
 }
+
+extension ReaderFlows {
+    /// Returns the screen a shell shows for `role`, shown with
+    /// `presentation`.
+    ///
+    /// Shells call this rather than `makeFlow`, so the framework owns the
+    /// resolution order: the app's registration first, then the
+    /// framework's default screen for the role, then a placeholder. The
+    /// framework ships no default screens, so a role the app does not
+    /// register gets the placeholder. Like `makeFlow`, every call builds a
+    /// new instance.
+    public func resolveFlow(
+        _ role: FlowRole,
+        presentation: ManagementPresentation
+    ) -> any ManagementFlow {
+        makeFlow(role, presentation: presentation)
+            ?? UnimplementedFlowViewController(role: role, presentation: presentation)
+    }
+}
 #endif
