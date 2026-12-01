@@ -15,6 +15,9 @@ import Foundation
 //  as of commit 2aa53872. Functions are named as they are named there. The
 //  trailing `// NN` comments are line numbers of that file at that commit;
 //  they go stale with the commit that wires the container to `OpenPages`.
+//  The ops that follow `fixes` are handleEntryLink, the watch, the end of a
+//  wait, and re-opening; with an empty set the Reference is the
+//  transcription.
 //
 
 // MARK: - Stand-ins
@@ -88,12 +91,18 @@ private struct TestPage: Equatable, CustomStringConvertible {
 }
 
 /// Stands for `MDict` (a class there too: the second-stage sink captures the
-/// object). `lookup` gives nothing while the source is not loaded.
+/// object). `lookup` gives nothing while the source is not loaded. A load
+/// that failed (`.error` there) leaves the source not loaded for good.
 private final class TestSource {
     let id: String
     let preferredTitle: String
     var isLoaded: Bool
+    var hasFailed = false
     let entries: [String: TestEntry]
+    /// The order in which its World made it. Two harnesses run the same
+    /// script on Worlds of their own, so this, not the object, is what
+    /// their subscription tables can agree on.
+    var serial = 0
 
     init(id: String, preferredTitle: String, isLoaded: Bool, entries: [String: TestEntry]) {
         self.id = id
@@ -109,17 +118,40 @@ private final class TestSource {
 }
 
 /// Stands for `DictionaryService.shared`: its published collection and
-/// `dict(id:)`. A source that is known but not in the collection is absent;
-/// it can appear during a round.
+/// `dict(id:)`, and what the container can learn about a source that is not
+/// in the collection. A source that is known but not in the collection is
+/// absent; it can appear during a round, always as a new object, as an
+/// import or a download makes one.
+///
+/// A source can also fail to load, leave the collection, or be replaced by
+/// a new object under the same id. An object that leaves is kept: a sink
+/// may still hold it, and a load it started may still finish.
+///
+/// Records and downloads are not modelled; whatever would make the
+/// container expect a source that is not in the collection is folded into
+/// `expected`.
 private final class World {
-    enum Status: Equatable { case loaded, notLoaded, absent }
+    enum Status: Equatable { case loaded, notLoaded, failed, absent }
 
-    private var known: [TestSource]
+    /// Each known source as first built: an object that appears is made
+    /// from it.
+    private let known: [TestSource]
     private(set) var allDictionaries: [TestSource]
+    /// Objects that left the collection, oldest first.
+    private(set) var departed: [TestSource] = []
+    private var made: Int
+    /// Whether the library has been read into the collection.
+    var listed: Bool
+    /// Ids of sources not in the collection that may still join it.
+    var expected: Set<String>
 
-    init(sources: [TestSource], absent: Set<String> = []) {
+    init(sources: [TestSource], absent: Set<String> = [], listed: Bool = true, expected: Set<String> = []) {
         known = sources
+        for (serial, source) in sources.enumerated() { source.serial = serial }
+        made = sources.count
         allDictionaries = sources.filter { !absent.contains($0.id) }
+        self.listed = listed
+        self.expected = expected
     }
 
     func dict(id: String) -> TestSource? {
@@ -128,7 +160,14 @@ private final class World {
 
     func status(of id: String) -> Status {
         guard let source = dict(id: id) else { return .absent }
-        return source.isLoaded ? .loaded : .notLoaded
+        if source.isLoaded { return .loaded }
+        return source.hasFailed ? .failed : .notLoaded
+    }
+
+    /// Ids with an object that left the collection while its load was
+    /// still running, sorted.
+    var departedStillLoading: [String] {
+        Set(departed.filter { !$0.isLoaded && !$0.hasFailed }.map(\.id)).sorted()
     }
 
     /// A present source that was not loaded becomes loaded.
@@ -136,23 +175,91 @@ private final class World {
         dict(id: id)!.isLoaded = true
     }
 
-    /// An absent source joins the collection, not loaded.
+    /// An absent source joins the collection as a new object, not loaded.
     func appear(_ id: String) {
-        let source = known.first { $0.id == id }!
-        source.isLoaded = false
-        allDictionaries.append(source)
+        allDictionaries.append(makeObject(id))
+    }
+
+    /// The load of a present source that is not loaded ends in an error.
+    func fail(_ id: String) {
+        let source = dict(id: id)!
+        precondition(!source.isLoaded)
+        source.hasFailed = true
+    }
+
+    /// A present source leaves the collection.
+    func remove(_ id: String) {
+        let index = allDictionaries.firstIndex { $0.id == id }!
+        departed.append(allDictionaries.remove(at: index))
+    }
+
+    /// A present source leaves the collection and a new object with the
+    /// same id, not loaded, is appended to it.
+    func replace(_ id: String) {
+        remove(id)
+        appear(id)
+    }
+
+    /// The oldest object of `id` that left the collection while loading
+    /// finishes loading.
+    func finishDepartedLoading(_ id: String) {
+        departed.first { $0.id == id && !$0.isLoaded && !$0.hasFailed }!.isLoaded = true
+    }
+
+    private func makeObject(_ id: String) -> TestSource {
+        let template = known.first { $0.id == id }!
+        let source = TestSource(
+            id: id, preferredTitle: template.preferredTitle, isLoaded: false, entries: template.entries)
+        source.serial = made
+        made += 1
+        return source
     }
 }
 
 /// Stands for the `AnyCancellable` the container keeps under a source id
 /// (`pendingDictSubscriptions`, `subscribeToDict`). `.stage1` is the
 /// subscription to the first non-empty collection (the assignment before
-/// the first sink); `.stage2` is the subscription to one source's load
-/// state (the assignment in the "exists, not loaded" branch).
-private enum Stage: Equatable {
+/// the first sink); `.stage2` is the subscription to one source object's
+/// load state (the assignment in the "exists, not loaded" branch). It holds
+/// that object, as the sink captures it: an object that replaces it under
+/// the same id does not reach it, and it still fires when the object it
+/// holds finishes loading after leaving the collection.
+///
+/// Two entries are equal when they hold the same stage and, for the second
+/// stage, objects with the same id and serial, so that the tables of two
+/// harnesses with Worlds of their own can be compared.
+private enum Stage: Equatable, CustomStringConvertible {
     case stage1
-    case stage2(sourceID: String)
+    case stage2(TestSource)
+
+    static func == (lhs: Stage, rhs: Stage) -> Bool {
+        switch (lhs, rhs) {
+        case (.stage1, .stage1): return true
+        case (.stage2(let left), .stage2(let right)): return left.id == right.id && left.serial == right.serial
+        default: return false
+        }
+    }
+
+    var description: String {
+        switch self {
+        case .stage1: return "stage1"
+        case .stage2(let source): return "stage2(\(source.id)#\(source.serial))"
+        }
+    }
+
+    /// Whether the sink can deliver now: the first stage once the
+    /// collection is not empty, the second once its object is loaded.
+    func canFire(in world: World) -> Bool {
+        switch self {
+        case .stage1: return !world.allDictionaries.isEmpty
+        case .stage2(let source): return source.isLoaded
+        }
+    }
 }
+
+/// A change to the container's rules that a Reference can be built with,
+/// on top of the transcription.
+private enum Fix: Hashable {}
 
 /// Which child the container shows: `activeChild` being nil, `articlesVC`
 /// (many pages side by side) or `articleVC` (one page at a time).
@@ -428,10 +535,9 @@ private enum Mutation: String, CaseIterable {
 /// - Combine itself. A sink is an explicit operation (`fireStage1`,
 ///   `fireStage2`), so delivery timing is outside these tests: a value
 ///   already scheduled when the subscription is dropped, and the gap between
-///   the two statements of the first sink;
-/// - a second-stage sink bound to a source object the service has since
-///   replaced, and a source that leaves the collection after the second
-///   stage was armed;
+///   the two statements of the first sink. The second-stage entry holds the
+///   object its sink captures, so a source that is replaced or leaves the
+///   collection after that stage was armed is in the tests;
 /// - the lookup service, replaced by `World`;
 /// - `animated` values are recorded, not acted on.
 ///
@@ -440,6 +546,8 @@ private enum Mutation: String, CaseIterable {
 /// so which children exist depends on it.
 private final class Reference: Container {
     let mutation: Mutation?
+    /// The fixes applied on top of the transcription.
+    let fixes: Set<Fix>
     let recorder = Recorder()
     let world: World
     let scenario = Scenario()
@@ -468,8 +576,9 @@ private final class Reference: Container {
 
     private var activeChild: AnyObject?                                         // 114
 
-    init(mutation: Mutation? = nil, world: World, limit: Int, verbose: Bool = true) {
+    init(mutation: Mutation? = nil, fixes: Set<Fix> = [], world: World, limit: Int, verbose: Bool = true) {
         self.mutation = mutation
+        self.fixes = fixes
         self.world = world
         self.articlesCapacityLimit = limit
         self.verbose = verbose
@@ -514,11 +623,11 @@ private final class Reference: Container {
         stage1Sink(id: id, dicts: world.allDictionaries)
     }
 
-    /// The second sink of `subscribeToDict` delivers the loaded state.
+    /// The second sink of `subscribeToDict` delivers the loaded state of the
+    /// object it captured, whether or not the collection still holds it.
     func fireStage2(_ id: String) {
-        guard case .stage2(let sourceID)? = pendingDictSubscriptions[id],
-              let dict = world.dict(id: sourceID), dict.isLoaded else {
-            preconditionFailure("fireStage2 needs a second-stage entry for a loaded source")
+        guard case .stage2(let dict)? = pendingDictSubscriptions[id], dict.isLoaded else {
+            preconditionFailure("fireStage2 needs a second-stage entry whose object is loaded")
         }
         stage2Sink(dict)
     }
@@ -603,7 +712,7 @@ private final class Reference: Container {
         if dict.isLoaded {                                                      // 393
             self.handleDictLoaded(dict)                                         // 394
         } else {
-            self.pendingDictSubscriptions[id] = .stage2(sourceID: dict.id)      // 396
+            self.pendingDictSubscriptions[id] = .stage2(dict)                   // 396
             recorder.record(.rearmed(id))
         }
     }
@@ -1049,9 +1158,8 @@ private final class Rewired: Container {
     }
 
     func fireStage2(_ id: String) {
-        guard case .stage2(let sourceID)? = pendingDictSubscriptions[id],
-              let dict = world.dict(id: sourceID), dict.isLoaded else {
-            preconditionFailure("fireStage2 needs a second-stage entry for a loaded source")
+        guard case .stage2(let dict)? = pendingDictSubscriptions[id], dict.isLoaded else {
+            preconditionFailure("fireStage2 needs a second-stage entry whose object is loaded")
         }
         stage2Sink(dict)
     }
@@ -1123,7 +1231,7 @@ private final class Rewired: Container {
         if dict.isLoaded {
             self.handleDictLoaded(dict)
         } else {
-            self.pendingDictSubscriptions[id] = .stage2(sourceID: dict.id)
+            self.pendingDictSubscriptions[id] = .stage2(dict)
             recorder.record(.rearmed(id))
         }
     }
@@ -1411,14 +1519,18 @@ private enum Fixtures {
 
     /// A fresh World; every harness gets its own, because sources change
     /// during a round.
-    static func world(_ statuses: [World.Status]) -> World {
+    static func world(
+        _ statuses: [World.Status], listed: Bool = true, expected: Set<String> = []
+    ) -> World {
         var absent: Set<String> = []
         var sources: [TestSource] = []
         for (id, status) in zip(sourceIDs, statuses) {
-            sources.append(source(id, loaded: status == .loaded))
+            let source = source(id, loaded: status == .loaded)
+            source.hasFailed = status == .failed
+            sources.append(source)
             if status == .absent { absent.insert(id) }
         }
-        return World(sources: sources, absent: absent)
+        return World(sources: sources, absent: absent, listed: listed, expected: expected)
     }
 }
 
@@ -1434,6 +1546,16 @@ private enum Op: CustomStringConvertible {
     case fireStage2(String)
     case sourceFinishesLoading(String)
     case sourceAppears(String)
+    case sourceFails(String)
+    case sourceRemoved(String)
+    case sourceReplaced(String)
+    case listingCompletes
+    /// The records behind `World.expected` changed, and `expected` with
+    /// them. The container has no subscription to records, so only the
+    /// World changes.
+    case recordsChanged(expected: Set<String>)
+    /// An object that left the collection while loading finishes loading.
+    case staleSourceFinishes(String)
     case loadPendingIfReady
     case setLimit(Int)
     case swipe(Int)
@@ -1454,6 +1576,12 @@ private enum Op: CustomStringConvertible {
         case .fireStage2(let id): return "fireStage2(\(id))"
         case .sourceFinishesLoading(let id): return "sourceFinishesLoading(\(id))"
         case .sourceAppears(let id): return "sourceAppears(\(id))"
+        case .sourceFails(let id): return "sourceFails(\(id))"
+        case .sourceRemoved(let id): return "sourceRemoved(\(id))"
+        case .sourceReplaced(let id): return "sourceReplaced(\(id))"
+        case .listingCompletes: return "listingCompletes"
+        case .recordsChanged(let expected): return "recordsChanged(expected: \(expected.sorted()))"
+        case .staleSourceFinishes(let id): return "staleSourceFinishes(\(id))"
         case .loadPendingIfReady: return "loadPendingArticlesIfReady"
         case .setLimit(let limit): return "setLimit(\(limit))"
         case .swipe(let page): return "swipe(\(page))"
@@ -1478,6 +1606,12 @@ private func apply(_ op: Op, to container: any Container) {
     case .fireStage2(let id): container.fireStage2(id)
     case .sourceFinishesLoading(let id): container.world.finishLoading(id)
     case .sourceAppears(let id): container.world.appear(id)
+    case .sourceFails(let id): container.world.fail(id)
+    case .sourceRemoved(let id): container.world.remove(id)
+    case .sourceReplaced(let id): container.world.replace(id)
+    case .listingCompletes: container.world.listed = true
+    case .recordsChanged(let expected): container.world.expected = expected
+    case .staleSourceFinishes(let id): container.world.finishDepartedLoading(id)
     case .loadPendingIfReady: container.loadPendingArticlesIfReady()
     case .setLimit(let limit): container.setLimit(limit)
     case .swipe(let page): container.userDidSwipe(to: page)
@@ -1502,6 +1636,11 @@ private struct State {
     let regularCreated: Bool
     let compactCreated: Bool
     let statuses: [String: World.Status]
+    let listed: Bool
+    /// Ids with an object that left the collection while loading.
+    let departedStillLoading: [String]
+    /// Ids whose subscription entry can deliver now.
+    let deliverable: Set<String>
 
     init(_ container: any Container) {
         articles = container.articles
@@ -1515,6 +1654,9 @@ private struct State {
         var statuses: [String: World.Status] = [:]
         for id in Fixtures.sourceIDs { statuses[id] = container.world.status(of: id) }
         self.statuses = statuses
+        listed = container.world.listed
+        departedStillLoading = container.world.departedStillLoading
+        deliverable = Set(table.filter { $0.value.canFire(in: container.world) }.keys)
     }
 
     var worldIsEmpty: Bool { !statuses.values.contains { $0 != .absent } }
@@ -1553,12 +1695,19 @@ private struct Snapshot: Equatable {
 /// How one round starts.
 private struct RoundPlan {
     let statuses: [World.Status]
+    let listed: Bool
+    let expected: Set<String>
     let startLimit: Int
     /// Whether limit 0 may occur in this round.
     let allowsLimitZero: Bool
     /// Operations the script begins with.
     let opening: [Op]
     let length: Int
+
+    /// A fresh World for one harness of the round.
+    func world() -> World {
+        Fixtures.world(statuses, listed: listed, expected: expected)
+    }
 }
 
 /// Draws scripts. It looks at the faithful Reference before every step, so
@@ -1573,6 +1722,11 @@ private struct ScriptWriter {
             let draw = generator.below(10)
             statuses.append(round % 8 == 5 ? .absent : draw < 4 ? .loaded : draw < 7 ? .notLoaded : .absent)
         }
+        // Half of those start before the library is read; the collection
+        // is empty until then.
+        let listed = round % 16 != 5
+        var expected: Set<String> = []
+        for id in Fixtures.sourceIDs where generator.below(3) == 0 { expected.insert(id) }
         // One round in ten starts at limit 0 and may draw it again.
         let allowsLimitZero = round % 10 == 9
         let startLimit = allowsLimitZero ? 0 : generator.within(1...6)
@@ -1591,7 +1745,8 @@ private struct ScriptWriter {
             opening.append(.restore(pages, currentIndex: index))
         }
         return RoundPlan(
-            statuses: statuses, startLimit: startLimit, allowsLimitZero: allowsLimitZero,
+            statuses: statuses, listed: listed, expected: expected,
+            startLimit: startLimit, allowsLimitZero: allowsLimitZero,
             opening: opening, length: generator.within(12...40))
     }
 
@@ -1657,8 +1812,12 @@ private struct ScriptWriter {
         if !s.isViewLoaded, generator.below(100) < 6 {
             return .viewDidLoad(generator.below(2) == 0 ? .regular : .compact)
         }
+        // So is the library.
+        if !s.listed, generator.below(100) < 10 {
+            return .listingCompletes
+        }
         while true {
-            let draw = generator.below(100)
+            let draw = generator.below(108)
             switch draw {
             case 0..<20:
                 return push(s)
@@ -1676,7 +1835,7 @@ private struct ScriptWriter {
                 if !keys.isEmpty, !s.worldIsEmpty { return .fireStage1(generator.pick(keys)) }
             case 67..<73:
                 let keys = s.table.compactMap { key, stage -> String? in
-                    if case .stage2(let sourceID) = stage, s.statuses[sourceID] == .loaded { return key }
+                    if case .stage2 = stage, s.deliverable.contains(key) { return key }
                     return nil
                 }.sorted()
                 if !keys.isEmpty { return .fireStage2(generator.pick(keys)) }
@@ -1684,8 +1843,9 @@ private struct ScriptWriter {
                 let ids = Fixtures.sourceIDs.filter { s.statuses[$0] == .notLoaded }
                 if !ids.isEmpty { return .sourceFinishesLoading(generator.pick(ids)) }
             case 78..<81:
+                // A source joins only a library that has been read.
                 let ids = Fixtures.sourceIDs.filter { s.statuses[$0] == .absent }
-                if !ids.isEmpty { return .sourceAppears(generator.pick(ids)) }
+                if !ids.isEmpty, s.listed { return .sourceAppears(generator.pick(ids)) }
             case 81..<84:
                 return .loadPendingIfReady
             case 84..<89:
@@ -1708,11 +1868,35 @@ private struct ScriptWriter {
                 }
             case 96..<97:
                 return .clear
-            default:
+            case 97..<100:
                 let pages = restoredPages(count: generator.within(0...8), duplicates: generator.below(2) == 0)
                 return .restore(pages, currentIndex: generator.within(-2...pages.count + 2))
+            default:
+                if let op = worldChange(s) { return op }
             }
         }
+    }
+
+    /// A source fails, leaves, is replaced or finishes loading after it
+    /// left; or the records change.
+    private mutating func worldChange(_ s: State) -> Op? {
+        let present = Fixtures.sourceIDs.filter { s.statuses[$0] != .absent }
+        switch generator.below(6) {
+        case 0:
+            let ids = Fixtures.sourceIDs.filter { s.statuses[$0] == .notLoaded }
+            if !ids.isEmpty { return .sourceFails(generator.pick(ids)) }
+        case 1:
+            if !present.isEmpty { return .sourceRemoved(generator.pick(present)) }
+        case 2:
+            if !present.isEmpty { return .sourceReplaced(generator.pick(present)) }
+        case 3:
+            var expected: Set<String> = []
+            for id in Fixtures.sourceIDs where generator.below(2) == 0 { expected.insert(id) }
+            return .recordsChanged(expected: expected)
+        default:
+            if !s.departedStillLoading.isEmpty { return .staleSourceFinishes(generator.pick(s.departedStillLoading)) }
+        }
+        return nil
     }
 
     private mutating func push(_ s: State) -> Op {
@@ -1841,6 +2025,9 @@ private struct Coverage {
             "restore: over the limit kept", "restore: duplicate ids kept", "restore: negative index kept",
             "restore: empty",
             "raw index: page beyond the end stored", "child switch: nil visible page captured as 0", "clear",
+            "world: source fails", "world: source removed", "world: source replaced",
+            "world: listing completes", "world: records changed",
+            "world: a source that left finishes loading",
         ]
 
     mutating func hit(_ name: String) {
@@ -1913,6 +2100,7 @@ private struct Coverage {
                 switch pre.statuses[dictId]! {
                 case .absent: hit("link: source absent")
                 case .notLoaded: hit("link: source not loaded")
+                case .failed: break
                 case .loaded:
                     if Fixtures.fallbackTargets[word] == nil {
                         hit(word == "w5" ? "link: loaded without the word" : "link: direct hit")
@@ -1960,7 +2148,7 @@ private struct Coverage {
             switch pre.statuses[id]! {
             case .loaded:
                 hit("resolvers: stage 1 found the source loaded")
-            case .notLoaded:
+            case .notLoaded, .failed:
                 break
             case .absent:
                 let matched = pre.articles.indices.filter {
@@ -2027,6 +2215,13 @@ private struct Coverage {
         case .clear:
             hit("clear")
 
+        case .sourceFails: hit("world: source fails")
+        case .sourceRemoved: hit("world: source removed")
+        case .sourceReplaced: hit("world: source replaced")
+        case .listingCompletes: hit("world: listing completes")
+        case .recordsChanged: hit("world: records changed")
+        case .staleSourceFinishes: hit("world: a source that left finishes loading")
+
         case .viewDidLoad, .sourceFinishesLoading, .sourceAppears, .swipe:
             break
         }
@@ -2077,6 +2272,24 @@ private func openPages<Page>(_ pages: [Page], current: Int = 0, limit: Int = 10)
 private func evictedCount(in events: [Event]) -> Int {
     for case .log(.evicted(let count, _)) in events { return count }
     return 0
+}
+
+/// Delivers to every subscription entry that can deliver, in id order,
+/// until none can.
+private func deliverAll(_ container: any Container) {
+    while let id = container.pendingDictSubscriptions
+        .filter({ $0.value.canFire(in: container.world) }).keys.sorted().first {
+        switch container.pendingDictSubscriptions[id]! {
+        case .stage1: container.fireStage1(id)
+        case .stage2: container.fireStage2(id)
+        }
+    }
+}
+
+/// The frozen Reference and Rewired, each with its own World from `world`,
+/// named for the messages of a failed expectation.
+private func pinHarnesses(_ world: () -> World) -> [(name: String, container: any Container)] {
+    [("Reference", Reference(world: world(), limit: 10)), ("Rewired", Rewired(world: world(), limit: 10))]
 }
 
 // MARK: - Grid for the per-operation differentials
@@ -2610,8 +2823,8 @@ private func sweep(rounds: Int, seed: UInt64, verbose: Bool, mutations: [Mutatio
 
     for round in 0..<rounds {
         let plan = writer.plan(round: round)
-        let reference = Reference(world: Fixtures.world(plan.statuses), limit: plan.startLimit, verbose: verbose)
-        let rewired = Rewired(world: Fixtures.world(plan.statuses), limit: plan.startLimit, verbose: verbose)
+        let reference = Reference(world: plan.world(), limit: plan.startLimit, verbose: verbose)
+        let rewired = Rewired(world: plan.world(), limit: plan.startLimit, verbose: verbose)
 
         var script: [Op] = []
         var referenceSnapshots: [Snapshot] = []
@@ -2663,7 +2876,7 @@ private func sweep(rounds: Int, seed: UInt64, verbose: Bool, mutations: [Mutatio
 
         for mutation in mutations {
             let mutant = Reference(
-                mutation: mutation, world: Fixtures.world(plan.statuses), limit: plan.startLimit, verbose: verbose)
+                mutation: mutation, world: plan.world(), limit: plan.startLimit, verbose: verbose)
             // Up to the first difference the mutant is in the state the
             // script was drawn for, so every operation is still valid.
             for (step, op) in script.enumerated() {
@@ -3507,6 +3720,98 @@ struct OpenPagesTests {
         #expect(changed)
         #expect(resolved.pages == [shown("k"), shown("a")])
         #expect(resolved.currentIndex == -1)
+    }
+
+    // MARK: Waiting pages (what holds today, pinned)
+
+    // Each page is preloaded, as one restored at launch is.
+
+    @Test("A page preloaded while the listed collection is empty keeps waiting, and no entry can deliver")
+    func pinWaitWithNoSourceListed() {
+        for (name, container) in pinHarnesses({ World(sources: [], listed: true) }) {
+            let page = TestPage.pending(word: "w1", dictId: "a", dictName: "A")
+            container.preloadArticle(page)
+            container.viewDidLoad(target: .compact)
+            deliverAll(container)
+            #expect(container.articles == [page], "\(name)")
+            #expect(container.pendingDictSubscriptions == ["a": .stage1], "\(name)")
+            #expect(!container.pendingDictSubscriptions.values.contains { $0.canFire(in: container.world) }, "\(name)")
+        }
+    }
+
+    @Test("A page whose source fails while the second stage waits keeps waiting, and that entry blocks a new one")
+    func pinWaitOnAFailedSource() {
+        for (name, container) in pinHarnesses({ Fixtures.world([.notLoaded]) }) {
+            let page = TestPage.pending(word: "w1", dictId: "a", dictName: "A")
+            container.preloadArticle(page)
+            container.viewDidLoad(target: .compact)
+            deliverAll(container)
+            guard case .stage2(let bound)? = container.pendingDictSubscriptions["a"] else {
+                Issue.record("\(name): no second-stage entry for a")
+                continue
+            }
+            container.world.fail("a")
+            deliverAll(container)
+            #expect(container.articles == [page], "\(name)")
+            #expect(container.pendingDictSubscriptions == ["a": .stage2(bound)], "\(name)")
+
+            // Another page of the source finds the entry and arms nothing.
+            _ = container.recorder.drain()
+            let another = TestPage.pending(word: "w3", dictId: "a", dictName: "A")
+            container.pushArticle(another, animated: false)
+            let events = container.recorder.drain()
+            #expect(events.contains(.subscribe("a")), "\(name)")
+            #expect(!events.contains(.armed("a")), "\(name)")
+            deliverAll(container)
+            #expect(container.articles == [another, page], "\(name)")
+            #expect(container.pendingDictSubscriptions == ["a": .stage2(bound)], "\(name)")
+        }
+    }
+
+    @Test("A page whose source leaves after the second stage was armed keeps waiting while another source is listed")
+    func pinWaitOnARemovedSource() {
+        for (name, container) in pinHarnesses({ Fixtures.world([.notLoaded, .loaded]) }) {
+            let page = TestPage.pending(word: "w1", dictId: "a", dictName: "A")
+            container.preloadArticle(page)
+            container.viewDidLoad(target: .compact)
+            deliverAll(container)
+            guard case .stage2(let bound)? = container.pendingDictSubscriptions["a"] else {
+                Issue.record("\(name): no second-stage entry for a")
+                continue
+            }
+            container.world.remove("a")
+            deliverAll(container)
+            #expect(container.world.dict(id: "b") != nil, "\(name)")
+            #expect(container.articles == [page], "\(name)")
+            #expect(container.pendingDictSubscriptions == ["a": .stage2(bound)], "\(name)")
+        }
+    }
+
+    @Test("The frozen second stage delivers for the object it holds, not for one that replaced it")
+    func secondStageHoldsItsObject() {
+        let reference = Reference(world: Fixtures.world([.notLoaded]), limit: 10)
+        let page = TestPage.pending(word: "w1", dictId: "a", dictName: "A")
+        reference.preloadArticle(page)
+        deliverAll(reference)
+        guard case .stage2(let bound)? = reference.pendingDictSubscriptions["a"] else {
+            Issue.record("no second-stage entry for a")
+            return
+        }
+
+        // The replacement loads; the entry cannot deliver.
+        reference.world.replace("a")
+        reference.world.finishLoading("a")
+        #expect(reference.world.dict(id: "a") !== bound)
+        deliverAll(reference)
+        #expect(reference.articles == [page])
+
+        // The object that left finishes loading and fills the page.
+        #expect(reference.world.departedStillLoading == ["a"])
+        reference.world.finishDepartedLoading("a")
+        #expect(reference.world.departedStillLoading.isEmpty)
+        deliverAll(reference)
+        #expect(reference.articles == [page.filled(with: bound.entries["w1"]!)])
+        #expect(reference.pendingDictSubscriptions.isEmpty)
     }
 
     // MARK: The sequence sweep
