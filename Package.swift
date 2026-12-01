@@ -101,7 +101,7 @@ let package = Package(
 
         .testTarget(
             name: "PadReaderUITests",
-            dependencies: ["PadReaderUI"],
+            dependencies: ["PadReaderCore", "PadReaderUI"],
             path: "Tests/PadReaderUITests"
         ),
 
