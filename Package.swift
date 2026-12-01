@@ -36,11 +36,18 @@ let package = Package(
             path: "Sources/PadReaderData"
         ),
 
-        // UIKit / WebKit layer.
+        // UIKit / WebKit layer. It enables the same upcoming features as
+        // the app's approachable-concurrency setting, so async code and
+        // conformances in UI types keep one meaning on both sides of the
+        // package boundary. Types still state `@MainActor` explicitly.
         .target(
             name: "PadReaderUI",
             dependencies: ["PadReaderCore"],
-            path: "Sources/PadReaderUI"
+            path: "Sources/PadReaderUI",
+            swiftSettings: [
+                .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+                .enableUpcomingFeature("InferIsolatedConformances")
+            ]
         ),
 
         // ── MDict ───────────────────────────────────────────────────────
