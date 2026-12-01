@@ -9,6 +9,7 @@
 
 import UIKit
 import OpenMDictKit
+import PadReaderCore
 
 // MARK: - App Mode
 

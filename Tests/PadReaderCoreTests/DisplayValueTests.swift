@@ -143,4 +143,20 @@ struct DisplayValueTests {
         #expect(EnhanceDarkModeStrength.brightest.svgReverseTableValues
             == "1.0000 1.0000 1.0000 1.0000 1.0000 0.9981 0.9926 0.9846 0.9745 0.9627 0.9490 0.9338 0.9169 0.8985 0.8785 0.8569 0.8337 0.8089 0.7823 0.7540 0.7238 0.6917 0.6573 0.6207 0.5814 0.5391 0.4934 0.4437 0.3888 0.3272 0.2558 0.1670 0.0000")
     }
+
+    // MARK: - Appearance and layout modes
+
+    @Test("Appearance raw values are light 0, system 1, dark 2")
+    func appearanceRawValues() {
+        #expect(AppearanceMode.allCases == [.light, .system, .dark])
+        #expect(AppearanceMode.allCases.map(\.rawValue) == [0, 1, 2])
+        #expect(AppearanceMode(rawValue: 3) == nil)
+    }
+
+    @Test("Layout raw values are columns 0, grid 1, list 2")
+    func layoutRawValues() {
+        #expect(PageLayoutMode.allCases == [.columns, .grid, .list])
+        #expect(PageLayoutMode.allCases.map(\.rawValue) == [0, 1, 2])
+        #expect(PageLayoutMode(rawValue: 3) == nil)
+    }
 }

@@ -2,16 +2,18 @@
 //  ArticleLayoutMode.swift
 //  OpenMDict-iOS
 //
+//  Layout mode titles and icons. The mode itself is `PageLayoutMode` in
+//  PadReaderCore.
+//
 
+import PadReaderCore
 import UIKit
 
 // MARK: - Layout Mode
 
-enum ArticleLayoutMode: Int, CaseIterable {
-    case columns = 0
-    case grid = 1
-    case list = 2
-    
+typealias ArticleLayoutMode = PageLayoutMode
+
+extension PageLayoutMode {
     var title: String {
         switch self {
         case .columns: return "Columns"

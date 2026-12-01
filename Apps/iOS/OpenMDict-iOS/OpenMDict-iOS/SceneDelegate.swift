@@ -5,6 +5,7 @@
 
 import CoreSpotlight
 import OpenMDictKit
+import PadReaderCore
 import UIKit
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {

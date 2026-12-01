@@ -2,16 +2,16 @@
 //  AppearanceMode.swift
 //  OpenMDict-iOS
 //
+//  Appearance mode UIKit mapping, menus and persistence. The mode itself is
+//  `AppearanceMode` in PadReaderCore.
+//
 
+import PadReaderCore
 import UIKit
 
 // MARK: - Appearance Mode
 
-enum AppearanceMode: Int {
-    case light = 0
-    case system = 1
-    case dark = 2
-
+extension AppearanceMode {
     var userInterfaceStyle: UIUserInterfaceStyle {
         switch self {
         case .light: return .light
