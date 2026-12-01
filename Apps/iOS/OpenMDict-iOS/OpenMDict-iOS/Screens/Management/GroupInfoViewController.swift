@@ -19,6 +19,8 @@
 import UIKit
 import Combine
 import OpenMDictKit
+import PadReaderCore
+import PadReaderUI
 
 // MARK: - Mode
 
@@ -52,7 +54,18 @@ class GroupInfoViewController: UIViewController {
     
     /// Callback when group is deleted
     var onDeleteComplete: ((String) -> Void)?
-    
+
+    // MARK: - Management Flow
+
+    /// Receives this screen's outcomes when a shell drives it as a
+    /// `ManagementFlow`. Setting it binds the callbacks above to forward here.
+    var onFinished: ((FlowOutcome) -> Void)? {
+        didSet { forwardCallbacksToFlowOutcomes() }
+    }
+
+    /// Where the shell shows this screen; set by the flow factory.
+    var presentation: ManagementPresentation = .column
+
     // MARK: - State
     
     private(set) var currentMode: GroupConfigMode? {

@@ -19,6 +19,7 @@ import UIKit
 import Combine
 import OpenMDictKit
 import PadReaderCore
+import PadReaderUI
 
 extension UserDefaults {
     private static let searchAutoFocusKey = "searchAutoFocus"
@@ -158,10 +159,25 @@ class CompactTabBarController: UITabBarController {
 
     // MARK: - Management VCs (lazily created, pushed onto managementNav)
 
-    private(set) lazy var dictInfoVC = DictInfoViewController()
-    private lazy var dictResourceEditorVC = DictResourceEditorViewController()
-    private lazy var groupInfoVC = GroupInfoViewController()
-    private lazy var groupDictEditorVC = GroupDictionaryEditorViewController()
+    /// Builds the management screens. The factory never memoizes, so each
+    /// screen is resolved once into a lazy var below.
+    private let flows: any ReaderFlows
+
+    private(set) lazy var dictInfoVC: any ManagementFlow = flows.resolveFlow(.sourceInfo, presentation: .pushed)
+    private lazy var dictResourceEditorVC: any ManagementFlow = flows.resolveFlow(.attachments, presentation: .pushed)
+    private lazy var groupInfoVC: any ManagementFlow = flows.resolveFlow(.collectionInfo, presentation: .pushed)
+    private lazy var groupDictEditorVC: any ManagementFlow = flows.resolveFlow(.collectionMembers, presentation: .pushed)
+
+    // MARK: - Initialization
+
+    init(flows: any ReaderFlows) {
+        self.flows = flows
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
 
     // MARK: - Lifecycle
 
@@ -461,8 +477,8 @@ class CompactTabBarController: UITabBarController {
             hideSidebar()
             selectedIndex = 3
             managementNav.popToRootViewController(animated: false)
-            dictInfoVC.showImportMode()
-            dictResourceEditorVC.showEmptyState()
+            dictInfoVC.present(.addSource())
+            dictResourceEditorVC.present(.empty(.attachments))
             managementNav.pushViewController(dictInfoVC, animated: true)
         }
 
@@ -473,16 +489,16 @@ class CompactTabBarController: UITabBarController {
             managementNav.popToRootViewController(animated: false)
             let session = DictionaryService.shared.groupSession
             session.beginCreate()
-            groupInfoVC.showCreatingMode(pendingName: session.pendingName ?? L10n.GroupInfo.newGroup)
-            groupDictEditorVC.showCreatingEditor()
+            groupInfoVC.present(.newCollection(pendingName: session.pendingName ?? L10n.GroupInfo.newGroup))
+            groupDictEditorVC.present(.newCollectionMembers)
             managementNav.pushViewController(groupInfoVC, animated: true)
         }
 
         sidebarVC.onDictionaryInfoSelected = { [weak self] dictId in
             guard let self else { return }
             managementNav.popToRootViewController(animated: false)
-            dictInfoVC.showEditMode(for: dictId)
-            dictResourceEditorVC.showEditor(for: dictId)
+            dictInfoVC.present(.sourceDetail(dictId))
+            dictResourceEditorVC.present(.attachments(dictId))
             managementVC.navigationItem.backButtonTitle = " "
             managementNav.pushViewController(dictInfoVC, animated: false)
 
@@ -502,13 +518,13 @@ class CompactTabBarController: UITabBarController {
             managementNav.popToRootViewController(animated: false)
             let group = DictionaryService.shared.group(id: groupId)
             if group?.isDefault == true {
-                groupInfoVC.showViewingDefaultMode(for: groupId)
-                groupDictEditorVC.showReorderEditor(for: groupId)
+                groupInfoVC.present(.defaultCollectionDetail(groupId))
+                groupDictEditorVC.present(.collectionMemberOrder(groupId))
             } else {
                 let session = DictionaryService.shared.groupSession
                 session.beginManaging(groupId: groupId)
-                groupInfoVC.showManagingMode(for: groupId)
-                groupDictEditorVC.showEditor(for: groupId)
+                groupInfoVC.present(.collectionDetail(groupId))
+                groupDictEditorVC.present(.collectionMembers(groupId))
             }
             // Hide "管理" back title — the user came from the Lookup tab's sidebar,
             // not from the Management tab.  Show only the bare chevron.
@@ -727,8 +743,8 @@ class CompactTabBarController: UITabBarController {
         // Management tab's 4 action items
         managementVC.onImportSelected = { [weak self] in
             guard let self else { return }
-            dictInfoVC.showImportMode()
-            dictResourceEditorVC.showEmptyState()
+            dictInfoVC.present(.addSource())
+            dictResourceEditorVC.present(.empty(.attachments))
             managementNav.pushViewController(dictInfoVC, animated: true)
         }
 
@@ -736,8 +752,8 @@ class CompactTabBarController: UITabBarController {
             guard let self else { return }
             let session = DictionaryService.shared.groupSession
             session.beginCreate()
-            groupInfoVC.showCreatingMode(pendingName: session.pendingName ?? L10n.GroupInfo.newGroup)
-            groupDictEditorVC.showCreatingEditor()
+            groupInfoVC.present(.newCollection(pendingName: session.pendingName ?? L10n.GroupInfo.newGroup))
+            groupDictEditorVC.present(.newCollectionMembers)
             managementNav.pushViewController(groupInfoVC, animated: true)
         }
 
@@ -785,34 +801,41 @@ class CompactTabBarController: UITabBarController {
             }
         }
 
-        // DictInfoVC callbacks (shared by management tab and sidebar triggers)
-        dictInfoVC.onDismiss = { [weak self] in
-            self?.managementNav.popToRootViewController(animated: true)
+        // Management screen outcomes (shared by management tab and sidebar triggers)
+        dictInfoVC.onFinished = { [weak self] outcome in
+            self?.handleSourceInfoOutcome(outcome)
         }
+        dictResourceEditorVC.onFinished = { [weak self] outcome in
+            self?.handleAttachmentsOutcome(outcome)
+        }
+        groupInfoVC.onFinished = { [weak self] outcome in
+            self?.handleCollectionInfoOutcome(outcome)
+        }
+        groupDictEditorVC.onFinished = { [weak self] outcome in
+            self?.handleCollectionMembersOutcome(outcome)
+        }
+    }
 
-        dictInfoVC.onManageResources = { [weak self] dictId in
-            guard let self else { return }
-            dictResourceEditorVC.showEditor(for: dictId)
+    private func handleSourceInfoOutcome(_ outcome: FlowOutcome) {
+        switch outcome {
+        case .dismissed:
+            managementNav.popToRootViewController(animated: true)
+
+        case .showSecondary(let slot):
+            dictResourceEditorVC.present(slot)
             managementNav.pushViewController(dictResourceEditorVC, animated: true)
-        }
 
-        dictInfoVC.onMDXSelected = { [weak self] dictId in
-            self?.dictResourceEditorVC.showEditor(for: dictId)
-        }
+        case .prepareSecondary(let slot):
+            dictResourceEditorVC.present(slot)
 
-        dictInfoVC.onImportStarted = { [weak self] in
-            guard let self else { return }
-            loadingVC = showLoadingModal(message: L10n.Detail.importingDictionary)
-        }
+        case .workStarted(let message):
+            loadingVC = showLoadingModal(message: message)
 
-        dictInfoVC.onImportFailed = { [weak self] _ in
-            guard let self else { return }
+        case .workFailed:
             hideLoadingModal(loadingVC)
             loadingVC = nil
-        }
 
-        dictInfoVC.onImportComplete = { [weak self] dictId in
-            guard let self else { return }
+        case .sourceAdded(let dictId):
             hideLoadingModal(loadingVC) { [weak self] in
                 guard let self else { return }
                 managementNav.popToRootViewController(animated: false)
@@ -826,35 +849,39 @@ class CompactTabBarController: UITabBarController {
                 }
             }
             loadingVC = nil
-        }
 
-        dictInfoVC.onEditComplete = { [weak self] dictId in
-            guard let self else { return }
+        case .sourceEdited:
+            managementNav.popToRootViewController(animated: true)
+
+        case .sourceDeleted:
+            managementNav.popToRootViewController(animated: true)
+
+        default:
+            break
+        }
+    }
+
+    /// The resource editor reports nothing; only a placeholder in its place
+    /// reports `.dismissed`.
+    private func handleAttachmentsOutcome(_ outcome: FlowOutcome) {
+        if case .dismissed = outcome {
             managementNav.popToRootViewController(animated: true)
         }
+    }
 
-        dictInfoVC.onDeleteComplete = { [weak self] dictId in
-            guard let self else { return }
-            managementNav.popToRootViewController(animated: true)
-        }
-
-        // GroupInfoVC callbacks
-        groupInfoVC.onDismiss = { [weak self] in
-            guard let self else { return }
+    private func handleCollectionInfoOutcome(_ outcome: FlowOutcome) {
+        switch outcome {
+        case .dismissed:
             // Don't clear sidebarGroupInfoOriginId here — let the
             // UINavigationControllerDelegate handle the tab switch
             // after the pop animation completes.
             DictionaryService.shared.groupSession.reset()
             managementNav.popToRootViewController(animated: true)
-        }
 
-        groupInfoVC.onManageDictionaries = { [weak self] groupId in
-            guard let self else { return }
+        case .showSecondary:
             managementNav.pushViewController(groupDictEditorVC, animated: true)
-        }
 
-        groupInfoVC.onCreateComplete = { [weak self] groupId in
-            guard let self else { return }
+        case .collectionCreated(let groupId):
             managementOpenedFromSidebar = false  // creation has its own nav logic
             managementNav.popToRootViewController(animated: false)
 
@@ -866,15 +893,24 @@ class CompactTabBarController: UITabBarController {
                 lookupNav.popToRootViewController(animated: false)
                 lookupWordListVC.loadWords(for: group)
             }
-        }
 
-        groupInfoVC.onGroupChanged = { [weak self] groupId in
+        case .collectionChanged:
             // No-op for compact management tab (static content)
-        }
+            break
 
-        groupInfoVC.onDeleteComplete = { [weak self] groupId in
-            guard let self else { return }
+        case .collectionDeleted:
             managementOpenedFromSidebar = false  // deletion has its own nav logic
+            managementNav.popToRootViewController(animated: true)
+
+        default:
+            break
+        }
+    }
+
+    /// The group dictionary editor reports nothing; only a placeholder in
+    /// its place reports `.dismissed`.
+    private func handleCollectionMembersOutcome(_ outcome: FlowOutcome) {
+        if case .dismissed = outcome {
             managementNav.popToRootViewController(animated: true)
         }
     }
@@ -1031,10 +1067,7 @@ extension CompactTabBarController: UINavigationControllerDelegate {
               managementOpenedFromSidebar else { return }
 
         // Editor VC is still showing → not popped yet
-        if viewController is GroupInfoViewController { return }
-        if viewController is GroupDictionaryEditorViewController { return }
-        if viewController is DictInfoViewController { return }
-        if viewController is DictResourceEditorViewController { return }
+        if viewController is any ManagementFlow { return }
 
         // Editor VC is about to be popped (back button, close button, or
         // swipe gesture) and was opened from the sidebar.  Switch to the

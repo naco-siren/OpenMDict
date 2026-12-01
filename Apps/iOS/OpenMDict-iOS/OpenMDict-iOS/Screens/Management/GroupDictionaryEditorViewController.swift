@@ -17,6 +17,7 @@
 
 import UIKit
 import OpenMDictKit
+import PadReaderCore
 import PadReaderUI
 
 class GroupDictionaryEditorViewController: UIViewController {
@@ -65,6 +66,15 @@ class GroupDictionaryEditorViewController: UIViewController {
 
     /// Abstracted service dependencies. Defaults to production singletons.
     var serviceDataSource: GroupManagementDataSource = DefaultGroupManagementDataSource.shared
+
+    // MARK: - Management Flow
+
+    /// Receives outcomes when a shell drives this screen as a
+    /// `ManagementFlow`. The editor saves as it goes and reports nothing.
+    var onFinished: ((FlowOutcome) -> Void)?
+
+    /// Where the shell shows this screen; set by the flow factory.
+    var presentation: ManagementPresentation = .column
 
     // MARK: - State
 

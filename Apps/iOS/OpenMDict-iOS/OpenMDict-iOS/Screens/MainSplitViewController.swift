@@ -10,6 +10,7 @@
 import UIKit
 import OpenMDictKit
 import PadReaderCore
+import PadReaderUI
 
 // MARK: - App Mode
 
@@ -35,16 +36,21 @@ class MainSplitViewController: UISplitViewController {
     private let dictionaryListVC = DictionaryListViewController()
     private let wordListVC = WordListViewController()
     private let detailContainer = DetailContainerViewController()
-    private lazy var dictInfoVC = DictInfoViewController()
-    private lazy var dictResourceEditorVC = DictResourceEditorViewController()
-    private lazy var groupInfoVC = GroupInfoViewController()
-    private lazy var groupDictEditorVC = GroupDictionaryEditorViewController()
+    /// Builds the management screens. The factory never memoizes, so each
+    /// screen is resolved once into a lazy var below; the secondary-swap
+    /// guard in `configureColumns` relies on that identity.
+    private let flows: any ReaderFlows
+
+    private lazy var dictInfoVC: any ManagementFlow = flows.resolveFlow(.sourceInfo, presentation: .column)
+    private lazy var dictResourceEditorVC: any ManagementFlow = flows.resolveFlow(.attachments, presentation: .column)
+    private lazy var groupInfoVC: any ManagementFlow = flows.resolveFlow(.collectionInfo, presentation: .column)
+    private lazy var groupDictEditorVC: any ManagementFlow = flows.resolveFlow(.collectionMembers, presentation: .column)
     private lazy var bookmarkListVC = BookmarkListViewController()
     private lazy var lookupHistoryListVC = LookupHistoryListViewController()
 
     /// Compact layout: UITabBarController shown when the split view collapses.
-    private(set) lazy var compactTabBarController = CompactTabBarController()
-    
+    private(set) lazy var compactTabBarController = CompactTabBarController(flows: flows)
+
     // MARK: - State
 
     private(set) var currentMode: AppMode = .lookup
@@ -103,8 +109,10 @@ class MainSplitViewController: UISplitViewController {
     init(
         initialArticles: [ArticleDisplayItem] = [],
         initialGroupId: String = "",
-        initialLayoutMode: Int = 0
+        initialLayoutMode: Int = 0,
+        flows: any ReaderFlows = OpenMDictFlows()
     ) {
+        self.flows = flows
         super.init(style: .tripleColumn)
         
         self.initialGroupId = initialGroupId
@@ -362,46 +370,54 @@ class MainSplitViewController: UISplitViewController {
     }
     
     private func setupManagementCallbacks() {
-        dictInfoVC.onDismiss = { [weak self] in
-            self?.exitToLookupMode()
+        dictInfoVC.onFinished = { [weak self] outcome in
+            self?.handleSourceInfoOutcome(outcome)
         }
-        
-        dictInfoVC.onManageResources = { [weak self] dictId in
-            guard let self, isCollapsed else { return }
-            dictResourceEditorVC.showEditor(for: dictId)
+        dictResourceEditorVC.onFinished = { [weak self] outcome in
+            self?.handleAttachmentsOutcome(outcome)
+        }
+        groupInfoVC.onFinished = { [weak self] outcome in
+            self?.handleCollectionInfoOutcome(outcome)
+        }
+        groupDictEditorVC.onFinished = { [weak self] outcome in
+            self?.handleCollectionMembersOutcome(outcome)
+        }
+    }
+
+    // MARK: Dictionary Management Outcomes
+
+    private func handleSourceInfoOutcome(_ outcome: FlowOutcome) {
+        switch outcome {
+        case .dismissed:
+            exitToLookupMode()
+
+        case .showSecondary(let slot):
+            guard isCollapsed else { return }
+            dictResourceEditorVC.present(slot)
             show(.secondary)
-        }
-        
-        dictInfoVC.onMDXSelected = { [weak self] dictId in
-            guard let self else { return }
+
+        case .prepareSecondary(let slot):
             // Update third column to show resource editor for pending import
             // This works in both regular (columns visible) and compact (user taps Manage Resources) modes
-            dictResourceEditorVC.showEditor(for: dictId)
-            debugLog("📄 MDX selected: resource editor ready for \(dictId.prefix(8))...")
-        }
-        
-        dictInfoVC.onImportStarted = { [weak self] in
-            guard let self else { return }
-            loadingVC = showLoadingModal(message: L10n.Detail.importingDictionary)
+            dictResourceEditorVC.present(slot)
+            debugLog("📄 MDX selected: resource editor ready for \((slot.targetID ?? "").prefix(8))...")
+
+        case .workStarted(let message):
+            loadingVC = showLoadingModal(message: message)
             debugLog("📦 Import started: showing loading modal")
-        }
-        
-        dictInfoVC.onImportFailed = { [weak self] error in
-            guard let self else { return }
+
+        case .workFailed:
             hideLoadingModal(loadingVC)
             loadingVC = nil
             debugLog("❌ Import failed: hiding loading modal")
-        }
-        
-        dictInfoVC.onImportComplete = { [weak self] dictId in
-            guard let self else { return }
-            
+
+        case .sourceAdded(let dictId):
             // Hide loading modal first
             hideLoadingModal(loadingVC) { [weak self] in
                 guard let self else { return }
-                
+
                 dictionaryListVC.reloadData()
-                
+
                 if isCollapsed {
                     // Compact mode: update state
                     currentMode = .lookup
@@ -428,11 +444,8 @@ class MainSplitViewController: UISplitViewController {
                 }
             }
             loadingVC = nil
-        }
-        
-        dictInfoVC.onEditComplete = { [weak self] dictId in
-            guard let self else { return }
 
+        case .sourceEdited(let dictId):
             if isCollapsed {
                 // Compact mode: update state
                 currentMode = .lookup
@@ -457,45 +470,53 @@ class MainSplitViewController: UISplitViewController {
                 select(dictionaryId: dictId)
                 debugLog("📝 Edit complete (regular): selected dictionary")
             }
-        }
-        
-        dictInfoVC.onDeleteComplete = { [weak self] dictId in
-            guard let self else { return }
+
+        case .sourceDeleted:
             dictionaryListVC.reloadData()
             exitToLookupMode()
+
+        default:
+            break
         }
-        
-        // MARK: Group Management Callbacks
-        
-        groupInfoVC.onDismiss = { [weak self] in
-            guard let self else { return }
-            dictionaryListVC.reloadData()
+    }
+
+    /// The resource editor reports nothing; only a placeholder in its place
+    /// reports `.dismissed`.
+    private func handleAttachmentsOutcome(_ outcome: FlowOutcome) {
+        if case .dismissed = outcome {
             exitToLookupMode()
         }
-        
-        groupInfoVC.onManageDictionaries = { [weak self] groupId in
-            guard let self, isCollapsed else { return }
-            // EditorVC was already configured by enterManagementMode
-            // (showCreatingEditor for .createGroup, showEditor for .editGroup).
-            // Don't call showEditor here — it would overwrite creating mode
-            // with .managing(groupId: "pending").
+    }
+
+    // MARK: Group Management Outcomes
+
+    private func handleCollectionInfoOutcome(_ outcome: FlowOutcome) {
+        switch outcome {
+        case .dismissed:
+            dictionaryListVC.reloadData()
+            exitToLookupMode()
+
+        case .showSecondary:
+            guard isCollapsed else { return }
+            // enterManagementMode has already presented the members editor
+            // with the slot for the current mode, so this only navigates.
+            // Presenting the slot again would replace a creating editor
+            // with one managing a group that does not exist yet.
             show(.secondary)
-        }
-        
-        groupInfoVC.onCreateComplete = { [weak self] groupId in
-            guard let self else { return }
+
+        case .collectionCreated(let groupId):
             dictionaryListVC.reloadData()
-            
+
             if isCollapsed {
                 currentMode = .lookup
                 dictionaryListVC.appMode = .lookup
                 dictionaryListVC.setNeedsUpdateAllCells()
-                
+
                 // Select the new group
                 if let group = DictionaryService.shared.group(id: groupId) {
                     select(group: group)
                 }
-                
+
                 show(.primary)
                 configureColumns(for: .lookup)
                 debugLog("📂 Create group complete (compact)")
@@ -507,21 +528,28 @@ class MainSplitViewController: UISplitViewController {
                 }
                 debugLog("📂 Create group complete (regular)")
             }
-        }
-        
-        groupInfoVC.onGroupChanged = { [weak self] groupId in
-            guard let self else { return }
+
+        case .collectionChanged:
             dictionaryListVC.reloadData()
             debugLog("📝 Group changed: sidebar refreshed")
-        }
-        
-        groupInfoVC.onDeleteComplete = { [weak self] groupId in
-            guard let self else { return }
+
+        case .collectionDeleted:
             dictionaryListVC.reloadData()
+            exitToLookupMode()
+
+        default:
+            break
+        }
+    }
+
+    /// The group dictionary editor reports nothing; only a placeholder in
+    /// its place reports `.dismissed`.
+    private func handleCollectionMembersOutcome(_ outcome: FlowOutcome) {
+        if case .dismissed = outcome {
             exitToLookupMode()
         }
     }
-    
+
     private func applyInitialSelection() {
         let group: MDicts?
         if initialGroupId.isEmpty {
@@ -826,12 +854,12 @@ class MainSplitViewController: UISplitViewController {
             compactTabBarController.managementVC.onImportSelected?()
             // DictInfoVC is now on the management nav stack; hand it the file
             DispatchQueue.main.async { [weak self] in
-                self?.compactTabBarController.dictInfoVC.handleMDXFile(at: url)
+                self?.compactTabBarController.dictInfoVC.handleIncomingFile(url)
             }
             return
         }
         enterManagementMode(for: .importNew)
-        dictInfoVC.handleMDXFile(at: url)
+        dictInfoVC.handleIncomingFile(url)
     }
 
     func select(word: WordDisplayItem) {
@@ -985,32 +1013,32 @@ class MainSplitViewController: UISplitViewController {
         switch action {
         case .importNew:
             configureColumns(for: .managementDict)
-            dictInfoVC.showImportMode()
-            dictResourceEditorVC.showEmptyState()
+            dictInfoVC.present(.addSource())
+            dictResourceEditorVC.present(.empty(.attachments))
             dictionaryListVC.selectMgmtImportItem()
         case .editDict(let dictId):
             configureColumns(for: .managementDict)
-            dictInfoVC.showEditMode(for: dictId)
-            dictResourceEditorVC.showEditor(for: dictId)
+            dictInfoVC.present(.sourceDetail(dictId))
+            dictResourceEditorVC.present(.attachments(dictId))
             // editDict is triggered via info button — no persistent sidebar selection
         case .editGroup(let groupId):
             let session = DictionaryService.shared.groupSession
             session.beginManaging(groupId: groupId)
             configureColumns(for: .managementGroup)
-            groupInfoVC.showManagingMode(for: groupId)
-            groupDictEditorVC.showEditor(for: groupId)
+            groupInfoVC.present(.collectionDetail(groupId))
+            groupDictEditorVC.present(.collectionMembers(groupId))
             // editGroup is triggered via info button — no persistent sidebar selection
         case .createGroup:
             let session = DictionaryService.shared.groupSession
             session.beginCreate()
             configureColumns(for: .managementGroup)
-            groupInfoVC.showCreatingMode(pendingName: session.pendingName ?? L10n.GroupInfo.newGroup)
-            groupDictEditorVC.showCreatingEditor()
+            groupInfoVC.present(.newCollection(pendingName: session.pendingName ?? L10n.GroupInfo.newGroup))
+            groupDictEditorVC.present(.newCollectionMembers)
             dictionaryListVC.selectMgmtAddGroupItem()
         case .viewDefaultGroup(let groupId):
             configureColumns(for: .managementGroup)
-            groupInfoVC.showViewingDefaultMode(for: groupId)
-            groupDictEditorVC.showReorderEditor(for: groupId)
+            groupInfoVC.present(.defaultCollectionDetail(groupId))
+            groupDictEditorVC.present(.collectionMemberOrder(groupId))
             // viewDefaultGroup is triggered via info button — no persistent sidebar selection
         }
         
@@ -1031,8 +1059,8 @@ class MainSplitViewController: UISplitViewController {
         DictionaryService.shared.groupSession.reset()
         
         // Reset management VCs to empty state
-        groupInfoVC.resetToEmptyState()
-        groupDictEditorVC.showEmptyState()
+        groupInfoVC.present(.empty(.collectionInfo))
+        groupDictEditorVC.present(.empty(.collectionMembers))
         
         dictionaryListVC.appMode = .lookup
         dictionaryListVC.setNeedsUpdateAllCells()
