@@ -39,6 +39,14 @@ class ArticlePlaceholderView: UIView {
         return view
     }
 
+    /// A page that ends without content: an SF Symbol, a title and one line
+    /// of detail, laid out like the loading state without its spinner.
+    static func status(symbol: String, title: String, message: String) -> ArticlePlaceholderView {
+        let view = ArticlePlaceholderView()
+        view.configureStatus(symbol: symbol, title: title, message: message)
+        return view
+    }
+
     // MARK: - Empty Layout
 
     private func configureEmpty() {
@@ -117,6 +125,44 @@ class ArticlePlaceholderView: UIView {
             stack.centerXAnchor.constraint(equalTo: centerXAnchor),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
             stack.widthAnchor.constraint(lessThanOrEqualToConstant: 200),
+        ])
+    }
+
+    // MARK: - Status Layout
+
+    private func configureStatus(symbol: String, title: String, message: String) {
+        let stack = UIStackView()
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 12
+
+        let icon = UIImageView(image: UIImage(systemName: symbol))
+        icon.tintColor = .tertiaryLabel
+        icon.preferredSymbolConfiguration = .init(pointSize: 36)
+        stack.addArrangedSubview(icon)
+
+        let titleLbl = UILabel()
+        titleLbl.text = title
+        titleLbl.font = .systemFont(ofSize: 15, weight: .semibold)
+        titleLbl.textColor = .label
+        titleLbl.textAlignment = .center
+        titleLbl.numberOfLines = 0
+        stack.addArrangedSubview(titleLbl)
+
+        let msgLbl = UILabel()
+        msgLbl.text = message
+        msgLbl.font = .systemFont(ofSize: 13)
+        msgLbl.textColor = .secondaryLabel
+        msgLbl.textAlignment = .center
+        msgLbl.numberOfLines = 0
+        stack.addArrangedSubview(msgLbl)
+
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            stack.widthAnchor.constraint(lessThanOrEqualToConstant: 240),
         ])
     }
 }

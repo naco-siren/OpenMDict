@@ -108,6 +108,8 @@ class ArticleCell: UICollectionViewCell {
         case .pending:
             let html = ArticleHTMLRenderer.renderPending(word: article.word, traitCollection: traitCollection)
             pageView.loadHTMLContent(html)
+            // A status overlay may be up when a page is looked up again.
+            pageView.removePendingOverlay()
             pageView.showPendingOverlay(word: article.word, dictName: article.dictName)
 
         case .loaded(let html, _):
@@ -127,15 +129,10 @@ class ArticleCell: UICollectionViewCell {
             let html = ArticleHTMLRenderer.renderNotFound(word: article.word, dictName: article.dictName, traitCollection: traitCollection)
             pageView.loadHTMLContent(html)
 
-        case .unavailable:
-            pageView.removePendingOverlay()
-            let html = ArticleHTMLRenderer.renderUnavailable(word: article.word, dictName: article.dictName, traitCollection: traitCollection)
-            pageView.loadHTMLContent(html)
-
-        case .loadFailed:
-            pageView.removePendingOverlay()
-            let html = ArticleHTMLRenderer.renderLoadFailed(word: article.word, dictName: article.dictName, traitCollection: traitCollection)
-            pageView.loadHTMLContent(html)
+        case .unavailable, .loadFailed:
+            let status = ArticleStatusPlaceholder(article)
+            pageView.loadHTMLContent(ArticleHTMLRenderer.renderPending(word: article.word, traitCollection: traitCollection))
+            pageView.showStatusOverlay(symbol: status.symbol, title: article.word, message: status.message)
         }
     }
 

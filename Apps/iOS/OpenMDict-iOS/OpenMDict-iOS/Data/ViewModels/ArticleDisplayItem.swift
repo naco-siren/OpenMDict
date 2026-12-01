@@ -240,3 +240,25 @@ extension ArticleDisplayItem {
         ArticleDisplayItem(word: word, dictId: dictId, dictName: dictName, contentState: .pending, origin: origin)
     }
 }
+
+// MARK: - Status Placeholder
+
+/// The placeholder shown for a page that ends without content because of its
+/// dictionary: the same line History, Bookmarks and the sidebar show.
+struct ArticleStatusPlaceholder {
+    let symbol: String
+    let message: String
+
+    init(_ article: ArticleDisplayItem) {
+        let status: String
+        switch article.contentState {
+        case .loadFailed:
+            symbol = "exclamationmark.triangle"
+            status = L10n.Sidebar.dictionaryNotLoaded
+        default:
+            symbol = "questionmark.folder"
+            status = L10n.dictUnavailable
+        }
+        message = article.dictName.isEmpty ? status : "\(article.dictName) · \(status)"
+    }
+}

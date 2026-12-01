@@ -221,59 +221,6 @@ enum ArticleHTMLRenderer {
         """
     }
     
-    // MARK: - Not Imported State
-
-    /// A page whose dictionary is not imported here. The line is the one
-    /// History and Bookmarks show for such an entry.
-    static func renderUnavailable(word: String, dictName: String, traitCollection: UITraitCollection) -> String {
-        let detail = dictName.isEmpty ? L10n.dictUnavailable : "\(dictName) · \(L10n.dictUnavailable)"
-        return renderStatus(icon: "📭", title: word, detail: detail, traitCollection: traitCollection)
-    }
-
-    // MARK: - Load Failed State
-
-    /// A page whose dictionary failed to load. The line is the one the
-    /// sidebar shows for a dictionary that is not loaded.
-    static func renderLoadFailed(word: String, dictName: String, traitCollection: UITraitCollection) -> String {
-        let detail = dictName.isEmpty ? L10n.Sidebar.dictionaryNotLoaded : "\(dictName) · \(L10n.Sidebar.dictionaryNotLoaded)"
-        return renderStatus(icon: "⚠️", title: word, detail: detail, traitCollection: traitCollection)
-    }
-
-    /// A centred status page: an icon, a title and one line of detail, laid
-    /// out like the not-found page.
-    private static func renderStatus(
-        icon: String,
-        title: String,
-        detail: String,
-        traitCollection: UITraitCollection
-    ) -> String {
-        """
-        <!DOCTYPE html>
-        <html>
-        <head>
-            <meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <style>
-                body {
-                    font-family: -apple-system, system-ui;
-                    text-align: center;
-                    padding-top: 40%;
-                    color: \(cssColor(.secondaryLabel, traitCollection));
-                    background: transparent;
-                }
-                .icon { font-size: 48px; margin-bottom: 16px; }
-                h3 { margin: 0; color: \(cssColor(.label, traitCollection)); }
-                p { margin: 8px 0 0 0; font-size: 14px; }
-            </style>
-        </head>
-        <body>
-            <div class="icon">\(icon)</div>
-            <h3>\(title.htmlEscaped)</h3>
-            <p>\(detail.htmlEscaped)</p>
-        </body>
-        </html>
-        """
-    }
-
     // MARK: - Empty State
     
     /// Render empty state HTML (no article selected)

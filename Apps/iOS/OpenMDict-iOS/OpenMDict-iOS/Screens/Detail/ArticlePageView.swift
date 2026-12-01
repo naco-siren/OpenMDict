@@ -622,7 +622,18 @@ class ArticlePageView: UIView {
     func showPendingOverlay(word: String, dictName: String) {
         guard features.contains(.pendingOverlay) else { return }
         guard containerView.viewWithTag(Self.pendingOverlayTag) == nil else { return }
-        let overlay = ArticlePlaceholderView.loading(word: word, dictName: dictName)
+        addOverlay(ArticlePlaceholderView.loading(word: word, dictName: dictName))
+    }
+
+    /// Covers the page with a status placeholder (an SF Symbol, a title and a
+    /// line of detail), replacing any overlay already shown.
+    func showStatusOverlay(symbol: String, title: String, message: String) {
+        guard features.contains(.pendingOverlay) else { return }
+        removePendingOverlay()
+        addOverlay(ArticlePlaceholderView.status(symbol: symbol, title: title, message: message))
+    }
+
+    private func addOverlay(_ overlay: ArticlePlaceholderView) {
         overlay.translatesAutoresizingMaskIntoConstraints = false
         overlay.tag = Self.pendingOverlayTag
         overlay.backgroundColor = containerView.backgroundColor == .clear
