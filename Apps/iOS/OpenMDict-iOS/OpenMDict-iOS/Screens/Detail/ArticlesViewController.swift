@@ -27,6 +27,12 @@ class ArticlesViewController: UIViewController {
     private let instanceID = UUID().uuidString.prefix(8)
     
     private var lastKnownSafeAreaTop: CGFloat = -1
+    /// The collection view size seen at the last layout pass. The columns and
+    /// list sections size their pages in points from the height, and the grid
+    /// picks its column count from the width; iOS 17 does not ask for the
+    /// sections again when only the bounds change (rotation, Split View), so
+    /// the layout is invalidated whenever the size differs.
+    private var lastLayoutSize: CGSize = .zero
 
     weak var delegate: ArticlesViewControllerDelegate?
     
@@ -174,7 +180,14 @@ class ArticlesViewController: UIViewController {
             // Must recreate layout, not just invalidate - invalidateLayout doesn't always reposition cells
             let newLayout = createLayout(for: layoutMode)
             collectionView.setCollectionViewLayout(newLayout, animated: false)
+            lastLayoutSize = collectionView.bounds.size
+        }
 
+        let size = collectionView.bounds.size
+        if size != lastLayoutSize {
+            debugLog("📐 [\(instanceID)] Size changed: \(lastLayoutSize) → \(size), invalidating layout")
+            lastLayoutSize = size
+            collectionView.collectionViewLayout.invalidateLayout()
         }
     }
     
