@@ -1,12 +1,10 @@
 //
 //  EmptyStateView.swift
-//  OpenMDict-iOS
+//  PadReaderUI
 //
-//  Lightweight UIKit equivalent of iOS 17's `ContentUnavailableView`.
-//  Project deployment target is iOS 15.6, so we can't lean on the native
-//  one; before this view existed, ~4 VCs all hand-rolled their own
-//  vertical-stack-of-[icon + title + subtitle (+ button)] under various
-//  property names.
+//  A UIKit counterpart of iOS 17's `ContentUnavailableView`, which the
+//  deployment target cannot use. Screens show it when they have nothing to
+//  show yet, while work is in progress, or when something went wrong.
 //
 //  Layout (top to bottom):
 //
@@ -15,79 +13,86 @@
 //    [ message             ]      multi-line body copy; hidden when nil
 //    [ action button       ]      hidden when title is nil
 //
-//  Everything is built in `init` and reconfigured via `configure(_:)`,
-//  so the same instance can switch between e.g. a "loading…" state and a
-//  "no internet" error state without re-layout churn.
+//  The subviews are built once in `init` and reconfigured by
+//  `configure(_:)`, so one instance can switch between states (for
+//  example from loading to a failure) without rebuilding its layout.
 //
-//  Three factory presets cover the patterns we have today:
+//  Presets:
 //
-//    .placeholder(icon:title:message:)
-//        Empty / no-selection / neutral "nothing to show" states.
-//        60pt thin tertiaryLabel icon, title2 secondaryLabel title,
-//        subheadline tertiaryLabel message. Matches the existing DIY
-//        empty-state look used by GroupDictionaryEditor /
-//        DictResourceEditor / DictInfo.
+//    .placeholder(icon:title:message:…)
+//        Empty, no-selection or neutral "nothing to show" states that fill
+//        a screen. 60pt thin tertiaryLabel icon, title2 secondaryLabel
+//        title, subheadline tertiaryLabel message.
+//
+//    .compact(icon:title:message:showsSpinner:…)
+//        Status embedded in a list. 40pt regular icon, semibold 17 title
+//        with an optional spinner beside it, regular 15 secondaryLabel
+//        message, tighter spacing.
 //
 //    .loading(icon:title:message:)
-//        In-progress states. 40pt regular icon, semibold 17 title beside
-//        a spinner, regular 15 secondaryLabel message. Matches
-//        WordListVC's "Searching…" empty state.
+//        In-progress states: `.compact` with the spinner running.
 //
-//    .error(_:retry:)
-//        Binds to an `ODRError`. Orange-tinted icon, error's
-//        localized title / message, "Retry" button wired to the closure.
+//    .warning(title:message:…)
+//        The placeholder look with an orange warning triangle, for states
+//        the user should notice.
 //
-//  Callers needing more control can build a `Configuration` directly —
-//  every field has a sensible default and is mutable.
+//  Apps add their own presets in extensions of `Configuration`. Callers
+//  needing more control build a `Configuration` directly: every field has
+//  a default and is mutable.
 //
 
+#if os(iOS)
 import UIKit
 
 @MainActor
-final class EmptyStateView: UIView {
+public final class EmptyStateView: UIView {
 
     // MARK: - Configuration
 
     /// Visual prominence of the action button.
-    enum ActionStyle: Sendable {
-        /// Transparent background, system-blue text + icon. Lightweight
-        /// CTA / inline link — historical look for "View All History"
-        /// / "Select MDX File" / similar secondary actions.
+    public enum ActionStyle: Sendable {
+        /// Transparent background, system-blue text and icon. For
+        /// lightweight secondary actions that read like an inline link.
         case plain
-        /// Solid systemBlue background with white text + white icon.
-        /// Prominent primary CTA, e.g. Retry on a download-failure
-        /// surface. Carries imagePadding so leading-icon variants
-        /// don't smash the title against the glyph.
+        /// Solid systemBlue background with white text and icon. For the
+        /// primary action of a surface, such as retrying a failed
+        /// download. It carries imagePadding so a leading icon does not
+        /// touch the title.
         case prominent
     }
 
-    struct Configuration {
+    @MainActor
+    public struct Configuration {
         // Icon
-        var iconSystemName: String?
-        var iconTint: UIColor = .tertiaryLabel
-        var iconPointSize: CGFloat = 60
-        var iconWeight: UIImage.SymbolWeight = .thin
+        public var iconSystemName: String?
+        public var iconTint: UIColor = .tertiaryLabel
+        public var iconPointSize: CGFloat = 60
+        public var iconWeight: UIImage.SymbolWeight = .thin
 
         // Title (+ optional spinner on the same row)
-        var title: String?
-        var titleColor: UIColor = .secondaryLabel
-        var titleFont: UIFont = .preferredFont(forTextStyle: .title2)
-        var showsSpinner: Bool = false
+        public var title: String?
+        public var titleColor: UIColor = .secondaryLabel
+        public var titleFont: UIFont = .preferredFont(forTextStyle: .title2)
+        public var showsSpinner: Bool = false
 
         // Message body
-        var message: String?
-        var messageColor: UIColor = .tertiaryLabel
-        var messageFont: UIFont = .preferredFont(forTextStyle: .subheadline)
+        public var message: String?
+        public var messageColor: UIColor = .tertiaryLabel
+        public var messageFont: UIFont = .preferredFont(forTextStyle: .subheadline)
 
         // Action button
-        var actionTitle: String?
-        var actionImageSystemName: String?
-        var actionStyle: ActionStyle = .plain
-        var actionHandler: (() -> Void)?
+        public var actionTitle: String?
+        public var actionImageSystemName: String?
+        public var actionStyle: ActionStyle = .plain
+        public var actionHandler: (() -> Void)?
 
         // Layout spacing
-        var stackSpacing: CGFloat = 16
-        var spacingAfterIcon: CGFloat = 24
+        public var stackSpacing: CGFloat = 16
+        public var spacingAfterIcon: CGFloat = 24
+
+        /// The placeholder look with no content. Presets, including the
+        /// ones apps declare in extensions, start from this.
+        public init() {}
     }
 
     // MARK: - Subviews
@@ -117,8 +122,8 @@ final class EmptyStateView: UIView {
 
     private let spinner: UIActivityIndicatorView = {
         let s = UIActivityIndicatorView(style: .medium)
-        // hidesWhenStopped lets the stack auto-collapse the slot when
-        // we're not in a loading state — no separate isHidden bookkeeping.
+        // hidesWhenStopped lets the stack collapse the slot when no
+        // loading state is shown, with no separate isHidden bookkeeping.
         s.hidesWhenStopped = true
         s.color = .secondaryLabel
         return s
@@ -138,29 +143,28 @@ final class EmptyStateView: UIView {
         return l
     }()
 
-    /// Pre-configured for the `.plain` style by default; flips to
-    /// `.filled()` when a configuration with `.prominent` action style
-    /// arrives. See `EmptyStateView.ActionStyle`.
+    /// Starts in the `.plain` style; `configure(_:)` replaces its
+    /// configuration with the style each configuration asks for.
     private let actionButton: UIButton = UIButton(
         configuration: EmptyStateView.makeButtonConfig(style: .plain)
     )
 
-    /// Build a fresh UIButton.Configuration for the requested style.
-    /// Centralized so both the lazy initializer + the `configure(_:)`
-    /// path use identical padding/inset values for each style.
+    /// Builds a fresh UIButton.Configuration for a style. Both the initial
+    /// button and `configure(_:)` use it, so each style always gets the
+    /// same padding and insets.
     private static func makeButtonConfig(style: ActionStyle) -> UIButton.Configuration {
         switch style {
         case .plain:
-            // `.plain` = transparent background, system-blue text + icon.
-            // Modest imagePadding so leading icons don't smash the title.
+            // Transparent background, system-blue text and icon, with
+            // modest imagePadding so a leading icon does not touch the title.
             var cfg = UIButton.Configuration.plain()
             cfg.imagePadding = 6
             cfg.imagePlacement = .leading
             return cfg
         case .prominent:
-            // `.filled()` = solid systemBlue with auto-contrast white
-            // title + icon (UIButton applies the contrast for us).
-            // Larger contentInsets give the CTA proper visual weight.
+            // Solid systemBlue; UIButton gives the title and icon a
+            // contrasting white. Larger contentInsets give the primary
+            // action its visual weight.
             var cfg = UIButton.Configuration.filled()
             cfg.imagePadding = 8
             cfg.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 18, bottom: 10, trailing: 18)
@@ -170,13 +174,13 @@ final class EmptyStateView: UIView {
         }
     }
 
-    /// Held so we can invoke it from `actionButton`'s target without
-    /// retaining `self` in the closure.
+    /// Held here so the button's target can call it without the closure
+    /// retaining `self`.
     private var actionHandler: (() -> Void)?
 
     // MARK: - Init
 
-    override init(frame: CGRect) {
+    public override init(frame: CGRect) {
         super.init(frame: frame)
         setupLayout()
         actionButton.addTarget(self, action: #selector(actionButtonTapped), for: .touchUpInside)
@@ -205,10 +209,10 @@ final class EmptyStateView: UIView {
 
     // MARK: - Public API
 
-    /// Apply a configuration. Idempotent + reentrant — the same view
-    /// instance can flip between configurations (e.g. loading → error)
-    /// without recreating subviews.
-    func configure(_ configuration: Configuration) {
+    /// Applies a configuration. It can be called any number of times, so
+    /// one instance switches between configurations (for example from
+    /// loading to a failure) without recreating its subviews.
+    public func configure(_ configuration: Configuration) {
         // Icon
         if let name = configuration.iconSystemName {
             iconView.image = UIImage(
@@ -236,9 +240,9 @@ final class EmptyStateView: UIView {
         titleLabel.text = configuration.title
         titleLabel.textColor = configuration.titleColor
         titleLabel.font = configuration.titleFont
-        // titleRow visibility is governed by whether ANY child has content:
-        // title text OR spinner running. With spinner hidesWhenStopped and
-        // titleLabel hidden when empty, the row degrades naturally.
+        // The title row stays visible while any child has content: title
+        // text or a running spinner. With the spinner hidesWhenStopped and
+        // the label hidden when empty, the row collapses by itself.
         titleLabel.isHidden = (configuration.title?.isEmpty ?? true)
 
         // Message
@@ -247,12 +251,10 @@ final class EmptyStateView: UIView {
         messageLabel.font = configuration.messageFont
         messageLabel.isHidden = (configuration.message?.isEmpty ?? true)
 
-        // Action button. Build a fresh `UIButton.Configuration` keyed
-        // to the requested `actionStyle` — this swaps the entire
-        // background treatment (filled vs plain) on each reconfigure,
-        // which is needed because the same EmptyStateView instance
-        // may flip e.g. from a `.placeholder` (plain action) to an
-        // `.error` (prominent action) between presentations.
+        // Action button. A fresh `UIButton.Configuration` for the requested
+        // `actionStyle` replaces the whole background treatment (filled or
+        // plain) on every call, because one instance may switch from a
+        // plain action to a prominent one between configurations.
         if let actionTitle = configuration.actionTitle {
             var btnConfig = Self.makeButtonConfig(style: configuration.actionStyle)
             btnConfig.title = actionTitle
@@ -285,12 +287,10 @@ final class EmptyStateView: UIView {
 
 extension EmptyStateView.Configuration {
 
-    /// "Nothing to show / no selection" presentation. Large thin icon,
-    /// title2 + subheadline copy in tertiary tones. Matches the existing
-    /// DIY look used by GroupDictionaryEditor / DictResourceEditor /
-    /// DictInfo. Caller can post-mutate any field before passing to
-    /// `configure(_:)`.
-    static func placeholder(
+    /// "Nothing to show / no selection" presentation that fills a screen.
+    /// Large thin icon, title2 and subheadline copy in tertiary tones.
+    /// Callers may change any field before passing it to `configure(_:)`.
+    public static func placeholder(
         icon: String?,
         title: String,
         message: String? = nil,
@@ -308,12 +308,11 @@ extension EmptyStateView.Configuration {
         return c
     }
 
-    /// Compact in-list status presentation. Smaller icon (40pt regular),
-    /// semibold 17 title with optional inline spinner, regular 15
-    /// secondary-color message. Designed for empty/loading/no-results
-    /// states embedded inside a scrollable list (vs the larger
-    /// `.placeholder` which is the full-VC zero-state look).
-    static func compact(
+    /// Status presentation embedded in a scrollable list. Smaller icon
+    /// (40pt regular), semibold 17 title with an optional spinner beside
+    /// it, regular 15 secondary-color message. `.placeholder` is the
+    /// larger look for a whole screen.
+    public static func compact(
         icon: String?,
         title: String,
         message: String? = nil,
@@ -340,10 +339,9 @@ extension EmptyStateView.Configuration {
         return c
     }
 
-    /// In-progress "loading…" presentation — `.compact` + spinner.
-    /// Kept as a named preset so callsites read declaratively ("this
-    /// is a loading state") instead of `compact(..., showsSpinner: true)`.
-    static func loading(
+    /// In-progress presentation: `.compact` with the spinner running. A
+    /// named preset, so call sites state that they show a loading state.
+    public static func loading(
         icon: String?,
         title: String,
         message: String? = nil
@@ -351,23 +349,25 @@ extension EmptyStateView.Configuration {
         compact(icon: icon, title: title, message: message, showsSpinner: true)
     }
 
-    /// Error presentation bound directly to an `ODRError`. Orange tint
-    /// + prominent (filled systemBlue) Retry button. Caller supplies
-    /// the retry closure.
-    static func error(
-        _ odrError: ODRError,
-        retryTitle: String,
-        retry: @escaping () -> Void
+    /// Presentation for a state the user should notice: the `.placeholder`
+    /// look with an orange warning triangle.
+    public static func warning(
+        title: String,
+        message: String? = nil,
+        actionTitle: String? = nil,
+        actionImage: String? = nil,
+        actionHandler: (() -> Void)? = nil
     ) -> Self {
-        var c = Self()
-        c.iconSystemName = odrError.sfSymbol
+        var c = placeholder(
+            icon: "exclamationmark.triangle",
+            title: title,
+            message: message,
+            actionTitle: actionTitle,
+            actionImage: actionImage,
+            actionHandler: actionHandler
+        )
         c.iconTint = .systemOrange
-        c.title = odrError.localizedTitle
-        c.message = odrError.localizedMessage
-        c.actionTitle = retryTitle
-        c.actionImageSystemName = "arrow.clockwise"
-        c.actionStyle = .prominent
-        c.actionHandler = retry
         return c
     }
 }
+#endif

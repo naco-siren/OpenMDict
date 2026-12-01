@@ -16,6 +16,7 @@ import Combine
 import OpenMDictKit
 import PadReaderCore
 import PadReaderData
+import PadReaderUI
 
 class WordListViewController: UIViewController {
 

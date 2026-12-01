@@ -20,6 +20,7 @@
 import UIKit
 import UniformTypeIdentifiers
 import OpenMDictKit
+import PadReaderUI
 
 // MARK: - State
 

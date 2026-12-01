@@ -17,6 +17,7 @@
 
 import UIKit
 import OpenMDictKit
+import PadReaderUI
 
 class GroupDictionaryEditorViewController: UIViewController {
     

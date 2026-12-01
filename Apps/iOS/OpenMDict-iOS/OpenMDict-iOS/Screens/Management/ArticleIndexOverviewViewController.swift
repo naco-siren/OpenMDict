@@ -37,6 +37,7 @@
 import UIKit
 import OpenMDictKit
 import Combine
+import PadReaderUI
 
 private nonisolated enum AISection: Int, Hashable, Sendable {
     case toggleMaster

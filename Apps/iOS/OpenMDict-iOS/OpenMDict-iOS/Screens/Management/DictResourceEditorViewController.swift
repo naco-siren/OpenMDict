@@ -9,6 +9,7 @@
 import UIKit
 import UniformTypeIdentifiers
 import Combine
+import PadReaderUI
 
 class DictResourceEditorViewController: UIViewController {
     
