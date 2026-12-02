@@ -3,10 +3,12 @@
 //  OpenMDict-iOS
 //
 //  Zoom level persistence and menu for article content. The zoom ladder
-//  itself is `ZoomLevel` in PadReaderCore.
+//  itself is `ZoomLevel` in PadReaderCore; PadReaderUI's `DisplayMenus`
+//  builds the zoom and appearance menus from the copy defined here.
 //
 
 import PadReaderCore
+import PadReaderUI
 import UIKit
 
 // MARK: - UserDefaults Extension
@@ -85,34 +87,30 @@ extension ZoomLevel {
         onReset: @escaping () -> Void,
         onZoomOut: @escaping () -> Void
     ) -> UIMenu {
-        let title = L10n.Detail.currentZoomLevel(displayString)
+        DisplayMenus.makeZoomMenu(
+            for: self,
+            strings: .openMDict,
+            onZoomIn: onZoomIn,
+            onReset: onReset,
+            onZoomOut: onZoomOut
+        )
+    }
+}
 
-        let zoomInAction = UIAction(
-            title: L10n.Detail.zoomIn,
-            image: UIImage(systemName: "plus.magnifyingglass"),
-            attributes: canZoomIn ? [] : .disabled
-        ) { _ in onZoomIn() }
+// MARK: - Display Menu Strings
 
-        let resetAction = UIAction(
-            title: L10n.Detail.reset,
-            image: UIImage(systemName: "1.magnifyingglass"),
-            attributes: isDefault ? .disabled : []
-        ) { _ in onReset() }
-
-        let zoomOutAction = UIAction(
-            title: L10n.Detail.zoomOut,
-            image: UIImage(systemName: "minus.magnifyingglass"),
-            attributes: canZoomOut ? [] : .disabled
-        ) { _ in onZoomOut() }
-
-        if #available(iOS 16.0, *) {
-            return UIMenu(title: title, preferredElementSize: .small, children: [
-                zoomOutAction, resetAction, zoomInAction
-            ])
-        } else {
-            return UIMenu(title: title, children: [
-                zoomInAction, resetAction, zoomOutAction
-            ])
-        }
+extension DisplayMenuStrings {
+    /// The zoom and appearance menu copy, localized through `L10n.Detail`.
+    static var openMDict: DisplayMenuStrings {
+        DisplayMenuStrings(
+            zoomTitle: { L10n.Detail.currentZoomLevel($0) },
+            zoomIn: L10n.Detail.zoomIn,
+            resetZoom: L10n.Detail.reset,
+            zoomOut: L10n.Detail.zoomOut,
+            appearanceTitle: L10n.Detail.appearance,
+            light: L10n.Detail.light,
+            system: L10n.Detail.auto,
+            dark: L10n.Detail.dark
+        )
     }
 }
