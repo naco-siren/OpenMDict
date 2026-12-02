@@ -16,6 +16,7 @@
 import UIKit
 import WebKit
 import OpenMDictKit
+import PadReaderUI
 
 #if canImport(FoundationModels)
 import FoundationModels

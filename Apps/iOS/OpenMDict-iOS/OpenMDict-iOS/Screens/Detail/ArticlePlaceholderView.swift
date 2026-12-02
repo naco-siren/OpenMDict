@@ -16,9 +16,4 @@ extension PagePlaceholderView {
     static func empty() -> PagePlaceholderView {
         .empty(symbol: "book.closed", message: L10n.Articles.selectWord)
     }
-
-    /// The page view's pending overlay for `word` while `dictName` loads.
-    static func loading(word: String, dictName: String) -> PagePlaceholderView {
-        .loading(title: L10n.Articles.loadingWord(word), message: L10n.Articles.loadingMessage(dictName: dictName))
-    }
 }

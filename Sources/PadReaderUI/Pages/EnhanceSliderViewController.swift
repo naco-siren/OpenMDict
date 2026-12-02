@@ -27,7 +27,7 @@ import UIKit
 /// `onPreview`; dismissing the popover commits through `onCommit` when the
 /// choice differs from the one it opened with.
 @MainActor
-public final class EnhanceSliderViewController: UITableViewController {
+final class EnhanceSliderViewController: UITableViewController {
 
     private let initialStrength: EnhanceDarkModeStrength?
     private var currentStrength: EnhanceDarkModeStrength?
@@ -66,10 +66,10 @@ public final class EnhanceSliderViewController: UITableViewController {
         return 232
     }()
 
-    public init(current: EnhanceDarkModeStrength?,
-                strings: EnhanceSliderStrings = .english,
-                onPreview: @escaping (EnhanceDarkModeStrength?) -> Void,
-                onCommit: @escaping (EnhanceDarkModeStrength?) -> Void) {
+    init(current: EnhanceDarkModeStrength?,
+         strings: EnhanceSliderStrings = .english,
+         onPreview: @escaping (EnhanceDarkModeStrength?) -> Void,
+         onCommit: @escaping (EnhanceDarkModeStrength?) -> Void) {
         self.initialStrength = current
         self.currentStrength = current
         self.strings = strings
@@ -81,18 +81,18 @@ public final class EnhanceSliderViewController: UITableViewController {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    public var fittingSize: CGSize {
+    var fittingSize: CGSize {
         CGSize(width: Self.popoverWidth, height: Self.popoverHeight)
     }
 
     /// The delegate the presenter gives the popover: it keeps the popover a
     /// popover in compact width and commits the choice on dismissal. It
     /// lives as long as the controller.
-    public var popoverDelegate: any UIPopoverPresentationControllerDelegate {
+    var popoverDelegate: any UIPopoverPresentationControllerDelegate {
         popoverProxy
     }
 
-    public override func viewDidLoad() {
+    override func viewDidLoad() {
         super.viewDidLoad()
 
         title = strings.title
@@ -119,18 +119,18 @@ public final class EnhanceSliderViewController: UITableViewController {
 
     // MARK: - UITableViewDataSource
 
-    public override func numberOfSections(in tableView: UITableView) -> Int {
+    override func numberOfSections(in tableView: UITableView) -> Int {
         Section.allCases.count  // always 2
     }
 
-    public override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch Section(rawValue: section)! {
         case .toggle:     return 1
         case .adjustment: return AdjustmentRow.allCases.count
         }
     }
 
-    public override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         switch Section(rawValue: indexPath.section)! {
         case .toggle:
             let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
@@ -190,17 +190,17 @@ public final class EnhanceSliderViewController: UITableViewController {
 
     // MARK: - Section spacing (compact popover, minimize "chin")
 
-    public override func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
+    override func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
         section == 0 ? 12 : 8
     }
 
-    public override func tableView(_ tableView: UITableView, heightForFooterInSection section: Int) -> CGFloat {
+    override func tableView(_ tableView: UITableView, heightForFooterInSection section: Int) -> CGFloat {
         section == 0 ? UITableView.automaticDimension : 8
     }
 
-    public override func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? { UIView() }
+    override func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? { UIView() }
 
-    public override func tableView(_ tableView: UITableView, viewForFooterInSection section: Int) -> UIView? {
+    override func tableView(_ tableView: UITableView, viewForFooterInSection section: Int) -> UIView? {
         guard section == 0 else { return UIView() }
         // Section 0 footer: explains the purpose of the enhancement.
         let footer = UITableViewHeaderFooterView()
@@ -276,7 +276,7 @@ public final class EnhanceSliderViewController: UITableViewController {
     }
 }
 
-/// Keeps the popover delegate methods off the controller's public surface.
+/// Keeps the popover delegate methods off the controller's own interface.
 @MainActor
 private final class PopoverDelegate: NSObject, UIPopoverPresentationControllerDelegate {
 

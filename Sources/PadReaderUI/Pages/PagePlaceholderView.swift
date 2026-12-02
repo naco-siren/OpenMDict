@@ -42,7 +42,7 @@ public final class PagePlaceholderView: UIView {
     ///     Message
     /// }
     /// ```
-    public static func loading(title: String, message: String) -> PagePlaceholderView {
+    static func loading(title: String, message: String) -> PagePlaceholderView {
         let view = PagePlaceholderView()
         view.configureLoading(title: title, message: message)
         return view
@@ -50,7 +50,7 @@ public final class PagePlaceholderView: UIView {
 
     /// A page that ends without content: an SF Symbol, a title and one line
     /// of detail, laid out like the loading state without its spinner.
-    public static func status(symbol: String, title: String, message: String) -> PagePlaceholderView {
+    static func status(symbol: String, title: String, message: String) -> PagePlaceholderView {
         let view = PagePlaceholderView()
         view.configureStatus(symbol: symbol, title: title, message: message)
         return view
