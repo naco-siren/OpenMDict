@@ -30,6 +30,7 @@ final class CompactArticleCell: UICollectionViewCell {
     // MARK: - State
 
     private(set) var currentArticle: ArticleDisplayItem?
+    private let pageEnvironment = OpenMDictPageEnvironment()
 
     // MARK: - Shared WKWebViewConfiguration
 
@@ -69,51 +70,15 @@ final class CompactArticleCell: UICollectionViewCell {
         let contentStateChanged = (currentArticle?.contentState != article.contentState)
         currentArticle = article
 
-        let isBookmarked = BookmarkService.shared.isBookmarked(word: article.word, dictId: article.dictId)
+        let annotations = pageEnvironment.annotations
         pageView.configure(word: article.displayWord, dictName: article.dictName,
-                           dictId: article.dictId, isBookmarked: isBookmarked)
+                           dictId: article.dictId, isBookmarked: annotations.isBookmarked(article.entry))
+        pageView.setOpenCount(annotations.openCount(for: article.entry))
 
-        // Compute the lookup count only when the setting is on; off → 0 (hidden),
-        // skipping the lookup entirely.
-        let count = UserDefaults.shared.showLookupCount
-            ? LookupHistoryService.shared.totalLookupCount(word: article.word, dictId: article.dictId)
-            : 0
-        pageView.setLookupCount(count)
-
-        pageView.setDarkModeEnhance(strength: ArticlesViewController.enhanceStrength(for: article.dictId))
+        pageView.setDarkModeEnhance(strength: annotations.enhanceStrength(forSource: article.dictId))
 
         if articleChanged || contentStateChanged {
-            loadContent(for: article)
-        }
-    }
-
-    private func loadContent(for article: ArticleDisplayItem) {
-        switch article.contentState {
-        case .pending:
-            let html = ArticleHTMLRenderer.renderPending(word: article.word, traitCollection: traitCollection)
-            pageView.loadHTMLContent(html)
-            // A status overlay may be up when a page is looked up again.
-            pageView.removePendingOverlay()
-            pageView.showPendingOverlay(word: article.word, dictName: article.dictName)
-
-        case .loaded(let html, _):
-            pageView.removePendingOverlay()
-            let styledHTML = ArticleHTMLRenderer.renderArticle(html: html, dictId: article.dictId, traitCollection: traitCollection)
-            // Same-origin base URL so `@font-face` fonts (a CORS-enabled fetch)
-            // load from mdict://<dictId> without being blocked as cross-origin.
-            // See ArticleCell.loadContent for the full rationale.
-            let baseURL = URL(string: "\(MDictSchemeHandler.scheme)://\(article.dictId)/")
-            pageView.loadHTMLContent(styledHTML, baseURL: baseURL)
-
-        case .notFound:
-            pageView.removePendingOverlay()
-            let html = ArticleHTMLRenderer.renderNotFound(word: article.word, dictName: article.dictName, traitCollection: traitCollection)
-            pageView.loadHTMLContent(html)
-
-        case .unavailable, .loadFailed:
-            let status = ArticleStatusPlaceholder(article)
-            pageView.loadHTMLContent(ArticleHTMLRenderer.renderPending(word: article.word, traitCollection: traitCollection))
-            pageView.showStatusOverlay(symbol: status.symbol, title: article.word, message: status.message)
+            PageContentLoader.load(article, into: pageView, traitCollection: traitCollection, environment: pageEnvironment)
         }
     }
 
@@ -150,22 +115,19 @@ final class CompactArticleCell: UICollectionViewCell {
     /// Refresh only the bookmark icon state from persistence.
     func refreshBookmarkState() {
         guard let article = currentArticle else { return }
-        pageView.setBookmarked(BookmarkService.shared.isBookmarked(word: article.word, dictId: article.dictId))
+        pageView.setBookmarked(pageEnvironment.annotations.isBookmarked(article.entry))
     }
 
     /// Refresh only the lookup count label from persistence.
     func refreshLookupCount() {
         guard let article = currentArticle else { return }
-        let count = UserDefaults.shared.showLookupCount
-            ? LookupHistoryService.shared.totalLookupCount(word: article.word, dictId: article.dictId)
-            : 0
-        pageView.setLookupCount(count)
+        pageView.setOpenCount(pageEnvironment.annotations.openCount(for: article.entry))
     }
 
     /// Re-render the current article's HTML (e.g. on light/dark appearance change).
     func forceReloadWebView() {
         guard let article = currentArticle else { return }
-        loadContent(for: article)
+        PageContentLoader.load(article, into: pageView, traitCollection: traitCollection, environment: pageEnvironment)
     }
 
     @available(iOS 16.0, *)

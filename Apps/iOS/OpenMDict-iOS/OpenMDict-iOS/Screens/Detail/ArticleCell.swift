@@ -35,6 +35,7 @@ class ArticleCell: UICollectionViewCell {
 
     private var currentLayoutMode: ArticleLayoutMode = .columns
     private(set) var currentArticle: ArticleDisplayItem?
+    private let pageEnvironment = OpenMDictPageEnvironment()
 
     // MARK: - Shared WKWebViewConfiguration
 
@@ -72,15 +73,10 @@ class ArticleCell: UICollectionViewCell {
         currentLayoutMode = layoutMode
         currentArticle = article
 
-        let isBookmarked = BookmarkService.shared.isBookmarked(word: article.word, dictId: article.dictId)
+        let annotations = pageEnvironment.annotations
         pageView.configure(word: article.displayWord, dictName: article.dictName,
-                          dictId: article.dictId, isBookmarked: isBookmarked)
-
-        // Lookup count — compute only when the setting is on; off → 0 (hidden).
-        let count = UserDefaults.shared.showLookupCount
-            ? LookupHistoryService.shared.totalLookupCount(word: article.word, dictId: article.dictId)
-            : 0
-        pageView.setLookupCount(count)
+                          dictId: article.dictId, isBookmarked: annotations.isBookmarked(article.entry))
+        pageView.setOpenCount(annotations.openCount(for: article.entry))
 
         // Grid mode: disable webView scroll & interaction, hide per-cell find
         pageView.webView.scrollView.isScrollEnabled = (layoutMode != .grid)
@@ -100,40 +96,7 @@ class ArticleCell: UICollectionViewCell {
 
         // Load content when article or content state changes
         if articleChanged || contentStateChanged {
-            loadContent(for: article)
-        }
-    }
-
-    private func loadContent(for article: ArticleDisplayItem) {
-        switch article.contentState {
-        case .pending:
-            let html = ArticleHTMLRenderer.renderPending(word: article.word, traitCollection: traitCollection)
-            pageView.loadHTMLContent(html)
-            // A status overlay may be up when a page is looked up again.
-            pageView.removePendingOverlay()
-            pageView.showPendingOverlay(word: article.word, dictName: article.dictName)
-
-        case .loaded(let html, _):
-            pageView.removePendingOverlay()
-            let styledHTML = ArticleHTMLRenderer.renderArticle(html: html, dictId: article.dictId, traitCollection: traitCollection)
-            // Load with an mdict://<dictId>/ base URL so the document's origin
-            // matches its resources. `@font-face` fonts are a CORS-enabled
-            // fetch: served from mdict://<dictId>, they'd be cross-origin to an
-            // about:blank document and WebKit would refuse to apply them. Same
-            // origin sidesteps that. (CSS/images aren't CORS-restricted, so the
-            // base URL only matters for fonts.)
-            let baseURL = URL(string: "\(MDictSchemeHandler.scheme)://\(article.dictId)/")
-            pageView.loadHTMLContent(styledHTML, baseURL: baseURL)
-
-        case .notFound:
-            pageView.removePendingOverlay()
-            let html = ArticleHTMLRenderer.renderNotFound(word: article.word, dictName: article.dictName, traitCollection: traitCollection)
-            pageView.loadHTMLContent(html)
-
-        case .unavailable, .loadFailed:
-            let status = ArticleStatusPlaceholder(article)
-            pageView.loadHTMLContent(ArticleHTMLRenderer.renderPending(word: article.word, traitCollection: traitCollection))
-            pageView.showStatusOverlay(symbol: status.symbol, title: article.word, message: status.message)
+            PageContentLoader.load(article, into: pageView, traitCollection: traitCollection, environment: pageEnvironment)
         }
     }
 
@@ -158,17 +121,13 @@ class ArticleCell: UICollectionViewCell {
     /// Refresh only the bookmark icon state from persistence.
     func refreshBookmarkState() {
         guard let article = currentArticle else { return }
-        let newState = BookmarkService.shared.isBookmarked(word: article.word, dictId: article.dictId)
-        pageView.setBookmarked(newState)
+        pageView.setBookmarked(pageEnvironment.annotations.isBookmarked(article.entry))
     }
 
     /// Refresh only the lookup count label from persistence.
     func refreshLookupCount() {
         guard let article = currentArticle else { return }
-        let count = UserDefaults.shared.showLookupCount
-            ? LookupHistoryService.shared.totalLookupCount(word: article.word, dictId: article.dictId)
-            : 0
-        pageView.setLookupCount(count)
+        pageView.setOpenCount(pageEnvironment.annotations.openCount(for: article.entry))
     }
 
     /// Check if a point (in this cell's coordinate space) falls within the header area.
@@ -182,7 +141,7 @@ class ArticleCell: UICollectionViewCell {
 
     func forceReloadWebView() {
         guard let article = currentArticle else { return }
-        loadContent(for: article)
+        PageContentLoader.load(article, into: pageView, traitCollection: traitCollection, environment: pageEnvironment)
     }
 
     func setZoomLevel(_ level: Int) {

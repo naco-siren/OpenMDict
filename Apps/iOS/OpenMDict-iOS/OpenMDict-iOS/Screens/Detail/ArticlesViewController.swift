@@ -451,9 +451,7 @@ class ArticlesViewController: UIViewController {
 
     /// Read per-dict enhance strength from CoreData.  Returns `nil` when off.
     static func enhanceStrength(for dictId: String) -> EnhanceDarkModeStrength? {
-        guard let meta = DictMetadataService.shared.find(dictId: dictId),
-              meta.enhanceDarkMode else { return nil }
-        return EnhanceDarkModeStrength(rawValue: meta.enhanceDarkModeStrength) ?? .standard
+        OpenMDictPageAnnotations().enhanceStrength(forSource: dictId)
     }
 
     /// Re-evaluate visibility of the enhance dark mode button on all visible cells.
