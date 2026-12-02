@@ -790,8 +790,9 @@ class ArticlePageView: UIView {
         guard let parentVC = sequence(first: self as UIResponder, next: { $0.next })
                 .compactMap({ $0 as? UIViewController }).first else { return }
 
-        let sliderVC = EnhanceDarkModeSliderVC(
+        let sliderVC = EnhanceSliderViewController(
             current: enhanceStrength,
+            strings: .openMDict,
             onPreview: { [weak self] strength in
                 // Real-time preview while dragging — apply filter without persisting.
                 // On iOS 17 this updates the WebView in real time; on iOS 16/18/26,
@@ -820,7 +821,7 @@ class ArticlePageView: UIView {
             popover.sourceView = sender
             popover.sourceRect = sender.bounds
             popover.permittedArrowDirections = [.up, .down]
-            popover.delegate = sliderVC
+            popover.delegate = sliderVC.popoverDelegate
         }
         parentVC.present(nav, animated: true)
     }
@@ -1049,272 +1050,26 @@ extension ArticlePageView.Configuration {
     }
 }
 
-// MARK: - Enhance Dark Mode Slider Popover (PoC)
+// MARK: - Enhance Slider Strings
 
-/// Compact popover with `.insetGrouped` table for per-dict enhance dark mode.
-///
-/// Layout (always two sections, stateless height):
-///   ╭─ Dark Enhancements ─────────────────╮
-///   │  Enabled                       [ON]  │
-///   ╰──────────────────────────────────────╯
-///   ╭──────────────────────────────────────╮
-///   │  Adjustment              « Bright »  │
-///   │  Dim ━━━━━━━━━━━●━━━━━━━━━ Bright    │
-///   ╰──────────────────────────────────────╯
-///
-/// When disabled, the slider and adjustment label are dimmed (`isEnabled = false`)
-/// but remain visible so the popover height never changes.
-/// Real-time preview via `onPreview` during drag; persists via `onCommit` on dismiss.
-final class EnhanceDarkModeSliderVC: UITableViewController, UIPopoverPresentationControllerDelegate {
-
-    private let initialStrength: EnhanceDarkModeStrength?
-    private var currentStrength: EnhanceDarkModeStrength?
-    private let onPreview: (EnhanceDarkModeStrength?) -> Void
-    private let onCommit: (EnhanceDarkModeStrength?) -> Void
-
-    // --- Reusable controls (stored to read/write state) ---
-    private let enabledSwitch = UISwitch()
-    private weak var adjustmentDetailLabel: UILabel?
-    private let slider = UISlider()
-    /// Stored for dimming when switch is off.
-    private weak var adjustmentTextLabel: UILabel?
-    private weak var dimLabel: UILabel?
-    private weak var brightLabel: UILabel?
-
-    private enum Section: Int, CaseIterable {
-        case toggle = 0
-        case adjustment = 1
-    }
-    private enum AdjustmentRow: Int, CaseIterable {
-        case label = 0
-        case slider = 1
-    }
-
-    private var isOn: Bool { currentStrength != nil }
-
-    private static let popoverWidth: CGFloat = 300
-    // Hardcoded — contentSize is unreliable before popover presentation.
-    // navBar(44) + s0 header(12) + switch row(44) + s0 footer(~28 for description)
-    // + s1 header(8) + label row(44) + slider row(44) + s1 footer(8) = 232.
-    // Liquid Glass (iOS 26+) needs +16 for taller nav bar chrome.
-    private static let popoverHeight: CGFloat = {
-        if #available(iOS 26, *) { return 248 }
-        return 232
-    }()
-
-    init(current: EnhanceDarkModeStrength?,
-         onPreview: @escaping (EnhanceDarkModeStrength?) -> Void,
-         onCommit: @escaping (EnhanceDarkModeStrength?) -> Void) {
-        self.initialStrength = current
-        self.currentStrength = current
-        self.onPreview = onPreview
-        self.onCommit = onCommit
-        super.init(style: .insetGrouped)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    var fittingSize: CGSize {
-        CGSize(width: Self.popoverWidth, height: Self.popoverHeight)
-    }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-
-        title = L10n.Detail.enhanceDarkModeTitle
-
-        tableView.isScrollEnabled = false
-        tableView.cellLayoutMarginsFollowReadableWidth = false
-
-        // --- Configure controls once ---
-        enabledSwitch.isOn = isOn
-        enabledSwitch.addTarget(self, action: #selector(switchToggled(_:)), for: .valueChanged)
-
-        slider.minimumValue = 0
-        slider.maximumValue = Float(EnhanceDarkModeStrength.allTiers.count - 1)
-        if let s = currentStrength, let idx = EnhanceDarkModeStrength.allTiers.firstIndex(of: s) {
-            slider.value = Float(idx)
-        } else {
-            slider.value = Float(EnhanceDarkModeStrength.allTiers.firstIndex(of: .standard) ?? 3)
-        }
-        slider.isEnabled = isOn
-        slider.isContinuous = true
-        slider.addTarget(self, action: #selector(sliderChanged(_:)), for: .valueChanged)
-        slider.addTarget(self, action: #selector(sliderEnded(_:)), for: [.touchUpInside, .touchUpOutside])
-    }
-
-    // MARK: - UITableViewDataSource
-
-    override func numberOfSections(in tableView: UITableView) -> Int {
-        Section.allCases.count  // always 2
-    }
-
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        switch Section(rawValue: section)! {
-        case .toggle:     return 1
-        case .adjustment: return AdjustmentRow.allCases.count
-        }
-    }
-
-    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        switch Section(rawValue: indexPath.section)! {
-        case .toggle:
-            let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
-            cell.textLabel?.text = L10n.Detail.enhanceDarkModeEnabled
-            cell.accessoryView = enabledSwitch
-            cell.selectionStyle = .none
-            return cell
-
-        case .adjustment:
-            switch AdjustmentRow(rawValue: indexPath.row)! {
-            case .label:
-                let cell = UITableViewCell(style: .value1, reuseIdentifier: nil)
-                cell.textLabel?.text = L10n.Detail.enhanceDarkModeAdjustment
-                cell.selectionStyle = .none
-                adjustmentTextLabel = cell.textLabel
-                adjustmentDetailLabel = cell.detailTextLabel
-                updateAdjustmentLabel()
-                updateSliderEnabledAppearance()
-                return cell
-
-            case .slider:
-                let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
-                cell.selectionStyle = .none
-
-                let dim = UILabel()
-                dim.text = L10n.Detail.enhanceDim
-                dim.font = .preferredFont(forTextStyle: .caption1)
-                dim.textColor = .tertiaryLabel
-                dim.setContentHuggingPriority(.required, for: .horizontal)
-                self.dimLabel = dim
-
-                let bright = UILabel()
-                bright.text = L10n.Detail.enhanceBright
-                bright.font = .preferredFont(forTextStyle: .caption1)
-                bright.textColor = .tertiaryLabel
-                bright.setContentHuggingPriority(.required, for: .horizontal)
-                self.brightLabel = bright
-
-                let stack = UIStackView(arrangedSubviews: [dim, slider, bright])
-                stack.axis = .horizontal
-                stack.spacing = 8
-                stack.alignment = .center
-                stack.translatesAutoresizingMaskIntoConstraints = false
-
-                cell.contentView.addSubview(stack)
-                NSLayoutConstraint.activate([
-                    stack.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: 6),
-                    stack.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -6),
-                    stack.leadingAnchor.constraint(equalTo: cell.contentView.layoutMarginsGuide.leadingAnchor),
-                    stack.trailingAnchor.constraint(equalTo: cell.contentView.layoutMarginsGuide.trailingAnchor),
-                ])
-                updateSliderEnabledAppearance()
-                return cell
-            }
-        }
-    }
-
-    // MARK: - Section spacing (compact popover, minimize "chin")
-
-    override func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
-        section == 0 ? 12 : 8
-    }
-
-    override func tableView(_ tableView: UITableView, heightForFooterInSection section: Int) -> CGFloat {
-        section == 0 ? UITableView.automaticDimension : 8
-    }
-
-    override func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? { UIView() }
-
-    override func tableView(_ tableView: UITableView, viewForFooterInSection section: Int) -> UIView? {
-        guard section == 0 else { return UIView() }
-        // Section 0 footer: explains the purpose of the enhancement.
-        let footer = UITableViewHeaderFooterView()
-        var config = footer.defaultContentConfiguration()
-        config.text = L10n.Detail.enhanceDarkModeDescription
-        config.textProperties.font = .preferredFont(forTextStyle: .caption1)
-        config.textProperties.color = .secondaryLabel
-        config.textProperties.transform = .none  // suppress insetGrouped default uppercase
-        footer.contentConfiguration = config
-        return footer
-    }
-
-    // MARK: - Tier display names
-
-    private func tierDisplayName(for strength: EnhanceDarkModeStrength) -> String {
-        switch strength {
-        case .dimmest:  return L10n.Detail.enhanceDimmest
-        case .dimmer:   return L10n.Detail.enhanceDimmer
-        case .dim:      return L10n.Detail.enhanceDim
-        case .standard: return L10n.Detail.enhanceStandard
-        case .bright:   return L10n.Detail.enhanceBright
-        case .brighter: return L10n.Detail.enhanceBrighter
-        case .brightest: return L10n.Detail.enhanceBrightest
-        }
-    }
-
-    // MARK: - Actions
-
-    @objc private func switchToggled(_ sender: UISwitch) {
-        if sender.isOn {
-            // Slider position is the source of truth — it never moves on toggle.
-            let idx = Int(slider.value.rounded())
-            let clamped = min(max(idx, 0), EnhanceDarkModeStrength.allTiers.count - 1)
-            currentStrength = EnhanceDarkModeStrength.allTiers[clamped]
-        } else {
-            currentStrength = nil
-        }
-        updateAdjustmentLabel()
-        updateSliderEnabledAppearance()
-        onPreview(currentStrength)
-    }
-
-    @objc private func sliderChanged(_ sender: UISlider) {
-        let idx = Int(sender.value.rounded())
-        let clamped = min(max(idx, 0), EnhanceDarkModeStrength.allTiers.count - 1)
-        let strength = EnhanceDarkModeStrength.allTiers[clamped]
-        guard strength != currentStrength else { return }
-        currentStrength = strength
-        updateAdjustmentLabel()
-        onPreview(strength)
-    }
-
-    @objc private func sliderEnded(_ sender: UISlider) {
-        let idx = Int(sender.value.rounded())
-        let clamped = Float(min(max(idx, 0), EnhanceDarkModeStrength.allTiers.count - 1))
-        UIView.animate(withDuration: 0.15) {
-            sender.setValue(clamped, animated: true)
-        }
-    }
-
-    private func updateAdjustmentLabel() {
-        let idx = Int(slider.value.rounded())
-        let clamped = min(max(idx, 0), EnhanceDarkModeStrength.allTiers.count - 1)
-        adjustmentDetailLabel?.text = tierDisplayName(for: EnhanceDarkModeStrength.allTiers[clamped])
-    }
-
-    /// Dim/undim the adjustment section based on the enabled switch.
-    private func updateSliderEnabledAppearance() {
-        let enabled = isOn
-        slider.isEnabled = enabled
-        let textColor: UIColor = enabled ? .label : .tertiaryLabel
-        let detailColor: UIColor = enabled ? .secondaryLabel : .tertiaryLabel
-        adjustmentTextLabel?.textColor = textColor
-        adjustmentDetailLabel?.textColor = detailColor
-        dimLabel?.textColor = enabled ? .tertiaryLabel : .quaternaryLabel
-        brightLabel?.textColor = enabled ? .tertiaryLabel : .quaternaryLabel
-    }
-
-    // MARK: - Popover delegate
-
-    func adaptivePresentationStyle(for controller: UIPresentationController,
-                                   traitCollection: UITraitCollection) -> UIModalPresentationStyle {
-        .none
-    }
-
-    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        if currentStrength != initialStrength {
-            onCommit(currentStrength)
-        }
+extension EnhanceSliderStrings {
+    static var openMDict: EnhanceSliderStrings {
+        EnhanceSliderStrings(title: L10n.Detail.enhanceDarkModeTitle,
+                             enabled: L10n.Detail.enhanceDarkModeEnabled,
+                             adjustment: L10n.Detail.enhanceDarkModeAdjustment,
+                             footer: L10n.Detail.enhanceDarkModeDescription,
+                             minimumLabel: L10n.Detail.enhanceDim,
+                             maximumLabel: L10n.Detail.enhanceBright,
+                             tierName: { tier in
+                                 switch tier {
+                                 case .dimmest: L10n.Detail.enhanceDimmest
+                                 case .dimmer: L10n.Detail.enhanceDimmer
+                                 case .dim: L10n.Detail.enhanceDim
+                                 case .standard: L10n.Detail.enhanceStandard
+                                 case .bright: L10n.Detail.enhanceBright
+                                 case .brighter: L10n.Detail.enhanceBrighter
+                                 case .brightest: L10n.Detail.enhanceBrightest
+                                 }
+                             })
     }
 }
