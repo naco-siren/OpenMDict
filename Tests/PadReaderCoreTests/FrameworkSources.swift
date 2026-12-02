@@ -6,6 +6,9 @@ enum FrameworkSources {
 
     static let targets = ["PadReaderCore", "PadReaderData", "PadReaderUI"]
 
+    /// The test targets of the framework, under `Tests/`.
+    static let testTargets = ["PadReaderCoreTests", "PadReaderDataTests", "PadReaderUITests"]
+
     static var root: URL {
         // <package>/Tests/PadReaderCoreTests/FrameworkSources.swift
         URL(fileURLWithPath: #filePath)
@@ -15,8 +18,19 @@ enum FrameworkSources {
             .appendingPathComponent("Sources")
     }
 
+    static var testsRoot: URL {
+        root.deletingLastPathComponent().appendingPathComponent("Tests")
+    }
+
     static func swiftFiles(in target: String) -> [URL] {
-        let targetRoot = root.appendingPathComponent(target)
+        swiftFiles(under: root.appendingPathComponent(target))
+    }
+
+    static func testSwiftFiles(in target: String) -> [URL] {
+        swiftFiles(under: testsRoot.appendingPathComponent(target))
+    }
+
+    private static func swiftFiles(under targetRoot: URL) -> [URL] {
         guard let enumerator = FileManager.default.enumerator(
             at: targetRoot, includingPropertiesForKeys: nil
         ) else { return [] }

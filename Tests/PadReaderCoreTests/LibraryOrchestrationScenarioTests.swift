@@ -259,7 +259,7 @@ private final class OrchAddHarness {
 // MARK: - Reconcile harness
 
 private struct OrchCounts: Equatable {
-    var mdd: Int
+    var resources: Int
     var css: Int
     var js: Int
     var fonts: Int
@@ -273,7 +273,7 @@ private final class OrchReconcileHarness {
     private(set) var attempts: [String] = []
 
     static func key(_ id: String, _ advertised: OrchCounts) -> String {
-        "\(id)|\(advertised.mdd),\(advertised.css),\(advertised.js),\(advertised.fonts)"
+        "\(id)|\(advertised.resources),\(advertised.css),\(advertised.js),\(advertised.fonts)"
     }
 
     /// - Returns: `true` when a reconcile was started in this pass.
@@ -954,19 +954,19 @@ struct OrchRemoteAddScenarioTests {
         // A remote-change pass every 10 s for three hours.
         for step in 0...1080 {
             h.now = orchAt(Double(step) * 10)
-            let outcome = h.pass("dict", source)
+            let outcome = h.pass("src", source)
             outcomes[outcome, default: 0] += 1
         }
 
-        let starts = h.startOffsets("dict")
+        let starts = h.startOffsets("src")
         #expect(starts == [0, 30, 90, 210, 450, 930, 1890, 3690, 5490, 7290, 9090])
         let gaps = zip(starts.dropFirst(), starts).map { $0 - $1 }
         #expect(gaps == [30, 60, 120, 240, 480, 960, 1800, 1800, 1800, 1800])
 
         #expect(outcomes == [.downloadFailed: 11, .backingOff: 1070])
         #expect(h.backoffQueries == 1081)
-        #expect(h.backoff.failureCount("dict") == 11)
-        #expect(h.backoff.retryTime("dict") == orchAt(10890))
+        #expect(h.backoff.failureCount("src") == 11)
+        #expect(h.backoff.retryTime("src") == orchAt(10890))
         #expect(source.isLoaded == false)
         #expect(h.leftoversCleared.isEmpty)
     }
@@ -977,26 +977,26 @@ struct OrchRemoteAddScenarioTests {
         h.downloadDuration = 20
         let source = OrchAddSource()
 
-        let first = h.pass("dict", source)
+        let first = h.pass("src", source)
         #expect(first == .downloadFailed)
         #expect(h.now == orchAt(20))
-        #expect(h.backoff.retryTime("dict") == orchAt(50))
+        #expect(h.backoff.retryTime("src") == orchAt(50))
 
         h.now = orchAt(49)
-        let early = h.pass("dict", source)
+        let early = h.pass("src", source)
         #expect(early == .backingOff)
-        #expect(h.startOffsets("dict") == [0])
+        #expect(h.startOffsets("src") == [0])
 
         h.now = orchAt(50)
-        let second = h.pass("dict", source)
+        let second = h.pass("src", source)
         #expect(second == .downloadFailed)
-        #expect(h.startOffsets("dict") == [0, 50])
-        #expect(h.backoff.failure("dict") == RetryBackoff.Failure(count: 2, retryAfter: orchAt(130)))
+        #expect(h.startOffsets("src") == [0, 50])
+        #expect(h.backoff.failure("src") == RetryBackoff.Failure(count: 2, retryAfter: orchAt(130)))
 
         h.now = orchAt(129.5)
-        let stillEarly = h.pass("dict", source)
+        let stillEarly = h.pass("src", source)
         #expect(stillEarly == .backingOff)
-        #expect(h.startOffsets("dict") == [0, 50])
+        #expect(h.startOffsets("src") == [0, 50])
     }
 
     @Test("A successful download clears the back-off; a later failure starts again from 30 s")
@@ -1006,31 +1006,31 @@ struct OrchRemoteAddScenarioTests {
 
         for offset in [0.0, 30, 90] {
             h.now = orchAt(offset)
-            let outcome = h.pass("dict", source)
+            let outcome = h.pass("src", source)
             #expect(outcome == .downloadFailed)
         }
-        #expect(h.backoff.failure("dict") == RetryBackoff.Failure(count: 3, retryAfter: orchAt(210)))
+        #expect(h.backoff.failure("src") == RetryBackoff.Failure(count: 3, retryAfter: orchAt(210)))
 
         h.now = orchAt(209)
-        let waiting = h.pass("dict", source)
+        let waiting = h.pass("src", source)
         #expect(waiting == .backingOff)
 
         // The network is back.
         source.downloadSucceeds = true
         h.now = orchAt(210)
-        let done = h.pass("dict", source)
+        let done = h.pass("src", source)
         #expect(done == .downloaded)
         #expect(source.isLoaded)
         #expect(h.backoff.isEmpty)
-        #expect(h.backoff.failureCount("dict") == 0)
-        #expect(h.backoff.retryTime("dict") == nil)
-        #expect(h.startOffsets("dict") == [0, 30, 90, 210])
+        #expect(h.backoff.failureCount("src") == 0)
+        #expect(h.backoff.retryTime("src") == nil)
+        #expect(h.startOffsets("src") == [0, 30, 90, 210])
 
         // Loaded: later passes do not consider it at all.
         h.now = orchAt(220)
-        let loaded = h.pass("dict", source)
+        let loaded = h.pass("src", source)
         #expect(loaded == .notMissing)
-        #expect(h.startOffsets("dict").count == 4)
+        #expect(h.startOffsets("src").count == 4)
 
         // It has to be fetched again later and fails: the wait is 30 s again.
         source.isLoaded = false
@@ -1038,17 +1038,17 @@ struct OrchRemoteAddScenarioTests {
         source.isComplete = false
         source.downloadSucceeds = false
         h.now = orchAt(300)
-        let failedAgain = h.pass("dict", source)
+        let failedAgain = h.pass("src", source)
         #expect(failedAgain == .downloadFailed)
-        #expect(h.backoff.failure("dict") == RetryBackoff.Failure(count: 1, retryAfter: orchAt(330)))
+        #expect(h.backoff.failure("src") == RetryBackoff.Failure(count: 1, retryAfter: orchAt(330)))
 
         h.now = orchAt(329)
-        let waitingAgain = h.pass("dict", source)
+        let waitingAgain = h.pass("src", source)
         #expect(waitingAgain == .backingOff)
         h.now = orchAt(330)
-        let retried = h.pass("dict", source)
+        let retried = h.pass("src", source)
         #expect(retried == .downloadFailed)
-        #expect(h.backoff.failure("dict") == RetryBackoff.Failure(count: 2, retryAfter: orchAt(390)))
+        #expect(h.backoff.failure("src") == RetryBackoff.Failure(count: 2, retryAfter: orchAt(390)))
     }
 
     @Test("What is on disk decides first: leftovers are cleared even when no fetch can start, and a complete folder loads during back-off")
@@ -1059,31 +1059,31 @@ struct OrchRemoteAddScenarioTests {
         source.isSynced = false
 
         // Incomplete folder that may still be written to: left alone.
-        let skipped = h.pass("dict", source)
+        let skipped = h.pass("src", source)
         #expect(skipped == .skipped)
         #expect(h.leftoversCleared.isEmpty)
         #expect(h.backoffQueries == 0)
 
         // Now clearly abandoned, but the origin has not uploaded yet.
         source.isAbandoned = true
-        let notUploaded = h.pass("dict", source)
+        let notUploaded = h.pass("src", source)
         #expect(notUploaded == .notUploadedYet)
-        #expect(h.leftoversCleared == ["dict"])
+        #expect(h.leftoversCleared == ["src"])
         #expect(source.folderExists == false)
         #expect(h.backoffQueries == 0)
-        #expect(h.startOffsets("dict").isEmpty)
+        #expect(h.startOffsets("src").isEmpty)
 
         // Nothing on disk any more: asking again clears nothing.
-        let stillNotUploaded = h.pass("dict", source)
+        let stillNotUploaded = h.pass("src", source)
         #expect(stillNotUploaded == .notUploadedYet)
-        #expect(h.leftoversCleared == ["dict"])
+        #expect(h.leftoversCleared == ["src"])
 
         // Uploaded; the first fetch fails and the back-off starts.
         source.isSynced = true
-        let failed = h.pass("dict", source)
+        let failed = h.pass("src", source)
         #expect(failed == .downloadFailed)
         h.now = orchAt(10)
-        let waiting = h.pass("dict", source)
+        let waiting = h.pass("src", source)
         #expect(waiting == .backingOff)
         #expect(h.backoffQueries == 2)
 
@@ -1092,13 +1092,13 @@ struct OrchRemoteAddScenarioTests {
         source.folderExists = true
         source.isComplete = true
         h.now = orchAt(11)
-        let local = h.pass("dict", source)
+        let local = h.pass("src", source)
         #expect(local == .loadedLocal)
         #expect(source.isLoaded)
         #expect(h.backoffQueries == 2)
-        #expect(h.backoff.failureCount("dict") == 1)
-        #expect(h.backoff.retryTime("dict") == orchAt(30))
-        #expect(h.startOffsets("dict") == [0])
+        #expect(h.backoff.failureCount("src") == 1)
+        #expect(h.backoff.retryTime("src") == orchAt(30))
+        #expect(h.startOffsets("src") == [0])
     }
 
     @Test("A transfer already in flight is never doubled and the back-off is not consulted for it")
@@ -1106,7 +1106,7 @@ struct OrchRemoteAddScenarioTests {
         let h = OrchAddHarness()
         let source = OrchAddSource()
 
-        let failed = h.pass("dict", source)
+        let failed = h.pass("src", source)
         #expect(failed == .downloadFailed)
         #expect(h.backoffQueries == 1)
 
@@ -1114,19 +1114,19 @@ struct OrchRemoteAddScenarioTests {
         source.isDownloading = true
         h.now = orchAt(1000)
         for _ in 0..<5 {
-            let outcome = h.pass("dict", source)
+            let outcome = h.pass("src", source)
             #expect(outcome == .transferInFlight)
         }
         #expect(h.backoffQueries == 1)
-        #expect(h.startOffsets("dict") == [0])
-        #expect(h.backoff.failureCount("dict") == 1)
+        #expect(h.startOffsets("src") == [0])
+        #expect(h.backoff.failureCount("src") == 1)
 
         // That transfer ended without loading the source: fetch again.
         source.isDownloading = false
         source.downloadSucceeds = true
-        let done = h.pass("dict", source)
+        let done = h.pass("src", source)
         #expect(done == .downloaded)
-        #expect(h.startOffsets("dict") == [0, 1000])
+        #expect(h.startOffsets("src") == [0, 1000])
         #expect(h.backoff.isEmpty)
     }
 
@@ -1181,19 +1181,19 @@ struct OrchRemoteAddScenarioTests {
 @Suite
 struct OrchReconcileBudgetScenarioTests {
 
-    private static let none = OrchCounts(mdd: 0, css: 0, js: 0, fonts: 0)
-    private static let oneMdd = OrchCounts(mdd: 1, css: 0, js: 0, fonts: 0)
-    private static let twoMdd = OrchCounts(mdd: 2, css: 1, js: 0, fonts: 0)
+    private static let none = OrchCounts(resources: 0, css: 0, js: 0, fonts: 0)
+    private static let oneResource = OrchCounts(resources: 1, css: 0, js: 0, fonts: 0)
+    private static let twoResources = OrchCounts(resources: 2, css: 1, js: 0, fonts: 0)
 
     @Test("An advertisement that can never be satisfied is reconciled three times, then left alone")
     func hopelessAdvertisementIsCapped() {
         let h = OrchReconcileHarness()
-        let key = OrchReconcileHarness.key("d1", Self.twoMdd)
+        let key = OrchReconcileHarness.key("d1", Self.twoResources)
         #expect(key == "d1|2,1,0,0")
 
         var started: [Bool] = []
         for _ in 0..<50 {
-            let ran = h.pass("d1", local: Self.none, advertised: Self.twoMdd)
+            let ran = h.pass("d1", local: Self.none, advertised: Self.twoResources)
             started.append(ran)
         }
         #expect(started.prefix(3) == [true, true, true])
@@ -1206,22 +1206,22 @@ struct OrchReconcileBudgetScenarioTests {
     @Test("A change in the advertised counts gets a fresh budget; the old advertisement stays spent")
     func newAdvertisementGetsFreshBudget() {
         let h = OrchReconcileHarness()
-        let oldKey = OrchReconcileHarness.key("d1", Self.oneMdd)
-        let newKey = OrchReconcileHarness.key("d1", Self.twoMdd)
+        let oldKey = OrchReconcileHarness.key("d1", Self.oneResource)
+        let newKey = OrchReconcileHarness.key("d1", Self.twoResources)
 
         for _ in 0..<10 {
-            _ = h.pass("d1", local: Self.none, advertised: Self.oneMdd)
+            _ = h.pass("d1", local: Self.none, advertised: Self.oneResource)
         }
         #expect(h.attempts == [oldKey, oldKey, oldKey])
 
         // The origin device re-saves different counts.
         for _ in 0..<10 {
-            _ = h.pass("d1", local: Self.none, advertised: Self.twoMdd)
+            _ = h.pass("d1", local: Self.none, advertised: Self.twoResources)
         }
         #expect(h.attempts == [oldKey, oldKey, oldKey, newKey, newKey, newKey])
 
         // Going back to the first advertisement: still spent.
-        let back = h.pass("d1", local: Self.none, advertised: Self.oneMdd)
+        let back = h.pass("d1", local: Self.none, advertised: Self.oneResource)
         #expect(back == false)
         #expect(h.attempts.count == 6)
         #expect(h.budget.isExhausted(oldKey))
@@ -1231,30 +1231,30 @@ struct OrchReconcileBudgetScenarioTests {
     @Test("Budgets are per source; passes with matching counts or an unsynced source spend nothing")
     func perSourceAndOnlyOnMismatch() {
         let h = OrchReconcileHarness()
-        let key1 = OrchReconcileHarness.key("d1", Self.twoMdd)
-        let key2 = OrchReconcileHarness.key("d2", Self.twoMdd)
+        let key1 = OrchReconcileHarness.key("d1", Self.twoResources)
+        let key2 = OrchReconcileHarness.key("d2", Self.twoResources)
 
         // Not synced yet: nothing is spent however often it is seen.
         for _ in 0..<10 {
-            let ran = h.pass("d1", synced: false, local: Self.none, advertised: Self.twoMdd)
+            let ran = h.pass("d1", synced: false, local: Self.none, advertised: Self.twoResources)
             #expect(ran == false)
         }
         #expect(h.budget.attempts(key1) == 0)
 
         // d1 exhausts its budget; d2 is unaffected.
         for _ in 0..<5 {
-            _ = h.pass("d1", local: Self.none, advertised: Self.twoMdd)
+            _ = h.pass("d1", local: Self.none, advertised: Self.twoResources)
         }
         #expect(h.budget.isExhausted(key1))
         #expect(h.budget.attempts(key2) == 0)
-        let d2First = h.pass("d2", local: Self.none, advertised: Self.twoMdd)
+        let d2First = h.pass("d2", local: Self.none, advertised: Self.twoResources)
         #expect(d2First)
         #expect(h.budget.attempts(key2) == 1)
         #expect(h.budget.isExhausted(key2) == false)
 
         // d2's update arrives: counts match, further passes spend nothing.
         for _ in 0..<10 {
-            let ran = h.pass("d2", local: Self.twoMdd, advertised: Self.twoMdd)
+            let ran = h.pass("d2", local: Self.twoResources, advertised: Self.twoResources)
             #expect(ran == false)
         }
         #expect(h.budget.attempts(key2) == 1)
@@ -1264,22 +1264,22 @@ struct OrchReconcileBudgetScenarioTests {
     @Test("Attempts are counted when granted: a mismatch that returns later only gets what is left of the budget")
     func remainingBudgetAfterSuccess() {
         let h = OrchReconcileHarness()
-        let key = OrchReconcileHarness.key("d1", Self.twoMdd)
+        let key = OrchReconcileHarness.key("d1", Self.twoResources)
 
-        let first = h.pass("d1", local: Self.none, advertised: Self.twoMdd)
-        let second = h.pass("d1", local: Self.oneMdd, advertised: Self.twoMdd)
+        let first = h.pass("d1", local: Self.none, advertised: Self.twoResources)
+        let second = h.pass("d1", local: Self.oneResource, advertised: Self.twoResources)
         #expect(first)
         #expect(second)
 
         // The second attempt brought the files: counts match for a while.
         for _ in 0..<10 {
-            _ = h.pass("d1", local: Self.twoMdd, advertised: Self.twoMdd)
+            _ = h.pass("d1", local: Self.twoResources, advertised: Self.twoResources)
         }
         #expect(h.budget.attempts(key) == 2)
 
         // The same mismatch comes back (a local file went away).
-        let third = h.pass("d1", local: Self.oneMdd, advertised: Self.twoMdd)
-        let fourth = h.pass("d1", local: Self.oneMdd, advertised: Self.twoMdd)
+        let third = h.pass("d1", local: Self.oneResource, advertised: Self.twoResources)
+        let fourth = h.pass("d1", local: Self.oneResource, advertised: Self.twoResources)
         #expect(third)
         #expect(fourth == false)
         #expect(h.attempts == [key, key, key])
@@ -1288,10 +1288,10 @@ struct OrchReconcileBudgetScenarioTests {
     @Test("Discarding all state gives every advertisement its three attempts back")
     func resetRestoresBudget() {
         let h = OrchReconcileHarness()
-        let key = OrchReconcileHarness.key("d1", Self.twoMdd)
+        let key = OrchReconcileHarness.key("d1", Self.twoResources)
 
         for _ in 0..<10 {
-            _ = h.pass("d1", local: Self.none, advertised: Self.twoMdd)
+            _ = h.pass("d1", local: Self.none, advertised: Self.twoResources)
         }
         #expect(h.attempts.count == 3)
 
@@ -1300,7 +1300,7 @@ struct OrchReconcileBudgetScenarioTests {
         #expect(h.budget.isExhausted(key) == false)
 
         for _ in 0..<10 {
-            _ = h.pass("d1", local: Self.none, advertised: Self.twoMdd)
+            _ = h.pass("d1", local: Self.none, advertised: Self.twoResources)
         }
         #expect(h.attempts.count == 6)
         #expect(h.budget.isExhausted(key))
