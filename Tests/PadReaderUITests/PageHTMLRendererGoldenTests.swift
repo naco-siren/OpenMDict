@@ -98,31 +98,46 @@ struct PageHTMLRendererGoldenTests {
 
                 // 3. Find matches in content, wrap in invisible marks
                 var escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-                var regex = new RegExp('(' + escaped + ')', 'gi');
-                // Text inside <style>/<script> is code, not page text.
+                var regex = new RegExp(escaped, 'gi');
+                // Code, form control values, text that is never drawn and text outside HTML
+                // elements (SVG, MathML) are not page text; an SVG foreignObject holds HTML text.
+                var skipped = { STYLE: true, SCRIPT: true, NOSCRIPT: true, TEXTAREA: true, TITLE: true, TEMPLATE: true, OPTION: true };
                 var walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT, {
                     acceptNode: function(n) {
-                        var tag = n.parentNode && n.parentNode.nodeName;
-                        return (tag === 'STYLE' || tag === 'SCRIPT') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+                        var parent = n.parentNode;
+                        var html = parent && (parent.namespaceURI === 'http://www.w3.org/1999/xhtml'
+                            || (parent.namespaceURI === 'http://www.w3.org/2000/svg' && parent.localName === 'foreignObject'));
+                        if (!html) return NodeFilter.FILTER_REJECT;
+                        return skipped[parent.nodeName] === true ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
                     }
                 });
                 var nodes = [];
                 while (walker.nextNode()) nodes.push(walker.currentNode);
 
+                // Marks are made from the text nodes themselves, so text that reads like markup stays text.
                 nodes.forEach(function(node) {
+                    var hits = [];
+                    var match;
                     regex.lastIndex = 0;
-                    if (regex.test(node.nodeValue)) {
-                        regex.lastIndex = 0;
-                        var span = document.createElement('span');
-                        span.innerHTML = node.nodeValue.replace(regex, '<mark class="find-hl">$1</mark>');
-                        node.parentNode.replaceChild(span, node);
+                    while ((match = regex.exec(node.nodeValue)) !== null) hits.push([match.index, match[0].length]);
+                    // Last hit first, so the offsets of earlier hits stay valid.
+                    for (var i = hits.length - 1; i >= 0; i--) {
+                        var hit = node.splitText(hits[i][0]);
+                        hit.splitText(hits[i][1]);
+                        var mark = document.createElement('mark');
+                        mark.className = 'find-hl';
+                        hit.parentNode.replaceChild(mark, hit);
+                        mark.appendChild(hit);
                     }
                 });
 
-                var marks = content.querySelectorAll('mark.find-hl');
+                // Marks in content that is not drawn have no boxes to highlight.
+                var marks = Array.prototype.filter.call(content.querySelectorAll('mark.find-hl'), function(m) {
+                    return m.getClientRects().length > 0;
+                });
                 if (marks.length === 0) return '[]';
 
-                // 4. Create find layer (sibling of content — NOT filtered)
+                // 4. Create find layer (outside content — NOT filtered)
                 var findLayer = document.createElement('div');
                 findLayer.id = 'golden-find';
                 findLayer.style.cssText = 'position:absolute;top:0;left:0;width:100%;height:0;overflow:visible;pointer-events:none;z-index:9999';
