@@ -60,8 +60,9 @@ private let appInterceptedSchemes: Set<String> = ["entry", "sound"]
 private let appResourceScheme = "mdict"
 
 /// Faithful transcription of the app's delegate method
-/// (ArticlePageView.swift, `webView(_:decidePolicyFor:decisionHandler:)`,
-/// lines 840-885), over plain values. `.handledEntryLink` stands for
+/// (`d8d0e9f:Apps/iOS/OpenMDict-iOS/OpenMDict-iOS/Screens/Detail/ArticlePageView.swift`,
+/// `webView(_:decidePolicyFor:decisionHandler:)`, lines 840-885, before the
+/// link policy), over plain values. `.handledEntryLink` stands for
 /// lines 855-858 (parse the address, call the entry handler when a target
 /// was found), `.handledSoundLink` for line 862.
 private func referenceDecidePolicy(_ s: LinkScenario) -> [LinkEvent] {
@@ -132,6 +133,44 @@ private func policyDecidePolicy(_ s: LinkScenario) -> [LinkEvent] {
     return events
 }
 
+/// The method written the way the page view ends a navigation: through
+/// `PageNavigation.outcome` with a router that records which app handler
+/// would run. The router records a handled link before it looks at the
+/// address, so an entry link without a key counts as handled, as it does
+/// in the original.
+@MainActor
+private final class LinkEventSpy: PageLinkRouting {
+    var events: [LinkEvent] = []
+
+    func route(_ url: URL, link: RoutedLink, context: PageLinkContext) -> PageLinkRoute {
+        switch link {
+        case .intercepted(scheme: "entry"):
+            events.append(.handledEntryLink)
+            return .cancel
+        case .intercepted:
+            events.append(.handledSoundLink)
+            return .notify
+        case .unhandled:
+            return .cancel
+        }
+    }
+}
+
+@MainActor
+private func navigationDecidePolicy(url: URL?, isOther: Bool, documentURL: URL?) -> [LinkEvent] {
+    let policy = PageLinkPolicy(interceptedSchemes: appInterceptedSchemes,
+                                resourceScheme: appResourceScheme,
+                                anchorRule: .sameHost)
+    let spy = LinkEventSpy()
+    let outcome = PageNavigation.outcome(
+        for: url, isOtherNavigation: isOther, documentURL: documentURL,
+        policy: policy, routing: spy, context: PageLinkContext(documentURL: documentURL)
+    )
+    var events = spy.events
+    events.append(outcome == .allow ? .allowed : .cancelled)
+    return events
+}
+
 /// Small deterministic generator (64-bit linear congruential, constant seed).
 private struct LinkLCG {
     var state: UInt64
@@ -172,6 +211,75 @@ struct PageLinkPolicyTests {
             documentURL: document.map { LinkAddress(URL(string: $0)!) }
         )
     }
+
+    /// Real addresses: (address, other navigation, address being shown,
+    /// how the original method ends).
+    private static let realAddressTable: [(String?, Bool, String?, [LinkEvent])] = {
+        let page = "mdict://source-1/"
+        return [
+            // No address at all: decided by the app, allowed.
+            (nil, false, page, [.allowed]),
+            (nil, true, nil, [.allowed]),
+            // The app's own schemes, in any letter case, however started.
+            ("entry://word", false, page, [.handledEntryLink, .cancelled]),
+            ("ENTRY://word#part", true, page, [.handledEntryLink, .cancelled]),
+            ("sound://clip.mp3", false, page, [.handledSoundLink, .cancelled]),
+            ("Sound://clip.mp3", true, nil, [.handledSoundLink, .cancelled]),
+            // An entry link without a key still reaches the handler step.
+            ("entry://", false, page, [.handledEntryLink, .cancelled]),
+            // about:
+            ("about:blank", false, page, [.allowed]),
+            ("about:blank#part", false, nil, [.allowed]),
+            // The page load itself and its frames.
+            ("mdict://source-1/", true, nil, [.allowed]),
+            ("https://example.com/frame", true, page, [.allowed]),
+            // Anchor inside the page being shown.
+            ("mdict://source-1/#part2", false, page, [.allowed]),
+            ("MDICT://source-1/#part2", false, page, [.allowed]),
+            ("mdict://source-1/other#part2", false, page, [.allowed]),
+            // Same page, no fragment: not an anchor jump.
+            ("mdict://source-1/", false, page, [.cancelled]),
+            ("mdict://source-1/other", false, page, [.cancelled]),
+            // Fragment, but another source's page.
+            ("mdict://source-2/#part2", false, page, [.cancelled]),
+            // Fragment, but nothing is shown yet (host vs nil).
+            ("mdict://source-1/#part2", false, nil, [.cancelled]),
+            // Neither address has a host: nil equals nil.
+            ("mdict:page#part2", false, "about:blank", [.allowed]),
+            ("mdict:page#part2", false, nil, [.allowed]),
+            // The outside world, tapped.
+            ("https://example.com/", false, page, [.cancelled]),
+            ("https://example.com/#top", false, "https://example.com/", [.cancelled]),
+            ("mailto:someone@example.com", false, page, [.cancelled]),
+            // No scheme.
+            ("#part2", false, page, [.cancelled]),
+            ("#part2", true, page, [.allowed]),
+        ]
+    }()
+
+    /// Addresses `URL(string:)` accepts, built from schemes, hosts, paths,
+    /// queries and fragments picked by a fixed-seed generator.
+    private static let generatedURLs: [URL] = {
+        var rng = LinkLCG(state: 0xACE0_F_BA5E_2024)
+        let schemes = ["mdict", "MDICT", "Mdict", "entry", "Entry", "sound", "about", "http", "https",
+                       "file", "mdicts", ""]
+        let hosts: [String?] = [nil, "", "source-1", "Source-1", "source-2", "example.com", "a b"]
+        let paths = ["", "/", "/other", "/a/b", "/a%2Fb", "/dir/", "page", "blank"]
+        let queries: [String?] = [nil, nil, "", "x=1"]
+        let fragments: [String?] = [nil, nil, "", "part2", "a b"]
+        var urls: [URL] = []
+        while urls.count < 1500 {
+            var text = ""
+            let scheme = rng.pick(schemes)
+            if !scheme.isEmpty { text += scheme + ":" }
+            if let host = rng.pick(hosts) { text += "//" + host }
+            text += rng.pick(paths)
+            if let query = rng.pick(queries) { text += "?" + query }
+            if let fragment = rng.pick(fragments) { text += "#" + fragment }
+            if let url = URL(string: text) { urls.append(url) }
+        }
+        return urls
+    }()
 
     // MARK: rules, one at a time
 
@@ -287,61 +395,176 @@ struct PageLinkPolicyTests {
         }
     }
 
-    @Test("The configuration is kept as given")
+    @Test("The configuration is kept as given; the anchor rule defaults to the same host")
     func configuration() {
         let policy = PageLinkPolicy(interceptedSchemes: ["a", "b"], resourceScheme: "reader")
         #expect(policy.interceptedSchemes == ["a", "b"])
         #expect(policy.resourceScheme == "reader")
+        #expect(policy.anchorRule == .sameHost)
+
+        let sameDocument = PageLinkPolicy(interceptedSchemes: [], resourceScheme: "reader",
+                                          anchorRule: .sameDocument)
+        #expect(sameDocument.anchorRule == .sameDocument)
+    }
+
+    // MARK: the same-document anchor rule
+
+    private static let archive = PageLinkPolicy(interceptedSchemes: ["cite"], resourceScheme: "archive",
+                                                anchorRule: .sameDocument)
+
+    @Test("Same document: fragment links are allowed only to the document being shown")
+    func sameDocumentTable() {
+        let shown = "archive://box-letters/1923/07/12-harbour.txt"
+        // (address, address being shown, decision), never an "other" navigation.
+        let table: [(String, String?, PageLinkPolicy.Decision)] = [
+            // The document being shown.
+            ("\(shown)#ps", shown, .allow),
+            ("\(shown)#", shown, .allow),
+            // The shown address has a fragment of its own.
+            ("\(shown)#ps", "\(shown)#top", .allow),
+            // The scheme in upper case, on either side.
+            ("ARCHIVE://box-letters/1923/07/12-harbour.txt#ps", shown, .allow),
+            ("\(shown)#ps", "Archive://box-letters/1923/07/12-harbour.txt", .allow),
+            // Another document of the same source.
+            ("archive://box-letters/1931/01/02-reply.txt#p2", shown, .unhandled),
+            // Same path, different query.
+            ("archive://box-letters/a?x=1#f", "archive://box-letters/a", .unhandled),
+            ("archive://box-letters/a?#f", "archive://box-letters/a", .unhandled),
+            // A trailing slash is a different path.
+            ("archive://box-letters/dir/#a", "archive://box-letters/dir", .unhandled),
+            // An encoded slash is not a slash.
+            ("archive://box-letters/a%2Fb#x", "archive://box-letters/a/b", .unhandled),
+            // No fragment.
+            (shown, shown, .unhandled),
+            // Another host.
+            ("archive://box-ledgers/1923/07/12-harbour.txt#ps", shown, .unhandled),
+            // Another port.
+            ("archive://box-letters:8080/1923/07/12-harbour.txt#ps", shown, .unhandled),
+            // Nothing is shown.
+            ("\(shown)#ps", nil, .unhandled),
+            // Not the resource scheme.
+            ("https://box-letters/1923/07/12-harbour.txt#ps", "https://box-letters/1923/07/12-harbour.txt",
+             .unhandled),
+        ]
+        for (url, document, expected) in table {
+            let decision = Self.archive.decide(URL(string: url)!, isOtherNavigation: false,
+                                               documentURL: document.map { URL(string: $0)! })
+            #expect(decision == expected, "\(url) document=\(document ?? "nil")")
+        }
+    }
+
+    @Test("Same document: rules 1-3 are unchanged")
+    func sameDocumentEarlierRules() {
+        let shown = URL(string: "archive://box-letters/1923/07/12-harbour.txt")!
+        for other in [false, true] {
+            for document in [shown, nil] as [URL?] {
+                #expect(Self.archive.decide(URL(string: "CITE://box-ledgers/x#y")!, isOtherNavigation: other,
+                                            documentURL: document) == .intercept(scheme: "cite"))
+                #expect(Self.archive.decide(URL(string: "about:blank")!, isOtherNavigation: other,
+                                            documentURL: document) == .allow)
+            }
+        }
+        // Started by the web view: allowed whatever the documents.
+        for url in ["archive://box-ledgers/other.txt", "https://example.com/", "archive://box-letters/a#b"] {
+            #expect(Self.archive.decide(URL(string: url)!, isOtherNavigation: true, documentURL: nil) == .allow,
+                    "\(url)")
+        }
+        // An intercepted scheme wins over the anchor rule.
+        let intercepting = PageLinkPolicy(interceptedSchemes: ["archive"], resourceScheme: "archive",
+                                          anchorRule: .sameDocument)
+        #expect(intercepting.decide(URL(string: "archive://a/b#c")!, isOtherNavigation: false,
+                                    documentURL: URL(string: "archive://a/b")!) == .intercept(scheme: "archive"))
+    }
+
+    @Test("Same document: the scalar form never applies the anchor rule")
+    func sameDocumentScalar() {
+        let decision = Self.archive.decide(scheme: "archive", isOtherNavigation: false, hasFragment: true,
+                                           host: "box-letters", documentHost: "box-letters")
+        #expect(decision == .unhandled)
+        // Rules 1-3 still apply.
+        #expect(Self.archive.decide(scheme: "Cite", isOtherNavigation: false, hasFragment: false,
+                                    host: nil, documentHost: nil) == .intercept(scheme: "cite"))
+        #expect(Self.archive.decide(scheme: "about", isOtherNavigation: false, hasFragment: false,
+                                    host: nil, documentHost: nil) == .allow)
+        #expect(Self.archive.decide(scheme: "archive", isOtherNavigation: true, hasFragment: true,
+                                    host: "a", documentHost: "b") == .allow)
+    }
+
+    // MARK: the two forms of decide
+
+    @Test("Same host: the URL form decides as the scalar form does")
+    func urlFormMatchesScalarForm() {
+        var urls: [URL] = Self.realAddressTable.compactMap { $0.0.flatMap(URL.init(string:)) }
+        urls += Self.generatedURLs
+        var documents: [URL?] = [nil]
+        documents += Self.realAddressTable.compactMap { $0.2.flatMap(URL.init(string:)) }
+        documents += Self.generatedURLs.prefix(40).map(Optional.some)
+
+        var decisions: Set<String> = []
+        for url in urls {
+            for document in documents {
+                for other in [false, true] {
+                    let scalar = Self.policy.decide(
+                        scheme: url.scheme, isOtherNavigation: other, hasFragment: url.fragment != nil,
+                        host: url.host, documentHost: document?.host
+                    )
+                    let byURL = Self.policy.decide(url, isOtherNavigation: other, documentURL: document)
+                    #expect(byURL == scalar, "\(url) other=\(other) document=\(document?.absoluteString ?? "nil")")
+                    decisions.insert("\(scalar)")
+                }
+            }
+        }
+        #expect(decisions == ["allow", "unhandled", "intercept(scheme: \"entry\")",
+                              "intercept(scheme: \"sound\")"])
     }
 
     // MARK: real addresses, wired the way the app wires them
 
     @Test("Real addresses end the way the original method ends")
     func realAddresses() {
-        let page = "mdict://source-1/"
-        // (address, other navigation, address being shown, expected events)
-        let table: [(String?, Bool, String?, [LinkEvent])] = [
-            // No address at all: decided by the app, allowed.
-            (nil, false, page, [.allowed]),
-            (nil, true, nil, [.allowed]),
-            // The app's own schemes, in any letter case, however started.
-            ("entry://word", false, page, [.handledEntryLink, .cancelled]),
-            ("ENTRY://word#part", true, page, [.handledEntryLink, .cancelled]),
-            ("sound://clip.mp3", false, page, [.handledSoundLink, .cancelled]),
-            ("Sound://clip.mp3", true, nil, [.handledSoundLink, .cancelled]),
-            // about:
-            ("about:blank", false, page, [.allowed]),
-            ("about:blank#part", false, nil, [.allowed]),
-            // The page load itself and its frames.
-            ("mdict://source-1/", true, nil, [.allowed]),
-            ("https://example.com/frame", true, page, [.allowed]),
-            // Anchor inside the page being shown.
-            ("mdict://source-1/#part2", false, page, [.allowed]),
-            ("MDICT://source-1/#part2", false, page, [.allowed]),
-            ("mdict://source-1/other#part2", false, page, [.allowed]),
-            // Same page, no fragment: not an anchor jump.
-            ("mdict://source-1/", false, page, [.cancelled]),
-            ("mdict://source-1/other", false, page, [.cancelled]),
-            // Fragment, but another source's page.
-            ("mdict://source-2/#part2", false, page, [.cancelled]),
-            // Fragment, but nothing is shown yet (host vs nil).
-            ("mdict://source-1/#part2", false, nil, [.cancelled]),
-            // Neither address has a host: nil equals nil.
-            ("mdict:page#part2", false, "about:blank", [.allowed]),
-            ("mdict:page#part2", false, nil, [.allowed]),
-            // The outside world, tapped.
-            ("https://example.com/", false, page, [.cancelled]),
-            ("https://example.com/#top", false, "https://example.com/", [.cancelled]),
-            ("mailto:someone@example.com", false, page, [.cancelled]),
-            // No scheme.
-            ("#part2", false, page, [.cancelled]),
-            ("#part2", true, page, [.allowed]),
-        ]
-        for (url, other, document, expected) in table {
+        for (url, other, document, expected) in Self.realAddressTable {
             let s = Self.scenario(url, other: other, document: document)
             #expect(policyDecidePolicy(s) == expected, "\(s)")
             #expect(referenceDecidePolicy(s) == expected, "\(s)")
         }
+    }
+
+    @Test("Real addresses end through the page view's navigation the way the original method ends")
+    @MainActor
+    func realAddressesThroughNavigation() {
+        for (url, other, document, expected) in Self.realAddressTable {
+            let s = Self.scenario(url, other: other, document: document)
+            let events = navigationDecidePolicy(url: url.map { URL(string: $0)! }, isOther: other,
+                                                documentURL: document.map { URL(string: $0)! })
+            #expect(events == expected, "\(s)")
+            #expect(events == referenceDecidePolicy(s), "\(s)")
+        }
+    }
+
+    @Test("Generated addresses end through the page view's navigation the way the original method ends")
+    @MainActor
+    func generatedThroughNavigation() {
+        var documents: [URL?] = [nil]
+        documents += Self.generatedURLs.prefix(40).map(Optional.some)
+        var outcomes: Set<String> = []
+        for url in Self.generatedURLs {
+            for document in documents {
+                for other in [false, true] {
+                    let s = LinkScenario(url: LinkAddress(url), isOther: other,
+                                         documentURL: document.map(LinkAddress.init))
+                    let expected = referenceDecidePolicy(s)
+                    #expect(navigationDecidePolicy(url: url, isOther: other, documentURL: document) == expected,
+                            "\(url.absoluteString) \(s)")
+                    outcomes.insert("\(expected)")
+                }
+            }
+        }
+        #expect(outcomes == [
+            "\([LinkEvent.allowed])",
+            "\([LinkEvent.cancelled])",
+            "\([LinkEvent.handledEntryLink, .cancelled])",
+            "\([LinkEvent.handledSoundLink, .cancelled])",
+        ])
     }
 
     @Test("An address ending in # goes the same way as in the original, whatever Foundation reports")

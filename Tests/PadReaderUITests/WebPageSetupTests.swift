@@ -6,8 +6,9 @@ import WebKit
 // MARK: - Oracles
 
 /// Faithful transcription of the app's shared web view configuration
-/// (ArticleCell.swift lines 39-44 and CompactArticleCell.swift lines 34-39,
-/// which are identical), with the app's handler singleton and scheme
+/// (`d8d0e9f:Apps/iOS/OpenMDict-iOS/OpenMDict-iOS/Screens/Detail/ArticleCell.swift`
+/// lines 39-44 and `d8d0e9f:Apps/iOS/OpenMDict-iOS/OpenMDict-iOS/Screens/Detail/CompactArticleCell.swift`
+/// lines 34-39, which are identical), with the app's handler singleton and scheme
 /// constant passed in. `dataDetectorTypes` does not exist on macOS, where
 /// this package is also tested, so that line is compiled for iOS only.
 @MainActor
@@ -30,7 +31,8 @@ private struct SetupLoadCall: Equatable {
     var baseURL: URL
 }
 
-/// Faithful transcription of the app's HTML load (ArticlePageView.swift,
+/// Faithful transcription of the app's HTML load
+/// (`d8d0e9f:Apps/iOS/OpenMDict-iOS/OpenMDict-iOS/Screens/Detail/ArticlePageView.swift`,
 /// `loadHTMLContent(_:baseURL:)`, lines 572-588). `load` stands for
 /// `webView.load`; line 573 resets a flag of the view and stays in the app.
 private func referenceLoadHTMLContent(
