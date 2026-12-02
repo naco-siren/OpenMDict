@@ -75,9 +75,9 @@ struct PageHTMLRendererGoldenTests {
         """#
     }
 
-    /// The find script with `style`'s ids. Only its root lookup depends on
-    /// the markup mode.
-    static func findScript(rootLookup: String) -> String {
+    /// The find script with `style`'s ids. Only its root lookup and the
+    /// parent of its highlight layer depend on the markup mode.
+    static func findScript(rootLookup: String, layerParent: String) -> String {
         #"""
             <script>
             function highlightKeyword(keyword) {
@@ -126,7 +126,7 @@ struct PageHTMLRendererGoldenTests {
                 var findLayer = document.createElement('div');
                 findLayer.id = 'golden-find';
                 findLayer.style.cssText = 'position:absolute;top:0;left:0;width:100%;height:0;overflow:visible;pointer-events:none;z-index:9999';
-                document.body.appendChild(findLayer);
+                \#(layerParent).appendChild(findLayer);
 
                 // 5. Dim overlay
                 var dim = document.createElement('div');
@@ -183,7 +183,10 @@ struct PageHTMLRendererGoldenTests {
             styling: PageBodyStyling(extraCSS: Self.extraCSS)
         )
         let style = Self.fragmentStyle(rootComment: "#golden-content")
-        let script = Self.findScript(rootLookup: "document.getElementById('golden-content')")
+        let script = Self.findScript(
+            rootLookup: "document.getElementById('golden-content')",
+            layerParent: "document.body"
+        )
         let expected = #"""
         <!DOCTYPE html>
         <html>
@@ -208,7 +211,8 @@ struct PageHTMLRendererGoldenTests {
             styling: PageBodyStyling(transform: FakeReferenceDomain.archiveAddresses, extraCSS: Self.extraCSS)
         )
         let script = Self.findScript(
-            rootLookup: #"(function() { try { return document.querySelector('main[data-part=\'text\']'); } catch (e) { return null; } })()"#
+            rootLookup: #"(function() { try { return document.querySelector('main[data-part=\'text\']'); } catch (e) { return null; } })()"#,
+            layerParent: "document.documentElement"
         )
         let expected = #"""
         <!DOCTYPE html>

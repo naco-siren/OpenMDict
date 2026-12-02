@@ -129,6 +129,49 @@ struct PageHTMLRendererWebKitTests {
         #expect(after == before)
     }
 
+    /// Where each highlight is, next to the mark it covers, in document
+    /// coordinates.
+    struct Placement: Decodable {
+        var styleTop: Double
+        var markTop: Double
+        var rectTop: Double
+    }
+
+    @Test("Highlights sit on their text when the body is positioned", .timeLimit(.minutes(1)))
+    func positionedBody() async throws {
+        let source = """
+            <html><head><style>body{position:relative;margin-top:40px}</style></head>\
+            <body><p>a bob c</p><p>and bob again</p></body></html>
+            """
+        let html = PageHTMLRenderer.page(source, as: .document, style: PageHTMLRendererTests.style)
+        let (webView, _) = try await loaded(html)
+        let find = PageHTMLRenderer.jsEscaped(PageHTMLRendererTests.style.domIDs.find)
+        let script = """
+            (function() {
+                highlightKeyword('bob');
+                var marks = document.querySelectorAll('mark.find-hl');
+                var layer = document.getElementById('\(find)');
+                var highlights = Array.prototype.slice.call(layer.children, 1);
+                return JSON.stringify(highlights.map(function(h, i) {
+                    return {
+                        styleTop: parseFloat(h.style.top),
+                        markTop: marks[i].getBoundingClientRect().top + window.scrollY,
+                        rectTop: h.getBoundingClientRect().top + window.scrollY
+                    };
+                }));
+            })()
+            """
+        let json = try #require(try await webView.evaluateJavaScript(script) as? String)
+        let placements = try JSONDecoder().decode([Placement].self, from: Data(json.utf8))
+        #expect(placements.count == 2)
+        for placement in placements {
+            #expect(placement.markTop >= 40)
+            #expect(placement.styleTop == placement.markTop)
+            // Highlights have a -2px vertical margin.
+            #expect(abs(placement.rectTop - (placement.markTop - 2)) <= 1)
+        }
+    }
+
     @Test("A viewport the browser does not read leaves the renderer's in place", .timeLimit(.minutes(1)), arguments: [
         #"<template><meta name="viewport" content="width=500"></template>"#,
         #"<noscript><meta name="viewport" content="width=500"></noscript>"#,

@@ -25,6 +25,10 @@ import Foundation
 /// The element ids that the page markup, its find script and the page
 /// view agree on.
 ///
+/// The ids are used as element ids, inside CSS selectors (CSS-escaped) and,
+/// for `filterStyle`, in an attribute name, so keep them to ASCII letters,
+/// digits, `_` and `-`.
+///
 /// An app that lets people supply their own CSS keeps its ids stable,
 /// because that CSS may select on them.
 public struct PageDOMIDs: Sendable, Hashable {
@@ -36,8 +40,9 @@ public struct PageDOMIDs: Sendable, Hashable {
     /// The element the page view's colour filter adds to hold its graphics
     /// definitions. The renderer does not use it.
     public var filterGraphics: String
-    /// The style element the page view's colour filter adds. The renderer
-    /// does not use it.
+    /// The style element the page view's colour filter adds. In document
+    /// mode the filter also marks the element it recolours with the
+    /// attribute `data-<filterStyle>-root`. The renderer does not use it.
     public var filterStyle: String
 
     public init(content: String, find: String, filterGraphics: String, filterStyle: String) {
@@ -136,10 +141,21 @@ public enum PageMarkup: Sendable, Hashable {
     /// browser rejects the selector. An empty selector means `body`.
     ///
     /// In a document, the find script:
-    /// - places highlights in document coordinates, so a positioned body
-    ///   offsets them from the text they mark;
+    /// - adds its highlight layer to the `html` element, outside the
+    ///   element it searches, and places highlights in document
+    ///   coordinates, so only a positioned `html` element offsets them
+    ///   from the text they mark;
     /// - parses the text of each node it matches again as markup;
     /// - searches the text of `noscript` and `textarea` elements.
+    ///
+    /// The page view's colour filter recolours the element the find
+    /// script searches, found the same way, and paints the `html` element
+    /// with the filter's darkest tone. Content outside that element,
+    /// including the body's own background when the element is inside the
+    /// body, keeps its colours. The element is expected to be the body or
+    /// an element inside it. While the filter is on, that element is the
+    /// containing block of its fixed-position descendants, so they scroll
+    /// with it.
     ///
     /// A Content-Security-Policy meta tag in the document also governs the
     /// added style elements and the find script.
@@ -251,7 +267,11 @@ public enum PageHTMLRenderer {
         case .fragment:
             let blocks = baseStyleBlock(style: style, extraCSS: styling.extraCSS, rootDescription: "#" + ids.content)
                 + "\n"
-                + findScript(style: style, rootLookup: "document.getElementById('\(jsEscaped(ids.content))')")
+                + findScript(
+                    style: style,
+                    rootLookup: "document.getElementById('\(jsEscaped(ids.content))')",
+                    layerParent: "document.body"
+                )
             return """
             <!DOCTYPE html>
             <html>
@@ -264,17 +284,17 @@ public enum PageHTMLRenderer {
             """
         case .document(let rootSelector):
             let selector = rootSelector.isEmpty ? "body" : rootSelector
-            // `querySelector` throws on a selector it cannot parse; null
-            // lets the script fall back to the body.
-            let lookup = "(function() { try { return document.querySelector('\(jsEscaped(selector))'); }"
-                + " catch (e) { return null; } })()"
             let scan = MarkupScan(content)
             let meta = hasViewportMeta(scan) ? "" : "\n" + viewportMeta(style)
             let start = meta
                 + "\n"
                 + documentFindMarkStyleBlock(rootDescription: selector)
                 + "\n"
-                + findScript(style: style, rootLookup: lookup)
+                + findScript(
+                    style: style,
+                    rootLookup: documentRootLookup(rootSelector),
+                    layerParent: "document.documentElement"
+                )
             let end = styling.extraCSS.isEmpty ? nil : extraStyleBlock(styling.extraCSS)
             return injectingHead(start: start, end: end, into: scan)
         }
@@ -444,9 +464,22 @@ public enum PageHTMLRenderer {
         """
     }
 
+    /// The JavaScript expression that finds the element a document's find
+    /// script searches: the first element matching `rootSelector`, or null.
+    /// An empty selector means `body`. The page view's colour filter uses
+    /// the same expression, so both act on the same element.
+    static func documentRootLookup(_ rootSelector: String) -> String {
+        let selector = rootSelector.isEmpty ? "body" : rootSelector
+        // `querySelector` throws on a selector it cannot parse; null lets
+        // the caller fall back to the body.
+        return "(function() { try { return document.querySelector('\(jsEscaped(selector))'); }"
+            + " catch (e) { return null; } })()"
+    }
+
     /// The find script. `rootLookup` is the JavaScript expression that
-    /// finds the element to search.
-    private static func findScript(style: PageStyle, rootLookup: String) -> String {
+    /// finds the element to search; `layerParent` is the expression for
+    /// the element that holds the highlight layer.
+    private static func findScript(style: PageStyle, rootLookup: String, layerParent: String) -> String {
         let find = jsEscaped(style.domIDs.find)
         return """
             <script>
@@ -496,7 +529,7 @@ public enum PageHTMLRenderer {
                 var findLayer = document.createElement('div');
                 findLayer.id = '\(find)';
                 findLayer.style.cssText = 'position:absolute;top:0;left:0;width:100%;height:0;overflow:visible;pointer-events:none;z-index:9999';
-                document.body.appendChild(findLayer);
+                \(layerParent).appendChild(findLayer);
 
                 // 5. Dim overlay
                 var dim = document.createElement('div');
@@ -611,7 +644,7 @@ public enum PageHTMLRenderer {
     /// script: backslashes and quotes, line breaks, and `<`, written as
     /// `\x3C`, so that the text holds neither `</script` nor `<!--`, either
     /// of which changes where the parser ends the script element.
-    private static func jsEscaped(_ text: String) -> String {
+    static func jsEscaped(_ text: String) -> String {
         text.replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "'", with: "\\'")
             .replacingOccurrences(of: "<", with: "\\x3C")

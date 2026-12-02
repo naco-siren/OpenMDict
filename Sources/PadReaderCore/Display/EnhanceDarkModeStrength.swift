@@ -96,6 +96,10 @@ public enum EnhanceDarkModeStrength: Int16, Sendable, CaseIterable {
         return (base + step * Double(rawValue)) / 255.0
     }
 
+    /// `floor` as an 8-bit gray level (0-255): the table above, 22 for
+    /// `dimmest` up to 34 for `brightest`. CSS writes it as `rgb(G,G,G)`.
+    public var floorGrayLevel: Int { Int((floor * 255).rounded()) }
+
     /// `tableValues` for the forward (inverting) SVG filter: 33 samples,
     /// four decimals each, separated by spaces.
     ///

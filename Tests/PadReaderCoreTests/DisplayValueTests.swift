@@ -132,6 +132,11 @@ struct DisplayValueTests {
         }
     }
 
+    @Test("Each tier's floor as a gray level")
+    func floorGrayLevels() {
+        #expect(EnhanceDarkModeStrength.allTiers.map(\.floorGrayLevel) == [22, 24, 26, 28, 30, 32, 34])
+    }
+
     @Test("Golden tables for the standard and brightest tiers")
     func goldenTables() {
         #expect(EnhanceDarkModeStrength.standard.svgTableValues
