@@ -2,8 +2,8 @@
 //  PageContentLoader.swift
 //  PadReaderUI
 //
-//  Puts a page's content into a page view. Whoever shows a page loads it
-//  through here, so each state of a page looks the same in every layout.
+//  Puts a page's content into a page view. Every page cell loads through
+//  here, so each state of a page looks the same in every layout.
 //
 
 #if os(iOS)
@@ -11,7 +11,7 @@ import PadReaderCore
 import UIKit
 
 @MainActor
-public enum PageContentLoader {
+enum PageContentLoader {
 
     /// Loads `page`'s content into `pageView` and sets the overlay over it.
     ///
@@ -29,9 +29,9 @@ public enum PageContentLoader {
     /// or its key when it has none. `traitCollection` goes to the
     /// environment, so the documents' colours match the appearance the page
     /// is shown in.
-    public static func load(_ page: PageItem, into pageView: PageView,
-                            traitCollection: UITraitCollection,
-                            environment: any PageEnvironment) {
+    static func load(_ page: PageItem, into pageView: PageView,
+                     traitCollection: UITraitCollection,
+                     environment: any PageEnvironment) {
         switch page.content {
         case .pending:
             pageView.loadHTMLContent(environment.pendingHTML(for: page, traitCollection: traitCollection))

@@ -24,11 +24,12 @@ extension FakeReferenceDomain {
     static func pageViewConfiguration(
         features: PageView.Features,
         routing: (any PageLinkRouting)?,
-        showsEnhanceControl: @escaping @MainActor () -> Bool = { true }
+        showsEnhanceControl: @escaping @MainActor () -> Bool = { true },
+        webViewConfiguration: WKWebViewConfiguration = WKWebViewConfiguration()
     ) -> PageView.Configuration {
         PageView.Configuration(
             features: features,
-            webViewConfiguration: WKWebViewConfiguration(),
+            webViewConfiguration: webViewConfiguration,
             linkPolicy: archivePolicy,
             linkRouting: routing,
             strings: pageViewStrings,

@@ -121,14 +121,14 @@ class DetailContainerViewController: UIViewController {
     // MARK: - Child View Controllers
     
     private lazy var articlesVC: ArticlesViewController = {
-        let vc = ArticlesViewController()
+        let vc = ArticlesViewController(pageEnvironment: OpenMDictPageEnvironment())
         vc.delegate = self
         vc.cellDelegate = self
         return vc
     }()
 
     private lazy var articleVC: ArticleViewController = {
-        let vc = ArticleViewController()
+        let vc = ArticleViewController(pageEnvironment: OpenMDictPageEnvironment())
         vc.delegate = self
         return vc
     }()

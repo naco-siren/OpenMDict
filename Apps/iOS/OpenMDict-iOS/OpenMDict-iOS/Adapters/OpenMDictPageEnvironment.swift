@@ -2,19 +2,34 @@
 //  OpenMDictPageEnvironment.swift
 //  OpenMDict-iOS
 //
-//  What PadReaderUI's content loader takes from OpenMDict, for the article
-//  cells that load through it: an article's bookmark, lookup count and
-//  dark enhancement, and its HTML from ArticleHTMLRenderer under an
-//  mdict://<dictId>/ base URL.
+//  What PadReaderUI's page cells take from OpenMDict: an article's
+//  bookmark, lookup count and dark enhancement, its HTML from
+//  ArticleHTMLRenderer under an mdict://<dictId>/ base URL, and the page
+//  view of each cell kind.
 //
 
 import PadReaderCore
 import PadReaderUI
 import UIKit
+import WebKit
 
 struct OpenMDictPageEnvironment: PageEnvironment {
 
     var annotations: any PageAnnotations { OpenMDictPageAnnotations() }
+
+    /// One configuration per cell kind, built when the first cell of that
+    /// kind is configured and shared by every cell of that kind.
+    private static let collectionWebViewConfiguration: WKWebViewConfiguration =
+        MDictSchemeHandler.shared.makeConfiguration()
+    private static let pagerWebViewConfiguration: WKWebViewConfiguration =
+        MDictSchemeHandler.shared.makeConfiguration()
+
+    func pageViewConfiguration(for kind: PageCellKind) -> PageView.Configuration {
+        switch kind {
+        case .pageCell: .regularCell(webViewConfig: Self.collectionWebViewConfiguration)
+        case .pagerPageCell: .compactPager(webViewConfig: Self.pagerWebViewConfiguration)
+        }
+    }
 
     func pendingHTML(for page: PageItem, traitCollection: UITraitCollection) -> String {
         ArticleHTMLRenderer.renderPending(word: page.word, traitCollection: traitCollection)

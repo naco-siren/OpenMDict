@@ -2,17 +2,27 @@
 //  PageEnvironment.swift
 //  PadReaderUI
 //
-//  What the content loader takes from the app: what it records about an
-//  entry, the HTML of each state of a page, the address a page is shown
-//  under, and the placeholder over a page whose source is missing. The
-//  environment is passed in with every call and nothing is read from
-//  anywhere else, so screens with different environments can run side by
-//  side.
+//  What page cells and the content loader take from the app: what it
+//  records about an entry, the HTML of each state of a page, the address a
+//  page is shown under, the placeholder over a page whose source is
+//  missing, and the page view each kind of cell builds. A cell receives the
+//  environment in every configure call and reads nothing from anywhere
+//  else, so screens with different environments can run side by side.
 //
 
 #if os(iOS)
 import PadReaderCore
 import UIKit
+
+/// The kind of cell a page view is built for. An app usually gives each
+/// kind its own header and controls.
+public enum PageCellKind: Hashable, Sendable {
+    /// `PageCell`: one page among others in a collection view, in any
+    /// `PageLayoutMode` (columns, grid or list).
+    case pageCell
+    /// `PagerPageCell`: one page at a time, filling a horizontal pager.
+    case pagerPageCell
+}
 
 /// The placeholder over a page whose source is missing or could not be
 /// opened. The page's title is shown above `message`.
@@ -28,10 +38,12 @@ public struct PageStatusOverlay: Equatable, Sendable {
     }
 }
 
-/// What the app records about entries and sources: the bookmark and open
-/// count of a page's entry and the enhance strength of its source, for
-/// whoever shows the page. Answers are read synchronously, so they should
-/// be cheap.
+/// What the app records about entries and sources. Cells read the bookmark
+/// and the open count on every configure and refresh. A cell of a pager
+/// also reads the source's enhance strength when it is configured. A cell
+/// among others in a collection view does not apply the strength; its
+/// owner calls `setDarkModeEnhance(strength:)`, typically as the cell is
+/// displayed. Answers are read synchronously, so they should be cheap.
 @MainActor
 public protocol PageAnnotations {
     /// Whether the entry is bookmarked; sets the header's bookmark button.
@@ -45,11 +57,19 @@ public protocol PageAnnotations {
     func enhanceStrength(forSource sourceID: String) -> EnhanceDarkModeStrength?
 }
 
-/// What the content loader, and whoever shows a page, take from the app.
+/// What page cells and the content loader take from the app. Cells hold
+/// the environment strongly, so an environment that refers to its owner
+/// holds it weakly.
 @MainActor
 public protocol PageEnvironment {
     /// What the app records about the entry a page shows.
     var annotations: any PageAnnotations { get }
+
+    /// The page view a cell of `kind` builds. A cell asks once, on its
+    /// first configure, and keeps that page view for its lifetime. Cells
+    /// of one kind can share one web view configuration: build it once and
+    /// return it from every call.
+    func pageViewConfiguration(for kind: PageCellKind) -> PageView.Configuration
 
     /// The document shown while the page waits for its source, and under a
     /// status overlay. `traitCollection` is that of the view showing the

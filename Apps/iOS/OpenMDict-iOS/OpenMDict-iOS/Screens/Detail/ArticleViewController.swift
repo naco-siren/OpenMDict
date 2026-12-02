@@ -237,7 +237,7 @@ class ArticleViewController: UIViewController {
         let cellReg = UICollectionView.CellRegistration<CompactArticleCell, String> { [weak self] cell, _, articleId in
             guard let self, let article = self.articlesById[articleId] else { return }
 
-            cell.configure(with: article)
+            cell.configure(article, environment: self.pageEnvironment)
             cell.setZoomLevel(self.currentZoomLevel)
 
             // ── Wire pageView callbacks ──
@@ -245,36 +245,36 @@ class ArticleViewController: UIViewController {
             // immutable fields (dictId/word) stay fresh; the close handler
             // resolves the *current* article by the cell's live index so it
             // matches even after a pending → loaded contentState change.
-            cell.pageView.onEntryLinkTapped = { [weak self] word, fragment in
+            cell.pageView?.onEntryLinkTapped = { [weak self] word, fragment in
                 guard let self else { return }
                 self.delegate?.articleViewController(self, didTapEntryLink: word, fragment: fragment, inDict: article.dictId)
             }
-            cell.pageView.onSoundLinkTapped = { url in
+            cell.pageView?.onSoundLinkTapped = { url in
                 AudioService.shared.play(url: url, dictId: article.dictId)
             }
-            cell.pageView.onJumpSearch = { [weak self] text in
+            cell.pageView?.onJumpSearch = { [weak self] text in
                 guard let self else { return }
                 self.delegate?.articleViewController(self, didRequestJumpSearch: text, inDict: article.dictId)
             }
-            cell.pageView.onEnhanceDarkModeStrengthChanged = { newStrength in
+            cell.pageView?.onEnhanceDarkModeStrengthChanged = { newStrength in
                 DictMetadataService.shared.updateEnhanceDarkModeStrength(dictId: article.dictId, strength: newStrength)
             }
-            cell.pageView.onBookmarkTapped = { [weak self, weak cell] isCurrentlyBookmarked in
+            cell.pageView?.onBookmarkTapped = { [weak self, weak cell] isCurrentlyBookmarked in
                 guard let self else { return }
                 if isCurrentlyBookmarked {
                     self.confirmRemoveBookmark(word: article.word, dictId: article.dictId, dictName: article.dictName)
                 } else {
-                    cell?.pageView.setBookmarked(true)
+                    cell?.pageView?.setBookmarked(true)
                     let created = BookmarkService.shared.toggleBookmark(word: article.word, dictId: article.dictId)
                     if created {
                         BookmarkCountService.shared.incrementAll(dictId: article.dictId)
                     }
                 }
             }
-            cell.pageView.onFindTapped = { [weak self, weak cell] in
+            cell.pageView?.onFindTapped = { [weak self, weak cell] in
                 self?.dismissAllFindsExcept(cell)
             }
-            cell.pageView.onCloseTapped = { [weak self, weak cell] in
+            cell.pageView?.onCloseTapped = { [weak self, weak cell] in
                 guard let self, let cell,
                       let idx = self.collectionView.indexPath(for: cell)?.item,
                       idx < self.articles.count else { return }
@@ -351,11 +351,11 @@ class ArticleViewController: UIViewController {
         guard let anchor, !anchor.isEmpty else { return }
         let indexPath = IndexPath(item: 0, section: 0)
         if let cell = collectionView.cellForItem(at: indexPath) as? CompactArticleCell {
-            cell.scrollToAnchor(anchor)
+            cell.scroll(toAnchor: anchor)
         } else {
             DispatchQueue.main.async { [weak self] in
                 guard let cell = self?.collectionView.cellForItem(at: indexPath) as? CompactArticleCell else { return }
-                cell.scrollToAnchor(anchor)
+                cell.scroll(toAnchor: anchor)
             }
         }
     }
@@ -431,7 +431,7 @@ class ArticleViewController: UIViewController {
 
     private func lookupCountsDidChange() {
         for cell in collectionView.visibleCells {
-            (cell as? CompactArticleCell)?.refreshLookupCount()
+            (cell as? CompactArticleCell)?.refreshOpenCount()
         }
     }
 
@@ -452,7 +452,7 @@ class ArticleViewController: UIViewController {
                   let indexPath = collectionView.indexPath(for: cell),
                   let id = dataSource.itemIdentifier(for: indexPath),
                   let article = articlesById[id] else { continue }
-            articleCell.setDarkModeEnhance(strength: ArticlesViewController.enhanceStrength(for: article.dictId))
+            articleCell.setDarkModeEnhance(strength: pageEnvironment.annotations.enhanceStrength(forSource: article.dictId))
         }
     }
 
@@ -460,7 +460,7 @@ class ArticleViewController: UIViewController {
     /// Called when the Settings toggle changes.
     func refreshEnhanceDarkModeVisibility() {
         for cell in collectionView.visibleCells {
-            (cell as? CompactArticleCell)?.pageView.updateEnhanceDarkModeButtonVisibility()
+            (cell as? CompactArticleCell)?.pageView?.updateEnhanceDarkModeButtonVisibility()
         }
     }
 
@@ -486,6 +486,17 @@ class ArticleViewController: UIViewController {
             cell.presentFind()
         }
     }
+
+    // MARK: - Page Environment
+
+    private let pageEnvironment: any PageEnvironment
+
+    init(pageEnvironment: any PageEnvironment) {
+        self.pageEnvironment = pageEnvironment
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
 }
 
 // MARK: - UICollectionViewDelegate
@@ -498,7 +509,7 @@ extension ArticleViewController: UICollectionViewDelegate {
         guard let articleCell = cell as? CompactArticleCell,
               let id = dataSource.itemIdentifier(for: indexPath),
               let article = articlesById[id] else { return }
-        articleCell.setDarkModeEnhance(strength: ArticlesViewController.enhanceStrength(for: article.dictId))
+        articleCell.setDarkModeEnhance(strength: pageEnvironment.annotations.enhanceStrength(forSource: article.dictId))
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {

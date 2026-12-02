@@ -222,25 +222,34 @@ class ArticlesViewController: UIViewController {
         debugLog("📐 [\(instanceID)] ArticlesVC.setupCollectionView - contentInsetAdjustmentBehavior: \(collectionView.contentInsetAdjustmentBehavior.rawValue)")
         
         // Cell registration
+        let environment = pageEnvironment
         let cellReg = UICollectionView.CellRegistration<ArticleCell, ArticleDisplayItem> { [weak self] cell, indexPath, article in
-            cell.delegate = self?.cellDelegate
-            cell.configure(with: article, layoutMode: self?.layoutMode ?? .columns)
+            cell.configure(article, layoutMode: self?.layoutMode ?? .columns, environment: environment)
             cell.setZoomLevel(self?.zoomLevel ?? ZoomLevel.defaultLevel)
 
             // Wire pageView callbacks
-            cell.pageView.onCloseTapped = { [weak self] in
+            // Entry links go to the cell delegate with the article's
+            // dictionary; sounds play from that dictionary.
+            cell.pageView?.onEntryLinkTapped = { [weak self, weak cell] word, fragment in
+                guard let self, let cell else { return }
+                self.cellDelegate?.articleCell(cell, didTapEntryLink: word, fragment: fragment, inDict: article.dictId)
+            }
+            cell.pageView?.onSoundLinkTapped = { url in
+                AudioService.shared.play(url: url, dictId: article.dictId)
+            }
+            cell.pageView?.onCloseTapped = { [weak self] in
                 guard let self = self else { return }
                 self.delegate?.articlesViewController(self, didCloseArticle: article)
             }
-            cell.pageView.onNewWindowTapped = { [weak self] in
+            cell.pageView?.onNewWindowTapped = { [weak self] in
                 guard let self else { return }
                 self.delegate?.articlesViewController(self, didRequestNewWindow: article)
             }
-            cell.pageView.onBookmarkTapped = { [weak self, weak cell] isCurrentlyBookmarked in
+            cell.pageView?.onBookmarkTapped = { [weak self, weak cell] isCurrentlyBookmarked in
                 if isCurrentlyBookmarked {
                     self?.confirmRemoveBookmark(word: article.word, dictId: article.dictId, dictName: article.dictName)
                 } else {
-                    cell?.pageView.setBookmarked(true)
+                    cell?.pageView?.setBookmarked(true)
                     let created = BookmarkService.shared.toggleBookmark(
                         word: article.word, dictId: article.dictId
                     )
@@ -249,10 +258,10 @@ class ArticlesViewController: UIViewController {
                     }
                 }
             }
-            cell.pageView.onFindTapped = { [weak self] in
+            cell.pageView?.onFindTapped = { [weak self] in
                 self?.dismissAllFindsExcept(cell)
             }
-            cell.pageView.onDragItemRequested = { [weak self] in
+            cell.pageView?.onDragItemRequested = { [weak self] in
                 let activity = article.userActivity
                 if let sessionId = self?.view.window?.windowScene?.session.persistentIdentifier {
                     activity.userInfo?["sourceSessionId"] = sessionId
@@ -262,12 +271,11 @@ class ArticlesViewController: UIViewController {
                 dragItem.localObject = article
                 return dragItem
             }
-            cell.pageView.onJumpSearch = { [weak self] text in
+            cell.pageView?.onJumpSearch = { [weak self] text in
                 guard let self else { return }
                 self.delegate?.articlesViewController(self, didRequestJumpSearch: text, inDict: article.dictId)
             }
-            cell.pageView.setGridLayout(self?.layoutMode == .grid)
-            cell.pageView.onEnhanceDarkModeStrengthChanged = { newStrength in
+            cell.pageView?.onEnhanceDarkModeStrengthChanged = { newStrength in
                 DictMetadataService.shared.updateEnhanceDarkModeStrength(dictId: article.dictId, strength: newStrength)
             }
         }
@@ -418,11 +426,11 @@ class ArticlesViewController: UIViewController {
         guard let anchor, !anchor.isEmpty else { return }
         let indexPath = IndexPath(item: 0, section: 0)
         if let cell = collectionView.cellForItem(at: indexPath) as? ArticleCell {
-            cell.scrollToAnchor(anchor)
+            cell.scroll(toAnchor: anchor)
         } else {
             DispatchQueue.main.async { [weak self] in
                 guard let cell = self?.collectionView.cellForItem(at: indexPath) as? ArticleCell else { return }
-                cell.scrollToAnchor(anchor)
+                cell.scroll(toAnchor: anchor)
             }
         }
     }
@@ -445,13 +453,8 @@ class ArticlesViewController: UIViewController {
             guard let articleCell = cell as? ArticleCell,
                   let indexPath = collectionView.indexPath(for: cell),
                   let article = dataSource.itemIdentifier(for: indexPath) else { continue }
-            articleCell.setDarkModeEnhance(strength: Self.enhanceStrength(for: article.dictId))
+            articleCell.setDarkModeEnhance(strength: pageEnvironment.annotations.enhanceStrength(forSource: article.dictId))
         }
-    }
-
-    /// Read per-dict enhance strength from CoreData.  Returns `nil` when off.
-    static func enhanceStrength(for dictId: String) -> EnhanceDarkModeStrength? {
-        OpenMDictPageAnnotations().enhanceStrength(forSource: dictId)
     }
 
     /// Re-evaluate visibility of the enhance dark mode button on all visible cells.
@@ -459,7 +462,7 @@ class ArticlesViewController: UIViewController {
     func refreshEnhanceDarkModeVisibility() {
         for cell in collectionView.visibleCells {
             guard let articleCell = cell as? ArticleCell else { continue }
-            articleCell.pageView.updateEnhanceDarkModeButtonVisibility()
+            articleCell.pageView?.updateEnhanceDarkModeButtonVisibility()
         }
     }
 
@@ -639,7 +642,7 @@ class ArticlesViewController: UIViewController {
         // Directly update lookup count label on visible cells (same pattern as bookmarks).
         for cell in collectionView.visibleCells {
             if let articleCell = cell as? ArticleCell {
-                articleCell.refreshLookupCount()
+                articleCell.refreshOpenCount()
             }
         }
     }
@@ -666,6 +669,17 @@ class ArticlesViewController: UIViewController {
             }
         }
     }
+
+    // MARK: - Page Environment
+
+    private let pageEnvironment: any PageEnvironment
+
+    init(pageEnvironment: any PageEnvironment) {
+        self.pageEnvironment = pageEnvironment
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
 }
 
 // MARK: - UICollectionViewDelegate
@@ -677,7 +691,7 @@ extension ArticlesViewController: UICollectionViewDelegate {
 
         // Apply per-dict dark mode enhancement to cells scrolling into view.
         if let article = dataSource.itemIdentifier(for: indexPath) {
-            articleCell.setDarkModeEnhance(strength: Self.enhanceStrength(for: article.dictId))
+            articleCell.setDarkModeEnhance(strength: pageEnvironment.annotations.enhanceStrength(forSource: article.dictId))
         }
 
         // Apply pending JS highlight keyword to cells scrolling into view.
@@ -760,7 +774,7 @@ extension ArticlesViewController: UICollectionViewDelegate {
             }
         })
         if layoutMode != .grid, traitCollection.userInterfaceStyle == .dark, UserDefaults.shared.showEnhanceDarkMode {
-            let current = Self.enhanceStrength(for: article.dictId)
+            let current = pageEnvironment.annotations.enhanceStrength(forSource: article.dictId)
             let isOn = current != nil
             let enhanceIcon = isOn ? "moon.stars.fill" : "moon.stars"
             // Context menu: simple toggle between off ↔ default tier.
@@ -813,7 +827,7 @@ extension ArticlesViewController: UICollectionViewDelegate {
             // Normal case: reload visible cells
             for cell in self.collectionView.visibleCells {
                 if let articleCell = cell as? ArticleCell {
-                    articleCell.forceReloadWebView()
+                    articleCell.reloadPage()
                 }
             }
         }

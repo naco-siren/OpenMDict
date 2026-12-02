@@ -1,12 +1,13 @@
 #if os(iOS)
 import Foundation
 import UIKit
+import WebKit
 import PadReaderCore
 @testable import PadReaderUI
 
-// The fake domain's page environment: the archive's documents and
-// placeholders, and what it records about papers. Both note every request,
-// so tests see what a page read and rendered.
+// The fake domain's page environment: the archive's page views, documents
+// and placeholders, and what it records about papers. Both note every
+// request, so tests see what a page read, built and rendered.
 
 extension FakeReferenceDomain {
 
@@ -61,8 +62,9 @@ final class FakePageAnnotations: PageAnnotations {
     }
 }
 
-/// The archive's page environment, noting every document it renders and
-/// every address and placeholder it is asked for, by page id.
+/// The archive's page environment, noting every page view it is asked for,
+/// by cell kind, and every document it renders and every address and
+/// placeholder it is asked for, by page id.
 @MainActor
 final class FakePageEnvironment: PageEnvironment {
 
@@ -73,7 +75,12 @@ final class FakePageEnvironment: PageEnvironment {
     }
 
     let fakeAnnotations = FakePageAnnotations()
+    /// One web view configuration per cell kind, shared by every cell of
+    /// that kind.
+    let collectionWebViewConfiguration = WKWebViewConfiguration()
+    let pagerWebViewConfiguration = WKWebViewConfiguration()
 
+    private(set) var configurationRequests: [PageCellKind] = []
     private(set) var renders: [Render] = []
     private(set) var baseURLRequests: [String] = []
     private(set) var statusRequests: [String] = []
@@ -85,6 +92,28 @@ final class FakePageEnvironment: PageEnvironment {
     }
 
     var annotations: any PageAnnotations { fakeAnnotations }
+
+    /// A page among others gets the new-window button; a pager page does
+    /// not.
+    func pageViewConfiguration(for kind: PageCellKind) -> PageView.Configuration {
+        configurationRequests.append(kind)
+        switch kind {
+        case .pageCell:
+            return FakeReferenceDomain.pageViewConfiguration(
+                features: [.pendingOverlay, .bookmark, .openCount, .findInPage, .enhanceDarkMode,
+                           .newWindowButton, .closeButton],
+                routing: FakeArchiveRouting(),
+                webViewConfiguration: collectionWebViewConfiguration
+            )
+        case .pagerPageCell:
+            return FakeReferenceDomain.pageViewConfiguration(
+                features: [.pendingOverlay, .bookmark, .openCount, .findInPage, .enhanceDarkMode,
+                           .closeButton],
+                routing: FakeArchiveRouting(),
+                webViewConfiguration: pagerWebViewConfiguration
+            )
+        }
+    }
 
     func pendingHTML(for page: PageItem, traitCollection: UITraitCollection) -> String {
         renders.append(.pending(id: page.id, style: traitCollection.userInterfaceStyle))
