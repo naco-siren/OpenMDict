@@ -7,7 +7,7 @@ import PadReaderCore
 @testable import PadReaderUI
 
 /// Pins the collection cell: it builds its page view once, from the
-/// environment's `.pageCell` configuration, sets the header and the
+/// environment's `.grid` configuration, sets the header and the
 /// open-count row from the annotations, loads content only when the page
 /// or its content changes, turns the grid's preview behaviours on and off,
 /// and does nothing before its first configure.
@@ -69,7 +69,7 @@ struct PageCellTests {
         let environment = FakePageEnvironment()
         cell.configure(makePage(), layoutMode: .columns, environment: environment)
 
-        #expect(environment.configurationRequests == [.pageCell])
+        #expect(environment.configurationRequests == [.grid])
         let pageView = try #require(cell.pageView)
         #expect(pageView.superview === cell.contentView)
         cell.layoutIfNeeded()
@@ -87,7 +87,7 @@ struct PageCellTests {
         cell.configure(makePage(Self.otherPaper), layoutMode: .columns, environment: environment)
 
         #expect(cell.pageView === first)
-        #expect(environment.configurationRequests == [.pageCell])
+        #expect(environment.configurationRequests == [.grid])
     }
 
     // MARK: - Header

@@ -1,4 +1,5 @@
 #if os(iOS)
+import Combine
 import Foundation
 import UIKit
 import WebKit
@@ -24,7 +25,9 @@ extension FakeReferenceDomain {
     }
 }
 
-/// The archive's records about papers, noting every read.
+/// The archive's records about papers, noting every read and every write.
+/// Writes do not emit: a test sends on the subjects itself, so it decides
+/// when refreshes run.
 @MainActor
 final class FakePageAnnotations: PageAnnotations {
 
@@ -34,6 +37,12 @@ final class FakePageAnnotations: PageAnnotations {
         case enhance(String)
     }
 
+    enum Write: Equatable {
+        case toggleBookmark(EntryReference)
+        case didBookmark(EntryReference)
+        case setEnhance(String, EnhanceDarkModeStrength?)
+    }
+
     var bookmarked: Set<EntryReference> = []
     /// The archive keeps no open counter, so every count is nil and the row
     /// hidden unless a test sets one.
@@ -41,9 +50,18 @@ final class FakePageAnnotations: PageAnnotations {
     var strengths: [String: EnhanceDarkModeStrength] = [:]
 
     private(set) var reads: [Read] = []
+    private(set) var writes: [Write] = []
+
+    let bookmarkSubject = PassthroughSubject<Void, Never>()
+    let openCountSubject = PassthroughSubject<Void, Never>()
+    let enhanceSubject = PassthroughSubject<Void, Never>()
 
     func resetReads() {
         reads = []
+    }
+
+    func resetWrites() {
+        writes = []
     }
 
     func isBookmarked(_ entry: EntryReference) -> Bool {
@@ -60,11 +78,34 @@ final class FakePageAnnotations: PageAnnotations {
         reads.append(.enhance(sourceID))
         return strengths[sourceID]
     }
+
+    func toggleBookmark(_ entry: EntryReference) -> Bool {
+        writes.append(.toggleBookmark(entry))
+        if bookmarked.insert(entry).inserted {
+            return true
+        }
+        bookmarked.remove(entry)
+        return false
+    }
+
+    func didBookmark(_ entry: EntryReference) {
+        writes.append(.didBookmark(entry))
+    }
+
+    func setEnhanceStrength(_ strength: EnhanceDarkModeStrength?, forSource sourceID: String) {
+        writes.append(.setEnhance(sourceID, strength))
+        strengths[sourceID] = strength
+    }
+
+    var bookmarkChanges: AnyPublisher<Void, Never> { bookmarkSubject.eraseToAnyPublisher() }
+    var openCountChanges: AnyPublisher<Void, Never> { openCountSubject.eraseToAnyPublisher() }
+    var enhanceStrengthChanges: AnyPublisher<Void, Never> { enhanceSubject.eraseToAnyPublisher() }
 }
 
-/// The archive's page environment, noting every page view it is asked for,
-/// by cell kind, and every document it renders and every address and
-/// placeholder it is asked for, by page id.
+/// The archive's page environment, noting every page view and zoom step it
+/// is asked for, by collection kind, and every document it renders and
+/// every address, placeholder and drag activity it is asked for, by page
+/// id.
 @MainActor
 final class FakePageEnvironment: PageEnvironment {
 
@@ -75,37 +116,49 @@ final class FakePageEnvironment: PageEnvironment {
     }
 
     let fakeAnnotations = FakePageAnnotations()
-    /// One web view configuration per cell kind, shared by every cell of
-    /// that kind.
+    /// One web view configuration per collection kind, shared by every cell
+    /// of that kind.
     let collectionWebViewConfiguration = WKWebViewConfiguration()
     let pagerWebViewConfiguration = WKWebViewConfiguration()
 
-    private(set) var configurationRequests: [PageCellKind] = []
+    struct ActivityRequest: Equatable {
+        let pageID: String
+        let sessionID: String?
+    }
+
+    var supportsMultipleWindows = true
+    var initialZoomLevels: [PageCollectionKind: Int] = [:]
+
+    private(set) var configurationRequests: [PageCollectionKind] = []
     private(set) var renders: [Render] = []
     private(set) var baseURLRequests: [String] = []
     private(set) var statusRequests: [String] = []
+    private(set) var zoomRequests: [PageCollectionKind] = []
+    private(set) var activityRequests: [ActivityRequest] = []
 
     func resetRecords() {
         renders = []
         baseURLRequests = []
         statusRequests = []
+        zoomRequests = []
+        activityRequests = []
     }
 
     var annotations: any PageAnnotations { fakeAnnotations }
 
-    /// A page among others gets the new-window button; a pager page does
-    /// not.
-    func pageViewConfiguration(for kind: PageCellKind) -> PageView.Configuration {
+    /// By collection kind: a page among others gets the new-window button;
+    /// a pager page does not.
+    func pageViewConfiguration(for kind: PageCollectionKind) -> PageView.Configuration {
         configurationRequests.append(kind)
         switch kind {
-        case .pageCell:
+        case .grid:
             return FakeReferenceDomain.pageViewConfiguration(
                 features: [.pendingOverlay, .bookmark, .openCount, .findInPage, .enhanceDarkMode,
                            .newWindowButton, .closeButton],
                 routing: FakeArchiveRouting(),
                 webViewConfiguration: collectionWebViewConfiguration
             )
-        case .pagerPageCell:
+        case .pager:
             return FakeReferenceDomain.pageViewConfiguration(
                 features: [.pendingOverlay, .bookmark, .openCount, .findInPage, .enhanceDarkMode,
                            .closeButton],
@@ -145,6 +198,25 @@ final class FakePageEnvironment: PageEnvironment {
                                      message: "\(page.sourceTitle) could not be opened")
         }
         return PageStatusOverlay(symbol: "archivebox", message: "\(page.sourceTitle) is not on the shelf")
+    }
+
+    /// An activity naming the box and the paper, and the desk it was
+    /// dragged from when there is one.
+    func activity(for page: PageItem, draggedFromSession sessionID: String?) -> NSUserActivity {
+        activityRequests.append(ActivityRequest(pageID: page.id, sessionID: sessionID))
+        let activity = NSUserActivity(activityType: "archive.paper.open")
+        var userInfo: [AnyHashable: Any] = ["box": page.entry.sourceID, "path": page.entry.key]
+        if let sessionID {
+            userInfo["desk"] = sessionID
+        }
+        activity.userInfo = userInfo
+        return activity
+    }
+
+    /// The level a test set for `kind`, else the default step.
+    func initialZoomLevel(for kind: PageCollectionKind) -> Int {
+        zoomRequests.append(kind)
+        return initialZoomLevels[kind] ?? ZoomLevel.defaultLevel
     }
 }
 #endif

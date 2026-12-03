@@ -39,7 +39,7 @@ public final class PagerPageCell: UICollectionViewCell {
         if let existing = self.pageView {
             pageView = existing
         } else {
-            pageView = .filling(contentView, configuration: environment.pageViewConfiguration(for: .pagerPageCell))
+            pageView = .filling(contentView, configuration: environment.pageViewConfiguration(for: .pager))
             self.pageView = pageView
         }
         let pageChanged = currentPage?.id != page.id

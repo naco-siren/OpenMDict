@@ -2,13 +2,17 @@
 //  OpenMDictPageEnvironment.swift
 //  OpenMDict-iOS
 //
-//  What PadReaderUI's page cells take from OpenMDict: an article's
-//  bookmark, lookup count and dark enhancement, its HTML from
-//  ArticleHTMLRenderer under an mdict://<dictId>/ base URL, and the page
-//  view of each cell kind.
+//  What PadReaderUI's page grid, pager and their cells take from OpenMDict:
+//  an article's bookmark, lookup count and dark enhancement and the changes
+//  the user makes to them, its HTML from ArticleHTMLRenderer under an
+//  mdict://<dictId>/ base URL, the page view of each collection, the
+//  Handoff activity a dragged article carries, the persisted zoom, and
+//  whether the app shows more than one window.
 //
 
+import Combine
 import PadReaderCore
+import PadReaderData
 import PadReaderUI
 import UIKit
 import WebKit
@@ -17,17 +21,17 @@ struct OpenMDictPageEnvironment: PageEnvironment {
 
     var annotations: any PageAnnotations { OpenMDictPageAnnotations() }
 
-    /// One configuration per cell kind, built when the first cell of that
-    /// kind is configured and shared by every cell of that kind.
+    /// One configuration per collection, built when the first cell of that
+    /// collection is configured and shared by every cell of it.
     private static let collectionWebViewConfiguration: WKWebViewConfiguration =
         MDictSchemeHandler.shared.makeConfiguration()
     private static let pagerWebViewConfiguration: WKWebViewConfiguration =
         MDictSchemeHandler.shared.makeConfiguration()
 
-    func pageViewConfiguration(for kind: PageCellKind) -> PageView.Configuration {
+    func pageViewConfiguration(for kind: PageCollectionKind) -> PageView.Configuration {
         switch kind {
-        case .pageCell: .regularCell(webViewConfig: Self.collectionWebViewConfiguration)
-        case .pagerPageCell: .compactPager(webViewConfig: Self.pagerWebViewConfiguration)
+        case .grid: .regularCell(webViewConfig: Self.collectionWebViewConfiguration)
+        case .pager: .compactPager(webViewConfig: Self.pagerWebViewConfiguration)
         }
     }
 
@@ -62,11 +66,33 @@ struct OpenMDictPageEnvironment: PageEnvironment {
         let status = ArticleStatusPlaceholder(page)
         return PageStatusOverlay(symbol: status.symbol, message: status.message)
     }
+
+    /// The article's Handoff and Spotlight activity, which a new window
+    /// opens. The dragging window's session goes under "sourceSessionId",
+    /// which SceneDelegate passes on so that window closes the article.
+    func activity(for page: PageItem, draggedFromSession sessionID: String?) -> NSUserActivity {
+        let activity = page.userActivity
+        if let sessionID {
+            activity.userInfo?["sourceSessionId"] = sessionID
+        }
+        return activity
+    }
+
+    /// The persisted zoom of the matching layout: the pager is the compact
+    /// layout's, the grid the regular one's.
+    func initialZoomLevel(for kind: PageCollectionKind) -> Int {
+        switch kind {
+        case .grid: UserDefaults.shared.initialZoomLevel(compact: false)
+        case .pager: UserDefaults.shared.initialZoomLevel(compact: true)
+        }
+    }
+
+    var supportsMultipleWindows: Bool { UIApplication.shared.supportsMultipleScenes }
 }
 
-/// Bookmarks, lookup counts and per-dictionary dark enhancement. Calls only
-/// the app's own wrappers on the stores, so this file needs no
-/// `import PadReaderData`; a PadReaderData member would need that import.
+/// Bookmarks and their trophy counts, lookup counts and per-dictionary dark
+/// enhancement, through the app's services. The change publishers are the
+/// stores' `revision`, a PadReaderData member, hence that import.
 struct OpenMDictPageAnnotations: PageAnnotations {
 
     func isBookmarked(_ entry: EntryReference) -> Bool {
@@ -86,5 +112,33 @@ struct OpenMDictPageAnnotations: PageAnnotations {
         guard let meta = DictMetadataService.shared.find(dictId: sourceID),
               meta.enhanceDarkMode else { return nil }
         return EnhanceDarkModeStrength(rawValue: meta.enhanceDarkModeStrength) ?? .standard
+    }
+
+    @discardableResult
+    func toggleBookmark(_ entry: EntryReference) -> Bool {
+        BookmarkService.shared.toggleBookmark(word: entry.key, dictId: entry.sourceID)
+    }
+
+    /// Bumps the trophy counters of the dictionary and of every group
+    /// holding it.
+    func didBookmark(_ entry: EntryReference) {
+        BookmarkCountService.shared.incrementAll(dictId: entry.sourceID)
+    }
+
+    func setEnhanceStrength(_ strength: EnhanceDarkModeStrength?, forSource sourceID: String) {
+        DictMetadataService.shared.updateEnhanceDarkModeStrength(dictId: sourceID, strength: strength)
+    }
+
+    /// `revision` publishes its value on subscription, which is not a change.
+    var bookmarkChanges: AnyPublisher<Void, Never> {
+        BookmarkService.shared.$revision.dropFirst().map { _ in }.eraseToAnyPublisher()
+    }
+
+    var openCountChanges: AnyPublisher<Void, Never> {
+        LookupHistoryService.shared.$revision.dropFirst().map { _ in }.eraseToAnyPublisher()
+    }
+
+    var enhanceStrengthChanges: AnyPublisher<Void, Never> {
+        DictMetadataService.shared.$revision.dropFirst().map { _ in }.eraseToAnyPublisher()
     }
 }

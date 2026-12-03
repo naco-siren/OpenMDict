@@ -7,7 +7,7 @@ import PadReaderCore
 @testable import PadReaderUI
 
 /// Pins the pager cell: it builds its page view once, from the
-/// environment's `.pagerPageCell` configuration, applies its source's
+/// environment's `.pager` configuration, applies its source's
 /// enhance strength when configured, sets the header and the open-count row
 /// from the annotations, loads content only when the page or its content
 /// changes, and does nothing before its first configure.
@@ -63,7 +63,7 @@ struct PagerPageCellTests {
         let environment = FakePageEnvironment()
         cell.configure(makePage(), environment: environment)
 
-        #expect(environment.configurationRequests == [.pagerPageCell])
+        #expect(environment.configurationRequests == [.pager])
         let pageView = try #require(cell.pageView)
         #expect(pageView.superview === cell.contentView)
         cell.layoutIfNeeded()
@@ -81,7 +81,7 @@ struct PagerPageCellTests {
         cell.configure(makePage(Self.otherPaper), environment: environment)
 
         #expect(cell.pageView === first)
-        #expect(environment.configurationRequests == [.pagerPageCell])
+        #expect(environment.configurationRequests == [.pager])
     }
 
     // MARK: - Enhance

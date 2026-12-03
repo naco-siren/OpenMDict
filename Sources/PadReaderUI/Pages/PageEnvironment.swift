@@ -2,26 +2,31 @@
 //  PageEnvironment.swift
 //  PadReaderUI
 //
-//  What page cells and the content loader take from the app: what it
-//  records about an entry, the HTML of each state of a page, the address a
-//  page is shown under, the placeholder over a page whose source is
-//  missing, and the page view each kind of cell builds. A cell receives the
-//  environment in every configure call and reads nothing from anywhere
-//  else, so screens with different environments can run side by side.
+//  What the page grid, the pager, their cells and the content loader take
+//  from the app: what it records about an entry and the changes the user
+//  makes to it, the HTML of each state of a page, the address a page is
+//  shown under, the placeholder over a page whose source is missing, the
+//  page view each kind of collection builds, the activity a dragged page
+//  carries, the zoom step pages start at, and whether the app shows more
+//  than one window. A grid or pager receives the environment when it is
+//  created and hands it to its cells in every configure call; nothing is
+//  read from anywhere else, so screens with different environments can run
+//  side by side.
 //
 
 #if os(iOS)
+import Combine
 import PadReaderCore
 import UIKit
 
-/// The kind of cell a page view is built for. An app usually gives each
-/// kind its own header and controls.
-public enum PageCellKind: Hashable, Sendable {
-    /// `PageCell`: one page among others in a collection view, in any
+/// Which collection a page view is built for. An app usually gives each
+/// its own header and controls.
+public enum PageCollectionKind: Hashable, Sendable {
+    /// Pages shown among others in a collection view, in any
     /// `PageLayoutMode` (columns, grid or list).
-    case pageCell
-    /// `PagerPageCell`: one page at a time, filling a horizontal pager.
-    case pagerPageCell
+    case grid
+    /// Pages shown one at a time in a horizontal pager.
+    case pager
 }
 
 /// The placeholder over a page whose source is missing or could not be
@@ -38,12 +43,16 @@ public struct PageStatusOverlay: Equatable, Sendable {
     }
 }
 
-/// What the app records about entries and sources. Cells read the bookmark
-/// and the open count on every configure and refresh. A cell of a pager
-/// also reads the source's enhance strength when it is configured. A cell
-/// among others in a collection view does not apply the strength; its
-/// owner calls `setDarkModeEnhance(strength:)`, typically as the cell is
-/// displayed. Answers are read synchronously, so they should be cheap.
+/// What the app records about entries and sources, and the changes the
+/// user makes to it from a page. The bookmark is read when a page is
+/// configured, when its context menu opens, and again after
+/// `bookmarkChanges` emits; the open count when a page is configured and
+/// after `openCountChanges` emits. The source's enhance strength is read
+/// when a page is configured or displayed, after `enhanceStrengthChanges`
+/// emits, and when a page's context menu opens. Answers are read
+/// synchronously, so they should be cheap. The publishers report every
+/// change, whoever makes it; a grid or pager subscribes when its view
+/// loads and receives on the main queue, so visible pages stay current.
 @MainActor
 public protocol PageAnnotations {
     /// Whether the entry is bookmarked; sets the header's bookmark button.
@@ -55,21 +64,42 @@ public protocol PageAnnotations {
     /// How strongly the source's pages are recoloured in dark appearance;
     /// nil when they are not.
     func enhanceStrength(forSource sourceID: String) -> EnhanceDarkModeStrength?
+
+    /// Adds a bookmark on `entry`, or removes the one it has. Returns true
+    /// when it adds one.
+    @discardableResult
+    func toggleBookmark(_ entry: EntryReference) -> Bool
+    /// Called after the user adds a bookmark from a page's controls, for an
+    /// app that counts the bookmarks made; it may also be called when the
+    /// store already had one.
+    func didBookmark(_ entry: EntryReference)
+    /// Sets how strongly the source's pages are recoloured in dark
+    /// appearance; nil turns the recolouring off.
+    func setEnhanceStrength(_ strength: EnhanceDarkModeStrength?, forSource sourceID: String)
+
+    /// Emits after each change to the bookmarks, never on subscription.
+    var bookmarkChanges: AnyPublisher<Void, Never> { get }
+    /// Emits after each change that can alter an open count, never on
+    /// subscription.
+    var openCountChanges: AnyPublisher<Void, Never> { get }
+    /// Emits after each change that can alter a source's enhance strength,
+    /// never on subscription.
+    var enhanceStrengthChanges: AnyPublisher<Void, Never> { get }
 }
 
-/// What page cells and the content loader take from the app. Cells hold
-/// the environment strongly, so an environment that refers to its owner
-/// holds it weakly.
+/// What the page grid, the pager, their cells and the content loader take
+/// from the app. They hold the environment strongly, so an environment that
+/// refers to its owner holds it weakly.
 @MainActor
 public protocol PageEnvironment {
     /// What the app records about the entry a page shows.
     var annotations: any PageAnnotations { get }
 
-    /// The page view a cell of `kind` builds. A cell asks once, on its
-    /// first configure, and keeps that page view for its lifetime. Cells
-    /// of one kind can share one web view configuration: build it once and
-    /// return it from every call.
-    func pageViewConfiguration(for kind: PageCellKind) -> PageView.Configuration
+    /// The page view each cell of a `kind` collection builds. A cell asks
+    /// once, on its first configure, and keeps that page view for its
+    /// lifetime. Cells of one kind can share one web view configuration:
+    /// build it once and return it from every call.
+    func pageViewConfiguration(for kind: PageCollectionKind) -> PageView.Configuration
 
     /// The document shown while the page waits for its source, and under a
     /// status overlay. `traitCollection` is that of the view showing the
@@ -92,5 +122,20 @@ public protocol PageEnvironment {
     /// The placeholder for a page whose content is `.unavailable` or
     /// `.loadFailed`.
     func statusOverlay(for page: PageItem) -> PageStatusOverlay
+
+    /// The activity a page dragged out of the grid carries, so another
+    /// window of the app can open it. `sessionID` is the persistent
+    /// identifier of the dragging window's scene session, nil when the grid
+    /// is in no window scene; an app that closes the page in that window
+    /// once another opens it records the id in the activity.
+    func activity(for page: PageItem, draggedFromSession sessionID: String?) -> NSUserActivity
+    /// The zoom step pages in a `kind` collection start at. A grid or pager
+    /// asks at most once, when it first needs the step, and not at all when
+    /// `setZoomLevel(_:)` comes first.
+    func initialZoomLevel(for kind: PageCollectionKind) -> Int
+    /// Whether the app can show more than one window. The grid's context
+    /// menu offers to open a page in a new window only then; it is read
+    /// each time the menu opens.
+    var supportsMultipleWindows: Bool { get }
 }
 #endif

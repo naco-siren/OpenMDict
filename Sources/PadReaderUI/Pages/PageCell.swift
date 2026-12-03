@@ -41,7 +41,7 @@ public final class PageCell: UICollectionViewCell {
         if let existing = self.pageView {
             pageView = existing
         } else {
-            pageView = .filling(contentView, configuration: environment.pageViewConfiguration(for: .pageCell))
+            pageView = .filling(contentView, configuration: environment.pageViewConfiguration(for: .grid))
             self.pageView = pageView
         }
         let pageChanged = currentPage?.id != page.id
