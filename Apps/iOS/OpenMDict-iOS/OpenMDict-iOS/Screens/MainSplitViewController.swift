@@ -48,6 +48,9 @@ class MainSplitViewController: UISplitViewController {
     private lazy var bookmarkListVC = BookmarkListViewController()
     private lazy var lookupHistoryListVC = LookupHistoryListViewController()
 
+    /// Builds the article that a word, bookmark or history tap opens.
+    private let pageProvider = OpenMDictPageProvider()
+
     /// Compact layout: UITabBarController shown when the split view collapses.
     private(set) lazy var compactTabBarController = CompactTabBarController(flows: flows)
 
@@ -870,18 +873,9 @@ class MainSplitViewController: UISplitViewController {
             return
         }
 
-        let dict = DictionaryService.shared.dict(id: word.dictId)
-
-        var article = ArticleDisplayItem(
-            word: word.word,
-            dictId: word.dictId,
-            dictName: word.dictName,
-            contentState: .pending
-        )
-
-        if let dict, let entry = dict.lookup(word.word) {
-            article = article.filled(with: entry)
-        }
+        let article = pageProvider.page(
+            for: EntryReference(sourceID: word.dictId, key: word.word),
+            sourceTitle: word.dictName)
 
         showArticle(article, animated: true)
 
@@ -933,16 +927,9 @@ class MainSplitViewController: UISplitViewController {
         bookmarkListVC.onBookmarkSelected = { [weak self] bookmark in
             guard let self else { return }
             guard bookmark.isDictAvailable else { return }  // Dict not on this device
-            let dict = DictionaryService.shared.dict(id: bookmark.dictId)
-            var article = ArticleDisplayItem(
-                word: bookmark.word,
-                dictId: bookmark.dictId,
-                dictName: bookmark.dictName,
-                contentState: .pending
-            )
-            if let dict, let entry = dict.lookup(bookmark.word) {
-                article = article.filled(with: entry)
-            }
+            let article = pageProvider.page(
+                for: EntryReference(sourceID: bookmark.dictId, key: bookmark.word),
+                sourceTitle: bookmark.dictName)
             showArticle(article, animated: true)
 
             // Record lookup so count stays accurate
@@ -971,16 +958,9 @@ class MainSplitViewController: UISplitViewController {
         lookupHistoryListVC.onHistorySelected = { [weak self] historyItem in
             guard let self else { return }
             guard historyItem.isDictAvailable else { return }  // Dict not on this device
-            let dict = DictionaryService.shared.dict(id: historyItem.dictId)
-            var article = ArticleDisplayItem(
-                word: historyItem.word,
-                dictId: historyItem.dictId,
-                dictName: historyItem.dictName,
-                contentState: .pending
-            )
-            if let dict, let entry = dict.lookup(historyItem.word) {
-                article = article.filled(with: entry)
-            }
+            let article = pageProvider.page(
+                for: EntryReference(sourceID: historyItem.dictId, key: historyItem.word),
+                sourceTitle: historyItem.dictName)
             showArticle(article, animated: true)
 
             // Record lookup so history stays accurate

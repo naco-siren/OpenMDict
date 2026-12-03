@@ -149,6 +149,9 @@ class CompactTabBarController: UITabBarController {
 
     private var cancellables = Set<AnyCancellable>()
 
+    /// Builds the article that a word, bookmark or history tap opens.
+    private let pageProvider = OpenMDictPageProvider()
+
     /// Loading modal for long-running operations (import)
     private weak var loadingVC: LoadingViewController?
 
@@ -629,18 +632,9 @@ class CompactTabBarController: UITabBarController {
     // MARK: - Word Selection (Lookup tab)
 
     func handleWordSelected(_ word: WordDisplayItem) {
-        let dict = DictionaryService.shared.dict(id: word.dictId)
-
-        var article = ArticleDisplayItem(
-            word: word.word,
-            dictId: word.dictId,
-            dictName: word.dictName,
-            contentState: .pending
-        )
-
-        if let dict, let entry = dict.lookup(word.word) {
-            article = article.filled(with: entry)
-        }
+        let article = pageProvider.page(
+            for: EntryReference(sourceID: word.dictId, key: word.word),
+            sourceTitle: word.dictName)
 
         // Push detail container if not already on the nav stack
         if lookupDetailContainer.parent == nil
@@ -667,17 +661,9 @@ class CompactTabBarController: UITabBarController {
     // MARK: - Bookmark Selection (Bookmarks tab)
 
     private func handleBookmarkSelected(_ bookmark: BookmarkItem) {
-        let dict = DictionaryService.shared.dict(id: bookmark.dictId)
-        var article = ArticleDisplayItem(
-            word: bookmark.word,
-            dictId: bookmark.dictId,
-            dictName: bookmark.dictName,
-            contentState: .pending
-        )
-
-        if let dict, let entry = dict.lookup(bookmark.word) {
-            article = article.filled(with: entry)
-        }
+        let article = pageProvider.page(
+            for: EntryReference(sourceID: bookmark.dictId, key: bookmark.word),
+            sourceTitle: bookmark.dictName)
 
         // Push a fresh detail container for single-article view
         let detailVC = DetailContainerViewController()
@@ -704,17 +690,9 @@ class CompactTabBarController: UITabBarController {
     // MARK: - History Selection (History tab)
 
     private func handleHistorySelected(_ historyItem: HistoryItem) {
-        let dict = DictionaryService.shared.dict(id: historyItem.dictId)
-        var article = ArticleDisplayItem(
-            word: historyItem.word,
-            dictId: historyItem.dictId,
-            dictName: historyItem.dictName ?? historyItem.dictId,
-            contentState: .pending
-        )
-
-        if let dict, let entry = dict.lookup(historyItem.word) {
-            article = article.filled(with: entry)
-        }
+        let article = pageProvider.page(
+            for: EntryReference(sourceID: historyItem.dictId, key: historyItem.word),
+            sourceTitle: historyItem.dictName ?? historyItem.dictId)
 
         let detailVC = DetailContainerViewController()
         detailVC.onArticlesEmptied = { [weak self] in
