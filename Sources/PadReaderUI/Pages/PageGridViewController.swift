@@ -284,11 +284,7 @@ public final class PageGridViewController: UIViewController {
                     isCurrentlyBookmarked: isCurrentlyBookmarked, page: page, pageView: cell?.pageView,
                     presenter: self, strings: strings, annotations: environment.annotations)
             }
-            // The find callback holds the cell strongly while the cell holds
-            // the callback through its page view, so the cell and its web
-            // view live until reuse clears the callback, even after the grid
-            // is gone.
-            cell.pageView?.onFindTapped = { [weak self] in
+            cell.pageView?.onFindTapped = { [weak self, weak cell] in
                 self?.dismissAllFindsExcept(cell)
             }
             cell.pageView?.onDragItemRequested = { [weak self] in
