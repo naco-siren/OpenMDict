@@ -45,18 +45,12 @@ nonisolated extension PageItem {
     /// (`MDictWordEntry.fallback`), as the Action Extension does.
     var displayWord: String { displayTitle }
 
-    /// This article with `entry`'s content. An entry a fallback found is
-    /// shown under the key it matched, labelled with the word looked up
-    /// (which this article was pending for).
+    /// This article with `entry`'s content, by the framework's rule for an
+    /// answer (`PageItem.filled(with:)`): an entry a fallback found is shown
+    /// under the key it matched, labelled with the word looked up (which this
+    /// article was pending for); a direct hit keeps this article's key.
     func filled(with entry: MDictWordEntry) -> ArticleDisplayItem {
-        let content = ArticleContentState.loaded(html: entry.article.html, css: nil)
-        guard entry.fallback == nil else {
-            return ArticleDisplayItem(word: entry.key, dictId: dictId, dictName: dictName,
-                                      contentState: content, resolvedFrom: word, origin: origin)
-        }
-        var filled = self
-        filled.contentState = content
-        return filled
+        filled(with: OpenMDictPageProvider.result(of: entry, askedFor: self.entry))
     }
 }
 

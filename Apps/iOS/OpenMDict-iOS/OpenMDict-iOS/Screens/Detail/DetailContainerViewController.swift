@@ -98,6 +98,9 @@ class DetailContainerViewController: UIViewController {
 
     /// Per-dictionary watches for pending articles (dictId → watch)
     private var pendingDictSubscriptions: [String: DictWatch] = [:]
+
+    /// Answers the open paths' questions about dictionaries and articles.
+    private let pageProvider: any PageContentProvider = OpenMDictPageProvider()
     
     /// All articles (for state restoration)
     var allArticles: [ArticleDisplayItem] { articles }
@@ -408,7 +411,7 @@ class DetailContainerViewController: UIViewController {
         }
         let action = PendingPageSource.decide(
             source: dict.map { Self.readiness(of: $0.state) },
-            expected: dict == nil && isDictExpected(id: id))
+            expected: dict == nil && pageProvider.isSourceExpected(id))
         debugLog("⏳ [\(instanceID)] Pending on \(id): \(action)")
         guard action != .keepWaiting else { return }
         // Removed before acting, so that a watch armed meanwhile (for example
@@ -438,28 +441,6 @@ class DetailContainerViewController: UIViewController {
             // Nothing loads a failed dictionary again by itself.
             return .failed
         }
-    }
-
-    /// Whether a dictionary the service does not list may still join it: the
-    /// library has not been read yet, or, with iCloud sync on, its files are
-    /// downloading or can still come (its record says they are in iCloud or
-    /// will be uploaded), or its complete folder may be adopted again when its
-    /// record comes back after an iCloud reset. Offline, nothing else arrives.
-    private func isDictExpected(id: String) -> Bool {
-        guard DictionaryService.shared.hasListedDictionaries else { return true }
-        guard SyncModeService.shared.isCloudSyncEnabled,
-              SourcePathRules.isUsableSourceID(id) else { return false }
-        let records = DictMetadataService.shared
-        if records.downloadingDictIds.contains(id) { return true }
-        if let record = records.find(dictId: id) {
-            switch CloudSyncStatus(rawValue: record.cloudSyncStatus) {
-            case .synced?, .pending?, .error?: return true
-            case .tooLarge?, nil: return false
-            }
-        }
-        let stack = CoreDataStack.shared
-        return (stack.isMirroringResetSuspected || stack.lastSuccessfulImportEnd == nil)
-            && DictionaryStorageService.shared.hasCompleteDictionary(id: id)
     }
 
     /// Stops watching dictionaries for pending articles. Called on the
@@ -817,21 +798,17 @@ class DetailContainerViewController: UIViewController {
     // MARK: - Public API (called by MainSplitVC)
 
     func pushArticle(_ article: ArticleDisplayItem, animated: Bool) {
-        let pushed = openPages.push(
-            article,
-            id: { $0.id },
-            phase: { Self.repushPhase(of: $0.contentState) },
-            resetsCurrent: activeChild !== articlesVC)
+        let opened = PageOpening.open(
+            article, in: &openPages, resetsCurrent: activeChild !== articlesVC)
         // The article that ends up in the list: the incoming one, or the
         // one already shown under the same id when that one knows more.
-        let shown = pushed.shown
-        markOpened(id: shown.id)
+        let shown = opened.page
         // A pending article must always have its dictionary watched,
         // or nothing would ever fill it.
-        if pushed.needsResolver {
+        if opened.needsResolver {
             subscribeToDict(id: shown.dictId)
         }
-        logEviction(pushed.evicted)
+        logEviction(opened.evicted)
 
         // Update child
         if activeChild === articlesVC {
@@ -843,25 +820,6 @@ class DetailContainerViewController: UIViewController {
 
         // Donate the activity for Siri Suggestions, Spotlight search, and Handoff.
         self.userActivity = shown.userActivity
-    }
-
-    /// The user asked for the open article `id` again: from now on it counts as
-    /// opened in this session. It is at the front, because the push or move
-    /// that precedes this just put it there and trimmed the list, so the
-    /// replacement evicts nothing and leaves the current index alone.
-    private func markOpened(id: String) {
-        guard let front = articles.first, front.id == id, front.origin == .restored else { return }
-        var opened = front
-        opened.origin = .opened
-        _ = openPages.insertAtFront(opened, id: { $0.id }, resetsCurrent: false)
-    }
-
-    private nonisolated static func repushPhase(of state: ArticleContentState) -> PageRepush.Phase {
-        switch state {
-        case .pending: return .waiting
-        case .loaded: return .shown
-        case .notFound, .unavailable, .loadFailed: return .missing
-        }
     }
 
     func preloadArticle(_ article: ArticleDisplayItem) {
@@ -1077,8 +1035,7 @@ class DetailContainerViewController: UIViewController {
     /// is mostly a translation, which the reader's other fallbacks would
     /// map onto an unrelated headword.
     private func performJumpSearch(word: String, dictId: String) {
-        guard let dict = DictionaryService.shared.dict(id: dictId),
-              let article = DictionaryService.shared.lookup(word, in: dict, fallbacks: .width) else {
+        guard let article = pageProvider.page(forSelection: word, inSource: dictId) else {
             // Not found in same dictionary → fall back to search bar
             onJumpSearchFallback?(word)
             return
@@ -1238,50 +1195,18 @@ extension DetailContainerViewController: ArticleViewControllerDelegate {
     /// the load-state subtleties (apply immediately if already loaded, or
     /// stash for didFinish if still loading).
     private func handleEntryLink(word: String, fragment: String?, dictId: String) {
-        // The key the article shown for this link is of: the word itself,
-        // or the key a lookup fallback matched (shown as "word → key").
-        var shownWord = word
-        let resetsCurrent = activeChild === articleVC
-        let wantedID = "\(dictId):\(word)"
-        // The article bringToFront would move (first match).
-        let open = articles.first { $0.id == wantedID }
-        let retries = open.map { linkRetries($0, dictId: dictId) } ?? false
-        if let open, !retries,
-           let evicted = openPages.bringToFront(withID: wantedID, id: { $0.id }, resetsCurrent: resetsCurrent) {
-            logEviction(evicted)
-            markOpened(id: wantedID)
-            // A waiting article must have its dictionary watched; harmless when it is.
-            if Self.isPending(open) { subscribeToDict(id: dictId) }
-        } else {
-            // Create new article - try to load content if dictionary is ready.
-            // Use preferredTitle (userDisplayName → extractedTitle → metadata.title
-            // → originalFileName → id) so dicts without an MDX header title
-            // (e.g. some imported dictionaries) still get a human-readable name in the article header
-            // instead of the SHA256 dictId.
-            let dict = DictionaryService.shared.dict(id: dictId)
-            // A dictionary that is not listed has no title here; an open article of it
-            // (normally the one whose link was tapped) still carries its name.
-            let dictName = dict?.preferredTitle
-                ?? articles.first(where: { $0.dictId == dictId })?.dictName
-                ?? dictId
-
-            var article = ArticleDisplayItem.pending(word: word, dictId: dictId, dictName: dictName)
-            if let dict = dict, let entry = dict.lookup(word) {
-                article = article.filled(with: entry)
-            } else {
-                // Dictionary not loaded yet, subscribe to its load state
-                subscribeToDict(id: dictId)
-            }
-            shownWord = article.word
-            // A fallback may have found it under another key: the article it
-            // retries must not stay behind under the word's id.
-            if open != nil, article.id != wantedID {
-                _ = openPages.removePage(withID: wantedID, id: { $0.id })
-            }
-            // A fallback may have matched a key that is already shown;
-            // that article is replaced.
-            logEviction(openPages.insertAtFront(article, id: { $0.id }, resetsCurrent: resetsCurrent))
-        }
+        // An open article moves to the front as it is unless it shows nothing
+        // and a new lookup can help; otherwise the link's article is looked up
+        // and put at the front (PageOpening.followLink). The list goes in by
+        // value and comes back changed, so it is not held while the provider
+        // is asked.
+        let followed = PageOpening.followLink(
+            to: EntryReference(sourceID: dictId, key: word), in: openPages,
+            provider: pageProvider, resetsCurrent: activeChild === articleVC)
+        openPages = followed.pages
+        logEviction(followed.outcome.evicted)
+        // A waiting article must have its dictionary watched; harmless when it is.
+        if followed.outcome.needsResolver { subscribeToDict(id: dictId) }
 
         if activeChild === articleVC {
             articleVC.configure(pages: articles, currentIndex: 0)
@@ -1292,29 +1217,13 @@ extension DetailContainerViewController: ArticleViewControllerDelegate {
             articlesVC.scroll(toAnchor: fragment)
         }
 
-        // Record lookup history, under the key shown, using the current lookup context
+        // Record lookup history under the key shown (the link's word, or the
+        // key a lookup fallback matched), using the current lookup context
         let ctx = lookupContext ?? (nil, "all")
         LookupHistoryService.shared.recordLookup(
-            word: shownWord, dictId: dictId,
+            word: followed.outcome.page.word, dictId: dictId,
             lookupContextDictId: ctx.dictId, lookupContextGroupId: ctx.groupId
         )
-    }
-
-    /// Whether a link into dictionary `dictId` looks the open article `open`
-    /// up again instead of moving it to the front. Only an article that shows
-    /// nothing is retried, weighed like a request that arrives still waiting,
-    /// as pushArticle weighs one.
-    /// A not-imported article is always retried, so its dictionary is judged
-    /// again: it fills, waits for a dictionary now on its way, or says not
-    /// imported again one turn later. Any other is retried while its dictionary
-    /// is listed, or is not listed but expected, where the pending copy waits
-    /// for it and fills. For a dictionary that is neither, a retry could only
-    /// replace it with a not-imported page, so the article keeps what it says.
-    private func linkRetries(_ open: ArticleDisplayItem, dictId: String) -> Bool {
-        let phase = Self.repushPhase(of: open.contentState)
-        guard PageRepush.decide(open: phase, new: .waiting).choice == .takeNew else { return false }
-        if open.contentState == .unavailable { return true }
-        return DictionaryService.shared.dict(id: dictId) != nil || isDictExpected(id: dictId)
     }
 
     func pageGrid(_ grid: ArticlesViewController, didFollowLinkToEntry word: String, fragment: String?, inSource dictId: String) {
