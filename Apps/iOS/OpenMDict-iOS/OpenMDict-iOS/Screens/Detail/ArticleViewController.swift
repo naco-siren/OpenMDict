@@ -55,9 +55,10 @@ class ArticleViewController: UIViewController {
     /// pager (cold start, or after navigating away + back) starts at the
     /// user's last-used level instead of always 100%.  Subsequent updates
     /// arrive via `setZoomLevel(_:)` from DetailContainerVC.applyZoom().
-    private lazy var currentZoomLevel: Int = UserDefaults.shared.initialZoomLevel(compact: true)
+    private lazy var currentZoomLevel: Int = pageEnvironment.initialZoomLevel(for: .pager)
     private var bookmarkCancellable: AnyCancellable?
     private var lookupHistoryCancellable: AnyCancellable?
+    private var enhanceCancellable: AnyCancellable?
 
     // MARK: - Safe Area (manual, same pattern as ArticlesVC)
 
@@ -132,8 +133,8 @@ class ArticleViewController: UIViewController {
         return pc
     }()
 
-    private lazy var emptyView: ArticlePlaceholderView = {
-        let v = ArticlePlaceholderView.empty()
+    private lazy var emptyView: PagePlaceholderView = {
+        let v = PagePlaceholderView.empty(symbol: self.symbols.empty, message: self.strings.emptyMessage)
         v.translatesAutoresizingMaskIntoConstraints = false
         v.backgroundColor = .systemBackground
         return v
@@ -151,18 +152,22 @@ class ArticleViewController: UIViewController {
 
         // Refresh bookmark icon / lookup count on visible cells when the
         // underlying services change (same pattern as ArticlesViewController).
-        bookmarkCancellable = BookmarkService.shared.$revision
-            .dropFirst()
+        bookmarkCancellable = pageEnvironment.annotations.bookmarkChanges
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.bookmarksDidChange()
             }
 
-        lookupHistoryCancellable = LookupHistoryService.shared.$revision
-            .dropFirst()
+        lookupHistoryCancellable = pageEnvironment.annotations.openCountChanges
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.lookupCountsDidChange()
+            }
+
+        enhanceCancellable = pageEnvironment.annotations.enhanceStrengthChanges
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.refreshDarkModeEnhance()
             }
     }
 
@@ -236,8 +241,9 @@ class ArticleViewController: UIViewController {
     private func makeDataSource() -> UICollectionViewDiffableDataSource<Int, String> {
         let cellReg = UICollectionView.CellRegistration<CompactArticleCell, String> { [weak self] cell, _, articleId in
             guard let self, let article = self.articlesById[articleId] else { return }
+            let environment = self.pageEnvironment
 
-            cell.configure(article, environment: self.pageEnvironment)
+            cell.configure(article, environment: environment)
             cell.setZoomLevel(self.currentZoomLevel)
 
             // ── Wire pageView callbacks ──
@@ -257,17 +263,17 @@ class ArticleViewController: UIViewController {
                 self.delegate?.articleViewController(self, didRequestJumpSearch: text, inDict: article.dictId)
             }
             cell.pageView?.onEnhanceDarkModeStrengthChanged = { newStrength in
-                DictMetadataService.shared.updateEnhanceDarkModeStrength(dictId: article.dictId, strength: newStrength)
+                environment.annotations.setEnhanceStrength(newStrength, forSource: article.dictId)
             }
             cell.pageView?.onBookmarkTapped = { [weak self, weak cell] isCurrentlyBookmarked in
                 guard let self else { return }
                 if isCurrentlyBookmarked {
-                    self.confirmRemoveBookmark(word: article.word, dictId: article.dictId, dictName: article.dictName)
+                    self.confirmRemoveBookmark(article)
                 } else {
                     cell?.pageView?.setBookmarked(true)
-                    let created = BookmarkService.shared.toggleBookmark(word: article.word, dictId: article.dictId)
-                    if created {
-                        BookmarkCountService.shared.incrementAll(dictId: article.dictId)
+                    let annotations = environment.annotations
+                    if annotations.toggleBookmark(article.entry) {
+                        annotations.didBookmark(article.entry)
                     }
                 }
             }
@@ -410,15 +416,16 @@ class ArticleViewController: UIViewController {
 
     // MARK: - Bookmark Actions
 
-    private func confirmRemoveBookmark(word: String, dictId: String, dictName: String) {
+    private func confirmRemoveBookmark(_ article: ArticleDisplayItem) {
+        let annotations = pageEnvironment.annotations
         let alert = UIAlertController(
-            title: L10n.Bookmarks.removeBookmark,
-            message: L10n.Bookmarks.removeBookmarkMessage(word: word, dictName: dictName),
+            title: strings.removeBookmarkTitle,
+            message: strings.removeBookmarkMessage(article.title ?? article.entry.key, article.sourceTitle),
             preferredStyle: .alert
         )
-        alert.addAction(UIAlertAction(title: L10n.cancel, style: .cancel))
-        alert.addAction(UIAlertAction(title: L10n.delete, style: .destructive) { _ in
-            BookmarkService.shared.toggleBookmark(word: word, dictId: dictId)
+        alert.addAction(UIAlertAction(title: strings.cancel, style: .cancel))
+        alert.addAction(UIAlertAction(title: strings.delete, style: .destructive) { _ in
+            annotations.toggleBookmark(article.entry)
         })
         present(alert, animated: true)
     }
@@ -490,6 +497,8 @@ class ArticleViewController: UIViewController {
     // MARK: - Page Environment
 
     private let pageEnvironment: any PageEnvironment
+    private let strings: PageCollectionStrings = .openMDict
+    private let symbols: PageCollectionSymbols = .openMDict
 
     init(pageEnvironment: any PageEnvironment) {
         self.pageEnvironment = pageEnvironment

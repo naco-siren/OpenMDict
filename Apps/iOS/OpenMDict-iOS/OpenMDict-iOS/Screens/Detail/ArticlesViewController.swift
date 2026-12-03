@@ -46,6 +46,7 @@ class ArticlesViewController: UIViewController {
 
     private var bookmarkCancellable: AnyCancellable?
     private var lookupHistoryCancellable: AnyCancellable?
+    private var enhanceCancellable: AnyCancellable?
     private var articles: [ArticleDisplayItem] = []
     private var layoutMode: ArticleLayoutMode = .columns
     /// Lazy-init from the persisted regular-trait zoom.  The cell
@@ -55,7 +56,7 @@ class ArticlesViewController: UIViewController {
     /// article-list rebuild) render at the user's last-used level.
     /// Subsequent updates arrive via `setZoomLevel(_:)` from
     /// DetailContainerVC.applyZoom().
-    private lazy var zoomLevel: Int = UserDefaults.shared.initialZoomLevel(compact: false)
+    private lazy var zoomLevel: Int = pageEnvironment.initialZoomLevel(for: .grid)
 
     // Track cell that needs to present find after context menu dismisses
     private var pendingFindIndexPath: IndexPath?
@@ -79,8 +80,8 @@ class ArticlesViewController: UIViewController {
      
     private var dataSource: UICollectionViewDiffableDataSource<Int, ArticleDisplayItem>!
     
-    private lazy var emptyView: ArticlePlaceholderView = {
-        let v = ArticlePlaceholderView.empty()
+    private lazy var emptyView: PagePlaceholderView = {
+        let v = PagePlaceholderView.empty(symbol: self.symbols.empty, message: self.strings.emptyMessage)
         v.translatesAutoresizingMaskIntoConstraints = false
         return v
     }()
@@ -107,19 +108,24 @@ class ArticlesViewController: UIViewController {
         view.addSubview(emptyView)
 
         // Refresh bookmark icon state when bookmarks change
-        bookmarkCancellable = BookmarkService.shared.$revision
-            .dropFirst()
+        bookmarkCancellable = pageEnvironment.annotations.bookmarkChanges
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.bookmarksDidChange()
             }
 
         // Refresh lookup count when lookup history changes
-        lookupHistoryCancellable = LookupHistoryService.shared.$revision
-            .dropFirst()
+        lookupHistoryCancellable = pageEnvironment.annotations.openCountChanges
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.lookupCountsDidChange()
+            }
+
+        // Apply each visible page's enhance strength again when strengths change
+        enhanceCancellable = pageEnvironment.annotations.enhanceStrengthChanges
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.refreshDarkModeEnhance()
             }
 
         // Initialize paging for default mode
@@ -247,14 +253,12 @@ class ArticlesViewController: UIViewController {
             }
             cell.pageView?.onBookmarkTapped = { [weak self, weak cell] isCurrentlyBookmarked in
                 if isCurrentlyBookmarked {
-                    self?.confirmRemoveBookmark(word: article.word, dictId: article.dictId, dictName: article.dictName)
+                    self?.confirmRemoveBookmark(article)
                 } else {
                     cell?.pageView?.setBookmarked(true)
-                    let created = BookmarkService.shared.toggleBookmark(
-                        word: article.word, dictId: article.dictId
-                    )
-                    if created {
-                        BookmarkCountService.shared.incrementAll(dictId: article.dictId)
+                    let annotations = environment.annotations
+                    if annotations.toggleBookmark(article.entry) {
+                        annotations.didBookmark(article.entry)
                     }
                 }
             }
@@ -262,10 +266,8 @@ class ArticlesViewController: UIViewController {
                 self?.dismissAllFindsExcept(cell)
             }
             cell.pageView?.onDragItemRequested = { [weak self] in
-                let activity = article.userActivity
-                if let sessionId = self?.view.window?.windowScene?.session.persistentIdentifier {
-                    activity.userInfo?["sourceSessionId"] = sessionId
-                }
+                let sessionID = self?.view.window?.windowScene?.session.persistentIdentifier
+                let activity = environment.activity(for: article, draggedFromSession: sessionID)
                 let itemProvider = NSItemProvider(object: activity)
                 let dragItem = UIDragItem(itemProvider: itemProvider)
                 dragItem.localObject = article
@@ -276,7 +278,7 @@ class ArticlesViewController: UIViewController {
                 self.delegate?.articlesViewController(self, didRequestJumpSearch: text, inDict: article.dictId)
             }
             cell.pageView?.onEnhanceDarkModeStrengthChanged = { newStrength in
-                DictMetadataService.shared.updateEnhanceDarkModeStrength(dictId: article.dictId, strength: newStrength)
+                environment.annotations.setEnhanceStrength(newStrength, forSource: article.dictId)
             }
         }
         
@@ -647,15 +649,16 @@ class ArticlesViewController: UIViewController {
         }
     }
 
-    private func confirmRemoveBookmark(word: String, dictId: String, dictName: String) {
+    private func confirmRemoveBookmark(_ article: ArticleDisplayItem) {
+        let annotations = pageEnvironment.annotations
         let alert = UIAlertController(
-            title: L10n.Bookmarks.removeBookmark,
-            message: L10n.Bookmarks.removeBookmarkMessage(word: word, dictName: dictName),
+            title: strings.removeBookmarkTitle,
+            message: strings.removeBookmarkMessage(article.title ?? article.entry.key, article.sourceTitle),
             preferredStyle: .alert
         )
-        alert.addAction(UIAlertAction(title: L10n.cancel, style: .cancel))
-        alert.addAction(UIAlertAction(title: L10n.delete, style: .destructive) { _ in
-            BookmarkService.shared.toggleBookmark(word: word, dictId: dictId)
+        alert.addAction(UIAlertAction(title: strings.cancel, style: .cancel))
+        alert.addAction(UIAlertAction(title: strings.delete, style: .destructive) { _ in
+            annotations.toggleBookmark(article.entry)
         })
         present(alert, animated: true)
     }
@@ -673,6 +676,8 @@ class ArticlesViewController: UIViewController {
     // MARK: - Page Environment
 
     private let pageEnvironment: any PageEnvironment
+    private let strings: PageCollectionStrings = .openMDict
+    private let symbols: PageCollectionSymbols = .openMDict
 
     init(pageEnvironment: any PageEnvironment) {
         self.pageEnvironment = pageEnvironment
@@ -761,48 +766,50 @@ extension ArticlesViewController: UICollectionViewDelegate {
         }
 
         var actions: [UIAction] = []
-        let isBM = BookmarkService.shared.isBookmarked(word: article.word, dictId: article.dictId)
-        let bmTitle = isBM ? L10n.Articles.removeBookmark : L10n.Articles.bookmark
+        let annotations = pageEnvironment.annotations
+        let isBM = annotations.isBookmarked(article.entry)
+        let bmTitle = isBM ? strings.removeBookmark : strings.bookmark
         let bmIcon = isBM ? "bookmark.slash" : "bookmark"
         let bmAttributes: UIMenuElement.Attributes = isBM ? .destructive : []
         actions.append(.init(title: bmTitle, image: UIImage(systemName: bmIcon), attributes: bmAttributes) { [weak self] _ in
             if isBM {
-                self?.confirmRemoveBookmark(word: article.word, dictId: article.dictId, dictName: article.dictName)
+                self?.confirmRemoveBookmark(article)
             } else {
-                BookmarkService.shared.toggleBookmark(word: article.word, dictId: article.dictId)
-                BookmarkCountService.shared.incrementAll(dictId: article.dictId)
+                annotations.toggleBookmark(article.entry)
+                annotations.didBookmark(article.entry)
             }
         })
         if layoutMode != .grid, traitCollection.userInterfaceStyle == .dark, UserDefaults.shared.showEnhanceDarkMode {
-            let current = pageEnvironment.annotations.enhanceStrength(forSource: article.dictId)
+            let current = annotations.enhanceStrength(forSource: article.dictId)
             let isOn = current != nil
             let enhanceIcon = isOn ? "moon.stars.fill" : "moon.stars"
             // Context menu: simple toggle between off ↔ default tier.
             let nextStrength: EnhanceDarkModeStrength? = isOn ? nil : .standard
-            actions.append(.init(title: L10n.DictInfo.enhanceDarkMode, image: UIImage(systemName: enhanceIcon), state: isOn ? .on : .off) { _ in
-                DictMetadataService.shared.updateEnhanceDarkModeStrength(dictId: article.dictId, strength: nextStrength)
+            actions.append(.init(title: strings.enhanceDarkMode, image: UIImage(systemName: enhanceIcon), state: isOn ? .on : .off) { _ in
+                annotations.setEnhanceStrength(nextStrength, forSource: article.dictId)
             })
         }
         if #available(iOS 16, *) {
-            actions.append(.init(title: L10n.Articles.findInPage, image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
+            actions.append(.init(title: strings.findInPage, image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
                 self?.pendingFindIndexPath = indexPath
             })
         }
-        if UIApplication.shared.supportsMultipleScenes {
-            actions.append(.init(title: L10n.Articles.openInNewWindow, image: UIImage(systemName: "rectangle.badge.plus")) { [weak self] _ in
+        if pageEnvironment.supportsMultipleWindows {
+            actions.append(.init(title: strings.openInNewWindow, image: UIImage(systemName: "rectangle.badge.plus")) { [weak self] _ in
                 guard let self else { return }
                 self.delegate?.articlesViewController(self, didRequestNewWindow: article)
             })
         }
-        actions.append(.init(title: L10n.Articles.close, image: UIImage(systemName: "xmark"), attributes: .destructive) { [weak self] _ in
+        actions.append(.init(title: strings.close, image: UIImage(systemName: "xmark"), attributes: .destructive) { [weak self] _ in
             if let self = self {
                 self.delegate?.articlesViewController(self, didCloseArticle: article)
             }
         })
         
+        let symbols = self.symbols
         return UIContextMenuConfiguration(
             identifier: indexPath as NSCopying,
-            previewProvider: { ArticlePreviewViewController(article: article) },
+            previewProvider: { PagePreviewViewController(page: article, symbol: symbols.preview) },
             actionProvider: { _ in UIMenu(children: actions) }
         )
     }
