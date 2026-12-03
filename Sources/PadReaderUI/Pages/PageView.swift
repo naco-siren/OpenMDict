@@ -49,7 +49,7 @@ public final class PageView: UIView {
 
     /// Keyword to highlight once the web view finishes loading. Set by
     /// `highlightKeyword(_:)`; applied when the load finishes.
-    private var pendingHighlightKeyword: String?
+    private(set) var pendingHighlightKeyword: String?
 
     /// Anchor id (from a link with a fragment) to scroll into view once
     /// the web view finishes loading. Set by `scroll(toAnchor:)` while the
@@ -109,7 +109,9 @@ public final class PageView: UIView {
 
     // MARK: - Private State
 
-    private var currentZoomLevel: Int = ZoomLevel.defaultLevel
+    /// The zoom step last set by `setZoomLevel(_:)`, applied again after
+    /// each load.
+    private(set) var currentZoomLevel: Int = ZoomLevel.defaultLevel
     private var enhanceStrength: EnhanceDarkModeStrength?
     private var isGridLayout: Bool = false
     private static let pendingOverlayTag = 9876
@@ -763,6 +765,11 @@ public final class PageView: UIView {
         let isDark = traitCollection.userInterfaceStyle == .dark
         btn.isHidden = isGridLayout || !isDark || !showsEnhanceControl()
     }
+
+    /// Whether the configuration allows the enhance control now. The page
+    /// grid's context menu reads it, so its enhance item and the header's
+    /// button follow one setting.
+    var allowsEnhanceControl: Bool { showsEnhanceControl() }
 }
 
 // MARK: - Navigation

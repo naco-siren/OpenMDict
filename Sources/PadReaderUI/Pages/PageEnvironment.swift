@@ -22,8 +22,7 @@ import UIKit
 /// Which collection a page view is built for. An app usually gives each
 /// its own header and controls.
 public enum PageCollectionKind: Hashable, Sendable {
-    /// Pages shown among others in a collection view, in any
-    /// `PageLayoutMode` (columns, grid or list).
+    /// Pages shown by `PageGridViewController`, in any `PageLayoutMode` (columns, grid or list).
     case grid
     /// Pages shown one at a time in a horizontal pager.
     case pager

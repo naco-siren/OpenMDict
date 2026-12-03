@@ -21,12 +21,12 @@ import UIKit
 /// The preview sizes itself to the wider of its two lines, so a short title
 /// does not leave a wide empty card.
 @MainActor
-public final class PagePreviewViewController: UIViewController {
+final class PagePreviewViewController: UIViewController {
 
     /// - Parameters:
     ///   - page: The page to preview; it shows `displayTitle` and `sourceTitle`.
     ///   - symbol: The SF Symbol name for the leading icon.
-    public init(page: PageItem, symbol: String) {
+    init(page: PageItem, symbol: String) {
         super.init(nibName: nil, bundle: nil)
 
         view.backgroundColor = .systemFill

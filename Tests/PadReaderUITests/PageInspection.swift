@@ -7,7 +7,8 @@ import WebKit
 
 /// Looks into a page view the way a test needs to: its subviews, its
 /// overlays, its text, its header controls, and when its web view has
-/// finished a load. Also hosts a view in a window of a given appearance.
+/// finished a load. Also hosts a view or a controller in a window of a
+/// given appearance, taps buttons and waits for a condition.
 @MainActor
 enum PageInspection {
 
@@ -57,6 +58,54 @@ enum PageInspection {
         window.addSubview(view)
         window.isHidden = false
         return window
+    }
+
+    /// Makes `controller` the root of a shown window of `size` with the
+    /// given appearance, and lays it out.
+    static func hostController(_ controller: UIViewController,
+                               size: CGSize = CGSize(width: 1024, height: 768),
+                               style: UIUserInterfaceStyle = .light) -> UIWindow {
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        window.overrideUserInterfaceStyle = style
+        window.rootViewController = controller
+        window.isHidden = false
+        window.layoutIfNeeded()
+        return window
+    }
+
+    /// Gives a hosting window, and its root view, a new size and lays it
+    /// out.
+    static func resize(_ window: UIWindow, to size: CGSize) {
+        window.frame = CGRect(origin: .zero, size: size)
+        window.rootViewController?.view.frame = window.bounds
+        window.layoutIfNeeded()
+    }
+
+    /// The first collection view below `view`.
+    static func collectionView(in view: UIView) -> UICollectionView? {
+        descendants(of: view).lazy.compactMap { $0 as? UICollectionView }.first
+    }
+
+    /// Performs the button's touch-up actions directly. `sendActions(for:)`
+    /// routes through the shared application, which a package test bundle
+    /// does not have, so the actions would never run.
+    static func tap(_ button: UIButton) {
+        for target in button.allTargets {
+            for action in button.actions(forTarget: target, forControlEvent: .touchUpInside) ?? [] {
+                _ = (target as NSObject).perform(Selector(action))
+            }
+        }
+    }
+
+    /// Waits until `condition` holds, checking every 50 ms for up to 4 s.
+    static func waitUntil(_ condition: @MainActor () -> Bool) async throws {
+        for _ in 0..<80 {
+            if condition() { return }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        if !condition() {
+            Issue.record("The condition did not hold within 4 s")
+        }
     }
 
     /// Waits until the web view shows an address and has stopped loading.

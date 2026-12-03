@@ -11,6 +11,7 @@ import Combine
 import OpenMDictKit
 import PadReaderCore
 import PadReaderData
+import PadReaderUI
 
 class DetailContainerViewController: UIViewController {
     
@@ -105,7 +106,7 @@ class DetailContainerViewController: UIViewController {
     /// Regular mode: visible cell in articlesVC. Compact: current pager page.
     var currentVisibleArticleIndex: Int {
         if activeChild === articlesVC {
-            return articlesVC.visibleArticleIndex ?? 0
+            return articlesVC.visiblePageIndex ?? 0
         } else if activeChild === articleVC {
             return articleVC.currentPageIndex
         }
@@ -120,7 +121,6 @@ class DetailContainerViewController: UIViewController {
     private lazy var articlesVC: ArticlesViewController = {
         let vc = ArticlesViewController(pageEnvironment: OpenMDictPageEnvironment())
         vc.delegate = self
-        vc.cellDelegate = self
         return vc
     }()
 
@@ -611,7 +611,7 @@ class DetailContainerViewController: UIViewController {
             currentCompactIndex = articleVC.currentPageIndex
         } else if activeChild === articlesVC {
             // Switching from regular → compact: capture visible article index
-            currentCompactIndex = articlesVC.visibleArticleIndex ?? 0
+            currentCompactIndex = articlesVC.visiblePageIndex ?? 0
         }
 
         // Remove old child
@@ -644,7 +644,7 @@ class DetailContainerViewController: UIViewController {
         let childName = activeChild === articlesVC ? "articlesVC" : activeChild === articleVC ? "articleVC" : "nil"
         debugLog("🔄 [\(instanceID)] syncStateToActiveChild: \(articles.count) articles, activeChild=\(childName), compactIdx=\(currentCompactIndex)")
         if activeChild === articlesVC {
-            articlesVC.configure(articles: articles, animated: false)
+            articlesVC.configure(pages: articles, animated: false)
             articlesVC.applyLayout(layoutMode, animated: false)
         } else {
             articleVC.configure(articles: articles, currentIndex: currentCompactIndex)
@@ -835,8 +835,8 @@ class DetailContainerViewController: UIViewController {
 
         // Update child
         if activeChild === articlesVC {
-            articlesVC.configure(articles: articles, animated: animated)
-            articlesVC.scrollToArticle(shown, animated: animated)
+            articlesVC.configure(pages: articles, animated: animated)
+            articlesVC.scroll(to: shown, animated: animated)
         } else {
             articleVC.configure(articles: articles, currentIndex: 0)
         }
@@ -913,7 +913,7 @@ class DetailContainerViewController: UIViewController {
         guard openPages.close(article, tracksCurrent: activeChild !== articlesVC) != nil else { return }
 
         if activeChild === articlesVC {
-            articlesVC.configure(articles: articles, animated: true)
+            articlesVC.configure(pages: articles, animated: true)
         } else {
             articleVC.configure(articles: articles, currentIndex: currentCompactIndex)
         }
@@ -1188,43 +1188,46 @@ class DetailContainerViewController: UIViewController {
 // MARK: - ArticlesViewControllerDelegate
 
 extension DetailContainerViewController: ArticlesViewControllerDelegate {
-    func articlesViewController(_ vc: ArticlesViewController, didCloseArticle article: ArticleDisplayItem) {
+    func pageGrid(_ grid: ArticlesViewController, didClose article: ArticleDisplayItem) {
         closeArticle(article)
     }
     
-    func articlesViewController(_ vc: ArticlesViewController, didSelectArticle article: ArticleDisplayItem) {
-        print("📖 Selected: \(article.word)")
-
-        // Donate the activity for Siri Suggestions, Spotlight search, and Handoff.
-        // Setting userActivity on the VC lets UIKit manage becomeCurrent/resignCurrent.
-        self.userActivity = article.userActivity
-    }
-    
-    func articlesViewController(_ vc: ArticlesViewController, didRequestFocusOn article: ArticleDisplayItem) {
+    func pageGrid(_ grid: ArticlesViewController, didRequestFocusOn article: ArticleDisplayItem) {
         // Switch to columns
         layoutMode = .columns
 
         // Update child and nav bar
-        articlesVC.configure(articles: articles, animated: false)
+        articlesVC.configure(pages: articles, animated: false)
         articlesVC.applyLayout(.columns, animated: true)
-        articlesVC.scrollToArticle(article, animated: true)
+        articlesVC.scroll(to: article, animated: true)
         updateNavigationBar(for: traitCollection)
     }
 
-    func articlesViewController(_ vc: ArticlesViewController, didRequestJumpSearch word: String, inDict dictId: String) {
-        performJumpSearch(word: word, dictId: dictId)
+    func pageGrid(_ grid: ArticlesViewController, didRequestSearchFor selection: String, inSource dictId: String) {
+        performJumpSearch(word: selection, dictId: dictId)
     }
 
-    func articlesViewController(_ vc: ArticlesViewController, didRequestNewWindow article: ArticleDisplayItem) {
+    func pageGrid(_ grid: ArticlesViewController, didRequestNewWindowFor article: ArticleDisplayItem) {
         let session = view.window?.windowScene?.session
         SceneDelegate.openNewWindow(for: article, sourceSession: session)
         closeArticle(article)
     }
+
+    func pageGrid(_ grid: ArticlesViewController, didInterceptLink url: URL, scheme: String, on article: ArticleDisplayItem) {
+        playSoundLink(url, scheme: scheme, article: article)
+    }
+
+    /// Plays a `sound://` link from the article's dictionary; the link
+    /// router hands back no other scheme.
+    private func playSoundLink(_ url: URL, scheme: String, article: ArticleDisplayItem) {
+        guard scheme == "sound" else { return }
+        AudioService.shared.play(url: url, dictId: article.dictId)
+    }
 }
 
-// MARK: - ArticleCellDelegate (Entry Links)
+// MARK: - Entry Links and the Pager
 
-extension DetailContainerViewController: ArticleCellDelegate, ArticleViewControllerDelegate {
+extension DetailContainerViewController: ArticleViewControllerDelegate {
 
     /// Handle a tapped cross-reference link.
     ///
@@ -1284,9 +1287,9 @@ extension DetailContainerViewController: ArticleCellDelegate, ArticleViewControl
             articleVC.configure(articles: articles, currentIndex: 0)
             articleVC.scrollFirstPage(toAnchor: fragment)
         } else {
-            articlesVC.configure(articles: articles, animated: true)
-            articlesVC.scrollToArticle(articles.first!, animated: true)
-            articlesVC.scrollFirstCell(toAnchor: fragment)
+            articlesVC.configure(pages: articles, animated: true)
+            articlesVC.scroll(to: articles.first!, animated: true)
+            articlesVC.scroll(toAnchor: fragment)
         }
 
         // Record lookup history, under the key shown, using the current lookup context
@@ -1314,7 +1317,7 @@ extension DetailContainerViewController: ArticleCellDelegate, ArticleViewControl
         return DictionaryService.shared.dict(id: dictId) != nil || isDictExpected(id: dictId)
     }
 
-    func articleCell(_ cell: ArticleCell, didTapEntryLink word: String, fragment: String?, inDict dictId: String) {
+    func pageGrid(_ grid: ArticlesViewController, didFollowLinkToEntry word: String, fragment: String?, inSource dictId: String) {
         debugLog("📖 Entry link (cell): \(word)\(fragment.map { "#\($0)" } ?? "") in \(dictId)")
         handleEntryLink(word: word, fragment: fragment, dictId: dictId)
     }
@@ -1357,7 +1360,7 @@ extension DetailContainerViewController: UISearchControllerDelegate {
     func willDismissSearchController(_ searchController: UISearchController) {
         // Clear find-in-page highlights when the search bar is dismissed
         if #available(iOS 16, *) {
-            articlesVC.highlightKeywordInAllCells(nil)
+            articlesVC.highlightKeyword(nil)
         }
     }
 
@@ -1372,7 +1375,7 @@ extension DetailContainerViewController: UISearchResultsUpdating {
     func updateSearchResults(for searchController: UISearchController) {
         if #available(iOS 16, *) {
             let keyword = searchController.searchBar.text
-            articlesVC.highlightKeywordInAllCells(keyword)
+            articlesVC.highlightKeyword(keyword)
         }
     }
 }

@@ -15,15 +15,15 @@ import PadReaderCore
 import UIKit
 
 @MainActor
-public final class PageCell: UICollectionViewCell {
+final class PageCell: UICollectionViewCell {
 
     /// The cell's page view; nil until the first configure.
-    public private(set) var pageView: PageView?
+    private(set) var pageView: PageView?
     /// The page shown; nil before the first configure and after reuse.
     private var currentPage: PageItem?
     private var environment: (any PageEnvironment)?
 
-    public override init(frame: CGRect) {
+    override init(frame: CGRect) {
         super.init(frame: frame)
     }
 
@@ -36,7 +36,7 @@ public final class PageCell: UICollectionViewCell {
     /// environment. Pass the same environment every time so the two agree.
     /// The cell does not apply the source's enhance strength; its owner calls
     /// `setDarkModeEnhance(strength:)`, typically as the cell is displayed.
-    public func configure(_ page: PageItem, layoutMode: PageLayoutMode, environment: any PageEnvironment) {
+    func configure(_ page: PageItem, layoutMode: PageLayoutMode, environment: any PageEnvironment) {
         let pageView: PageView
         if let existing = self.pageView {
             pageView = existing
@@ -67,13 +67,13 @@ public final class PageCell: UICollectionViewCell {
         pageView.setGridLayout(isGrid)
     }
 
-    public override func prepareForReuse() {
+    override func prepareForReuse() {
         super.prepareForReuse()
         pageView?.prepareForReuse()
         currentPage = nil
     }
 
-    public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         // The documents carry colours resolved for one appearance.
         if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
@@ -82,35 +82,35 @@ public final class PageCell: UICollectionViewCell {
     }
 
     /// Sets the bookmark button from the annotations.
-    public func refreshBookmarkState() {
+    func refreshBookmarkState() {
         guard let page = currentPage, let environment, let pageView else { return }
         pageView.setBookmarked(environment.annotations.isBookmarked(page.entry))
     }
 
     /// Sets the open-count row from the annotations.
-    public func refreshOpenCount() {
+    func refreshOpenCount() {
         guard let page = currentPage, let environment, let pageView else { return }
         pageView.setOpenCount(environment.annotations.openCount(for: page.entry))
     }
 
     /// Loads the current page's content again.
-    public func reloadPage() {
+    func reloadPage() {
         guard let page = currentPage, let environment, let pageView else { return }
         PageContentLoader.load(page, into: pageView, traitCollection: traitCollection, environment: environment)
     }
 
-    public func setZoomLevel(_ level: Int) { pageView?.setZoomLevel(level) }
-    public func setDarkModeEnhance(strength: EnhanceDarkModeStrength?) { pageView?.setDarkModeEnhance(strength: strength) }
-    public func scroll(toAnchor anchorID: String?) { pageView?.scroll(toAnchor: anchorID) }
+    func setZoomLevel(_ level: Int) { pageView?.setZoomLevel(level) }
+    func setDarkModeEnhance(strength: EnhanceDarkModeStrength?) { pageView?.setDarkModeEnhance(strength: strength) }
+    func scroll(toAnchor anchorID: String?) { pageView?.scroll(toAnchor: anchorID) }
     /// `point` is in the cell's coordinates; the page view fills the cell,
     /// so it is passed on unchanged.
-    public func isPointInHeader(_ point: CGPoint) -> Bool { pageView?.isPointInHeader(point) ?? false }
-    public func setWebViewInteractive(_ interactive: Bool) { pageView?.setWebViewInteractive(interactive) }
-    public func highlightKeyword(_ keyword: String?) { pageView?.highlightKeyword(keyword) }
+    func isPointInHeader(_ point: CGPoint) -> Bool { pageView?.isPointInHeader(point) ?? false }
+    func setWebViewInteractive(_ interactive: Bool) { pageView?.setWebViewInteractive(interactive) }
+    func highlightKeyword(_ keyword: String?) { pageView?.highlightKeyword(keyword) }
     @available(iOS 16.0, *)
-    public func presentFind() { pageView?.presentFind() }
+    func presentFind() { pageView?.presentFind() }
     @available(iOS 16.0, *)
-    public func dismissFind() { pageView?.dismissFind() }
+    func dismissFind() { pageView?.dismissFind() }
 }
 
 extension PageView {

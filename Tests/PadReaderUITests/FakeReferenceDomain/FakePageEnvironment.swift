@@ -43,6 +43,13 @@ final class FakePageAnnotations: PageAnnotations {
         case setEnhance(String, EnhanceDarkModeStrength?)
     }
 
+    /// The three change publishers.
+    enum Publisher: Hashable {
+        case bookmark
+        case openCount
+        case enhance
+    }
+
     var bookmarked: Set<EntryReference> = []
     /// The archive keeps no open counter, so every count is nil and the row
     /// hidden unless a test sets one.
@@ -51,6 +58,8 @@ final class FakePageAnnotations: PageAnnotations {
 
     private(set) var reads: [Read] = []
     private(set) var writes: [Write] = []
+    /// How many subscriptions each publisher has received.
+    private(set) var subscriptions: [Publisher: Int] = [:]
 
     let bookmarkSubject = PassthroughSubject<Void, Never>()
     let openCountSubject = PassthroughSubject<Void, Never>()
@@ -97,9 +106,20 @@ final class FakePageAnnotations: PageAnnotations {
         strengths[sourceID] = strength
     }
 
-    var bookmarkChanges: AnyPublisher<Void, Never> { bookmarkSubject.eraseToAnyPublisher() }
-    var openCountChanges: AnyPublisher<Void, Never> { openCountSubject.eraseToAnyPublisher() }
-    var enhanceStrengthChanges: AnyPublisher<Void, Never> { enhanceSubject.eraseToAnyPublisher() }
+    var bookmarkChanges: AnyPublisher<Void, Never> { counted(bookmarkSubject, as: .bookmark) }
+    var openCountChanges: AnyPublisher<Void, Never> { counted(openCountSubject, as: .openCount) }
+    var enhanceStrengthChanges: AnyPublisher<Void, Never> { counted(enhanceSubject, as: .enhance) }
+
+    /// `subject`, counting each subscription it receives. Subscribers
+    /// subscribe on the main queue; `receive(on:)` downstream does not move
+    /// the subscription.
+    private func counted(_ subject: PassthroughSubject<Void, Never>, as publisher: Publisher) -> AnyPublisher<Void, Never> {
+        subject
+            .handleEvents(receiveSubscription: { [weak self] _ in
+                MainActor.assumeIsolated { self?.subscriptions[publisher, default: 0] += 1 }
+            })
+            .eraseToAnyPublisher()
+    }
 }
 
 /// The archive's page environment, noting every page view and zoom step it
@@ -127,6 +147,8 @@ final class FakePageEnvironment: PageEnvironment {
     }
 
     var supportsMultipleWindows = true
+    /// What both page view configurations answer for `showsEnhanceControl`.
+    var allowsEnhanceControl = true
     var initialZoomLevels: [PageCollectionKind: Int] = [:]
 
     private(set) var configurationRequests: [PageCollectionKind] = []
@@ -156,6 +178,7 @@ final class FakePageEnvironment: PageEnvironment {
                 features: [.pendingOverlay, .bookmark, .openCount, .findInPage, .enhanceDarkMode,
                            .newWindowButton, .closeButton],
                 routing: FakeArchiveRouting(),
+                showsEnhanceControl: { [weak self] in self?.allowsEnhanceControl ?? true },
                 webViewConfiguration: collectionWebViewConfiguration
             )
         case .pager:
@@ -163,6 +186,7 @@ final class FakePageEnvironment: PageEnvironment {
                 features: [.pendingOverlay, .bookmark, .openCount, .findInPage, .enhanceDarkMode,
                            .closeButton],
                 routing: FakeArchiveRouting(),
+                showsEnhanceControl: { [weak self] in self?.allowsEnhanceControl ?? true },
                 webViewConfiguration: pagerWebViewConfiguration
             )
         }
