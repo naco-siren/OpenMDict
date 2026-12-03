@@ -431,12 +431,12 @@ public final class PageGridViewController: UIViewController {
     /// The collection view's content offset, for paging the list layout.
     public var currentScrollOffset: CGPoint { collectionView.contentOffset }
 
-    /// The index of the page nearest the middle of the view.
+    /// The index of the page under the view's middle, or nil if no page is there.
     public var visiblePageIndex: Int? {
-        let center = CGPoint(
-            x: collectionView.bounds.midX + collectionView.contentOffset.x,
-            y: collectionView.bounds.midY + collectionView.contentOffset.y
-        )
+        // The bounds' origin is the content offset, so their middle is
+        // already in the collection view's content coordinates.
+        let center = CGPoint(x: collectionView.bounds.midX,
+                             y: collectionView.bounds.midY)
         return collectionView.indexPathForItem(at: center)?.item
     }
 
@@ -747,7 +747,7 @@ extension PageGridViewController {
 
         // Find the "current" cell (most visible)
         let visibleCells = collectionView.visibleCells.compactMap { $0 as? PageCell }
-        let centerY = collectionView.bounds.midY + collectionView.contentOffset.y
+        let centerY = collectionView.bounds.midY  // in content coordinates, as cell frames are
 
         for cell in visibleCells {
             let cellCenterY = cell.frame.midY

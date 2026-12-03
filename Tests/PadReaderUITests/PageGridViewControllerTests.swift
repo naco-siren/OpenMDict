@@ -178,7 +178,7 @@ struct PageGridViewControllerTests {
         }
     }
 
-    @Test("In the list, the end of a scroll moves the page control to the page shown and lets the first page take touches at the top")
+    @Test("In the list, the end of a scroll moves the page control to the page shown and lets exactly that page take touches")
     func listScrollEnd() throws {
         let (grid, window, collectionView) = try hostedGrid()
         defer { unhost(window) }
@@ -191,27 +191,42 @@ struct PageGridViewControllerTests {
 
         collectionView.contentOffset = CGPoint(x: 0, y: pageHeight)
         collectionView.layoutIfNeeded()
+        try invertInteractivity(shown: 1, in: collectionView)
         collectionView.delegate?.scrollViewDidEndDecelerating?(collectionView)
         #expect(control.currentPage == 1)
+        #expect(interactivePages(collectionView) == [1])
+        #expect(grid.visiblePageIndex == 1)
 
         collectionView.contentOffset = CGPoint(x: 0, y: 2 * pageHeight)
         collectionView.layoutIfNeeded()
+        try invertInteractivity(shown: 2, in: collectionView)
         collectionView.delegate?.scrollViewDidEndDragging?(collectionView, willDecelerate: true)
         #expect(control.currentPage == 1)
         collectionView.delegate?.scrollViewDidEndDragging?(collectionView, willDecelerate: false)
         #expect(control.currentPage == 2)
+        #expect(interactivePages(collectionView) == [2])
+        #expect(grid.visiblePageIndex == 2)
 
         collectionView.contentOffset = .zero
         collectionView.layoutIfNeeded()
-        let cell0 = try cell(0, in: collectionView)
-        cell0.setWebViewInteractive(false)
+        try invertInteractivity(shown: 0, in: collectionView)
         collectionView.delegate?.scrollViewDidEndDecelerating?(collectionView)
         #expect(control.currentPage == 0)
         #expect(interactivePages(collectionView) == [0])
 
-        cell0.setWebViewInteractive(false)
+        try invertInteractivity(shown: 0, in: collectionView)
         collectionView.delegate?.scrollViewDidEndDragging?(collectionView, willDecelerate: false)
         #expect(interactivePages(collectionView) == [0])
+    }
+
+    /// Sets every visible page's web view to the opposite of what the end
+    /// of a scroll to page `shown` gives it: `shown` takes no touches, the
+    /// others do.
+    private func invertInteractivity(shown: Int, in collectionView: UICollectionView) throws {
+        _ = try cell(shown, in: collectionView)
+        for cell in visiblePageCells(collectionView) {
+            cell.setWebViewInteractive(collectionView.indexPath(for: cell)?.item != shown)
+        }
     }
 
     /// The items of the visible pages whose web views take touches.
@@ -675,6 +690,25 @@ struct PageGridViewControllerTests {
         grid.scroll(toAnchor: nil)
         grid.scroll(toAnchor: "")
         #expect(grid.visiblePageIndex == 0)
+    }
+
+    @Test("Scrolled columns report the page at the middle of the view as visible")
+    func scrolledColumnsIndex() throws {
+        // 600 pt wide: narrower than two columns, so the middle falls in
+        // the page whose leading edge is at the view's leading edge.
+        let (grid, window, collectionView) = try hostedGrid(size: CGSize(width: 600, height: 768))
+        defer { unhost(window) }
+        let width = collectionView.bounds.width
+
+        let page2 = try #require(collectionView.layoutAttributesForItem(at: IndexPath(item: 2, section: 0))).frame
+        collectionView.contentOffset = CGPoint(x: page2.minX, y: 0)
+        collectionView.layoutIfNeeded()
+        #expect(grid.visiblePageIndex == 2)
+
+        let page1 = try #require(collectionView.layoutAttributesForItem(at: IndexPath(item: 1, section: 0))).frame
+        collectionView.contentOffset = CGPoint(x: page1.midX - width / 2, y: 0)
+        collectionView.layoutIfNeeded()
+        #expect(grid.visiblePageIndex == 1)
     }
 
     // MARK: - Diagnostics
