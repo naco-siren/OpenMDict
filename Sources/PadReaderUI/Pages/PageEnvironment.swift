@@ -24,7 +24,10 @@ import UIKit
 public enum PageCollectionKind: Hashable, Sendable {
     /// Pages shown by `PageGridViewController`, in any `PageLayoutMode` (columns, grid or list).
     case grid
-    /// Pages shown one at a time in a horizontal pager.
+    /// Pages shown one at a time by `PagePagerViewController`. The pager
+    /// does not act on the page view's `.newWindowButton` or
+    /// `.dragInteraction` features, so a pager configuration leaves them
+    /// out.
     case pager
 }
 

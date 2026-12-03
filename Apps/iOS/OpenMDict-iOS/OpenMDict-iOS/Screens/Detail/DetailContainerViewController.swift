@@ -647,7 +647,7 @@ class DetailContainerViewController: UIViewController {
             articlesVC.configure(pages: articles, animated: false)
             articlesVC.applyLayout(layoutMode, animated: false)
         } else {
-            articleVC.configure(articles: articles, currentIndex: currentCompactIndex)
+            articleVC.configure(pages: articles, currentIndex: currentCompactIndex)
         }
     }
     
@@ -838,7 +838,7 @@ class DetailContainerViewController: UIViewController {
             articlesVC.configure(pages: articles, animated: animated)
             articlesVC.scroll(to: shown, animated: animated)
         } else {
-            articleVC.configure(articles: articles, currentIndex: 0)
+            articleVC.configure(pages: articles, currentIndex: 0)
         }
 
         // Donate the activity for Siri Suggestions, Spotlight search, and Handoff.
@@ -915,7 +915,7 @@ class DetailContainerViewController: UIViewController {
         if activeChild === articlesVC {
             articlesVC.configure(pages: articles, animated: true)
         } else {
-            articleVC.configure(articles: articles, currentIndex: currentCompactIndex)
+            articleVC.configure(pages: articles, currentIndex: currentCompactIndex)
         }
 
         if articles.isEmpty {
@@ -1121,7 +1121,7 @@ class DetailContainerViewController: UIViewController {
         if activeChild === articleVC {
             let newIndex = articleVC.currentPageIndex + direction
             guard newIndex >= 0, newIndex < articles.count else { return }
-            articleVC.navigateToPage(newIndex, animated: true)
+            articleVC.showPage(at: newIndex, animated: true)
             return
         }
         // Regular mode: scroll ArticlesVC in list layout
@@ -1284,8 +1284,8 @@ extension DetailContainerViewController: ArticleViewControllerDelegate {
         }
 
         if activeChild === articleVC {
-            articleVC.configure(articles: articles, currentIndex: 0)
-            articleVC.scrollFirstPage(toAnchor: fragment)
+            articleVC.configure(pages: articles, currentIndex: 0)
+            articleVC.scroll(toAnchor: fragment)
         } else {
             articlesVC.configure(pages: articles, animated: true)
             articlesVC.scroll(to: articles.first!, animated: true)
@@ -1322,24 +1322,28 @@ extension DetailContainerViewController: ArticleViewControllerDelegate {
         handleEntryLink(word: word, fragment: fragment, dictId: dictId)
     }
 
-    func articleViewController(_ vc: ArticleViewController, didTapEntryLink word: String, fragment: String?, inDict dictId: String) {
+    func pagePager(_ pager: ArticleViewController, didFollowLinkToEntry word: String, fragment: String?, inSource dictId: String) {
         debugLog("📖 Entry link (vc): \(word)\(fragment.map { "#\($0)" } ?? "") in \(dictId)")
         handleEntryLink(word: word, fragment: fragment, dictId: dictId)
     }
 
-    func articleViewController(_ vc: ArticleViewController, didRequestJumpSearch word: String, inDict dictId: String) {
-        performJumpSearch(word: word, dictId: dictId)
+    func pagePager(_ pager: ArticleViewController, didRequestSearchFor selection: String, inSource dictId: String) {
+        performJumpSearch(word: selection, dictId: dictId)
     }
 
-    func articleViewController(_ vc: ArticleViewController, didChangePage index: Int) {
+    func pagePager(_ pager: ArticleViewController, didShowPageAt index: Int) {
         currentCompactIndex = index
         if index < articles.count {
             self.userActivity = articles[index].userActivity
         }
     }
 
-    func articleViewController(_ vc: ArticleViewController, didCloseArticle article: ArticleDisplayItem) {
+    func pagePager(_ pager: ArticleViewController, didClose article: ArticleDisplayItem) {
         closeArticle(article)
+    }
+
+    func pagePager(_ pager: ArticleViewController, didInterceptLink url: URL, scheme: String, on article: ArticleDisplayItem) {
+        playSoundLink(url, scheme: scheme, article: article)
     }
 }
 
