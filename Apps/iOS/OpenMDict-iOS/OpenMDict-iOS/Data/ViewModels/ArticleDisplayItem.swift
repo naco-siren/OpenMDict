@@ -44,14 +44,6 @@ nonisolated extension PageItem {
     /// The header title: the key, or "query → key" for a fallback hit
     /// (`MDictWordEntry.fallback`), as the Action Extension does.
     var displayWord: String { displayTitle }
-
-    /// This article with `entry`'s content, by the framework's rule for an
-    /// answer (`PageItem.filled(with:)`): an entry a fallback found is shown
-    /// under the key it matched, labelled with the word looked up (which this
-    /// article was pending for); a direct hit keeps this article's key.
-    func filled(with entry: MDictWordEntry) -> ArticleDisplayItem {
-        filled(with: OpenMDictPageProvider.result(of: entry, askedFor: self.entry))
-    }
 }
 
 // MARK: - Handoff Support

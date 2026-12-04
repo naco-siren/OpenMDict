@@ -16,8 +16,11 @@ import PadReaderCore
 import PadReaderData
 import PadReaderUI
 
-/// Keeps the instance number of each dictionary it has listed, so a page
-/// container can tell a replaced dictionary from the one it watched.
+/// One per scene: MainSplitViewController creates it and hands it to
+/// CompactTabBarController and every page container of the window, so that
+/// one object answers them all. It keeps the instance number of each
+/// dictionary it has listed, so a page container can tell a replaced
+/// dictionary from the one it watched.
 final class OpenMDictPageProvider: PageContentProvider {
 
     /// The dictionary object an id was last listed with, and its instance
@@ -81,11 +84,14 @@ final class OpenMDictPageProvider: PageContentProvider {
     }
 
     /// An article as opening one looks it up: with every fallback
-    /// (`MDict.lookup`'s default) in the dictionary listed now. nil while the
-    /// dictionary is not listed or not open, as `lookup` gives nothing then;
-    /// `.notFound` when it is open and lacks the word.
+    /// (`MDict.lookup`'s default) in the dictionary listed now. nil while
+    /// that dictionary is not listed, or neither open nor loaded; then the
+    /// waiting-article decision fills it once it has loaded. `.notFound`
+    /// when the lookup finds nothing, also for a loaded dictionary without
+    /// a reader.
     func pageContent(for entry: EntryReference) -> PageLookupResult? {
-        guard let dict = DictionaryService.shared.dict(id: entry.sourceID), dict.isLoaded else { return nil }
+        guard let dict = DictionaryService.shared.dict(id: entry.sourceID),
+              dict.isLoaded || dict.state == .loaded else { return nil }
         guard let found = dict.lookup(entry.key) else {
             return PageLookupResult(entry: entry, content: .notFound)
         }
@@ -105,7 +111,7 @@ final class OpenMDictPageProvider: PageContentProvider {
     /// The answer for `found`, looked up as `entry`: a fallback hit is the
     /// entry under the key it matched, labelled with the key asked; a direct
     /// hit, case variants included, keeps the entry asked for.
-    nonisolated static func result(of found: MDictWordEntry,
+    private nonisolated static func result(of found: MDictWordEntry,
                                    askedFor entry: EntryReference) -> PageLookupResult {
         let content = PageContent.loaded(html: found.article.html, css: nil)
         guard found.fallback != nil else { return PageLookupResult(entry: entry, content: content) }

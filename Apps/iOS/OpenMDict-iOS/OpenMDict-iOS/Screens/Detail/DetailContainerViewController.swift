@@ -33,11 +33,8 @@ class DetailContainerViewController: UIViewController {
     /// Seeded from the persisted level when the user has the Remember Zoom Level
     /// toggle on (Settings.app → Appearance); otherwise starts at the default.
     ///
-    /// Lazy because `isCompactLayoutInstance` is assigned by the owning
-    /// controller *after* `init()` returns (e.g. CompactTabBarController sets
-    /// it on its `lookupDetailContainer` immediately after construction).
-    /// Inline initialization would always read `false` and pull the regular
-    /// trait's persisted value into the compact instance.
+    /// Lazy, so the persisted level is read when zoom is first used rather
+    /// than when the container is created.
     private lazy var zoom = ZoomLevel(
         UserDefaults.shared.initialZoomLevel(compact: isCompactLayoutInstance)
     )
@@ -71,11 +68,11 @@ class DetailContainerViewController: UIViewController {
     var onSearchDeactivated: (() -> Void)?
 
     /// True if this instance belongs to the compact (tab bar) layout path.
-    /// Set by `CompactTabBarController` on its `lookupDetailContainer`.
+    /// Passed by `CompactTabBarController` for its `lookupDetailContainer`.
     /// The regular split view's secondary column keeps the default (`false`).
     /// Used to gate `canPerformAction` so only the instance matching the current
     /// layout (regular ↔ compact) claims keyboard shortcuts.
-    var isCompactLayoutInstance: Bool = false
+    let isCompactLayoutInstance: Bool
 
     /// True while a `willTransition(to:with:)` animation is in-flight.
     /// Prevents `ensureCorrectChild()` in `viewDidLayoutSubviews` from
@@ -86,21 +83,35 @@ class DetailContainerViewController: UIViewController {
 
     /// The watch kept for the pending articles of one dictionary id.
     private struct DictWatch {
-        /// Re-check on changes that can bring, remove or replace the
-        /// dictionary, or change whether a missing one is expected.
-        var triggers: [AnyCancellable]
-        /// The object the list held for the id at the last check. Weak: a
-        /// freed object reads nil, which differs from any listed object.
-        weak var bound: MDict?
-        /// That object's load-state subscription.
-        var loadState: AnyCancellable?
+        /// Re-checks one main-queue turn after the watch starts, and after
+        /// each change the page provider reports that can bring, remove or
+        /// replace the dictionary, or change whether a missing one is
+        /// expected.
+        var library: AnyCancellable
+        /// The instance the provider listed under the id at the last check;
+        /// nil before the first check and while none is listed.
+        var instance: Int?
+        /// That instance's changes (its load state).
+        var instanceChanges: AnyCancellable?
     }
 
     /// Per-dictionary watches for pending articles (dictId → watch)
     private var pendingDictSubscriptions: [String: DictWatch] = [:]
 
-    /// Answers the open paths' questions about dictionaries and articles.
-    private let pageProvider: any PageContentProvider = OpenMDictPageProvider()
+    /// Answers the open paths' questions about dictionaries and articles:
+    /// the scene's provider, shared with the shells and the window's other
+    /// containers so one object answers them all.
+    private let pageProvider: any PageContentProvider
+
+    init(pageProvider: any PageContentProvider, isCompactLayoutInstance: Bool = false) {
+        self.pageProvider = pageProvider
+        self.isCompactLayoutInstance = isCompactLayoutInstance
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
     
     /// All articles (for state restoration)
     var allArticles: [ArticleDisplayItem] { articles }
@@ -371,27 +382,22 @@ class DetailContainerViewController: UIViewController {
     // MARK: - Pending Article Subscriptions
 
     /// Watches dictionary `id` for the pending articles that wait on it until a
-    /// check ends the wait. Each check looks at the object the service lists
+    /// check ends the wait. Each check looks at the instance the provider lists
     /// under `id` now, so a deleted, failed or re-imported dictionary is seen.
     private func subscribeToDict(id: String) {
         // A watch still in the table keeps its triggers, so it already covers `id`.
         guard pendingDictSubscriptions[id] == nil else { return }
-        let listing = DictionaryService.shared.$allDictionaries
+        // The first check runs one main-queue turn later even when nothing
+        // changes: a dictionary that is already ready, failed or gone sends
+        // no further signal.
+        let library = pageProvider.libraryChanges.prepend(())
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.checkPendingDict(id: id) }
-        // Records and iCloud imports change whether a missing dictionary is
-        // still expected, without changing the list.
-        let records = DictMetadataService.shared.$revision.dropFirst()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.checkPendingDict(id: id) }
-        let imports = CoreDataStack.shared.cloudKitImportCompletedPublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.checkPendingDict(id: id) }
-        pendingDictSubscriptions[id] = DictWatch(triggers: [listing, records, imports])
+        pendingDictSubscriptions[id] = DictWatch(library: library, instance: nil, instanceChanges: nil)
     }
 
-    /// Decides for the pending articles of dictionary `id`, from the object
-    /// the service lists under `id` now and that object's load state.
+    /// Decides for the pending articles of dictionary `id`, from the instance
+    /// the provider lists under `id` now and its readiness.
     private func checkPendingDict(id: String) {
         guard var watch = pendingDictSubscriptions[id] else { return }
         // Nothing waits on `id` any more (closed or already filled): stop watching.
@@ -400,18 +406,20 @@ class DetailContainerViewController: UIViewController {
             return
         }
         // Read now, after the main-queue hop: the list and state are current.
-        let dict = DictionaryService.shared.dict(id: id)
-        if dict == nil || dict !== watch.bound {
-            // Added, removed or replaced: follow the object listed now.
-            watch.bound = dict
-            watch.loadState = dict?.$state.dropFirst()
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in self?.checkPendingDict(id: id) }
+        let listed = pageProvider.listedSource(id)
+        if listed == nil || listed?.instance != watch.instance {
+            // Added, removed or replaced: follow the instance listed now.
+            watch.instance = listed?.instance
+            watch.instanceChanges = listed.map { _ in
+                pageProvider.sourceChanges(of: id)
+                    .receive(on: DispatchQueue.main)
+                    .sink { [weak self] _ in self?.checkPendingDict(id: id) }
+            }
             pendingDictSubscriptions[id] = watch
         }
         let action = PendingPageSource.decide(
-            source: dict.map { Self.readiness(of: $0.state) },
-            expected: dict == nil && pageProvider.isSourceExpected(id))
+            source: listed?.readiness,
+            expected: listed == nil && pageProvider.isSourceExpected(id))
         debugLog("⏳ [\(instanceID)] Pending on \(id): \(action)")
         guard action != .keepWaiting else { return }
         // Removed before acting, so that a watch armed meanwhile (for example
@@ -419,27 +427,13 @@ class DetailContainerViewController: UIViewController {
         pendingDictSubscriptions.removeValue(forKey: id)
         switch action {
         case .resolve:
-            if let dict { handleDictLoaded(dict) }
+            handleDictLoaded(id: id)
         case .giveUp:
             markLoadFailed(dictId: id)
         case .sourceGone:
             endWaitForGoneDict(dictId: id)
         case .keepWaiting:
             break
-        }
-    }
-
-    /// How far a listed dictionary has come, as the pending-article decision
-    /// reads it.
-    private nonisolated static func readiness(of state: MDictLoadState) -> PendingPageSource.Readiness {
-        switch state {
-        case .loaded:
-            return .ready
-        case .unloaded, .loading, .metadataLoaded:
-            return .opening
-        case .error:
-            // Nothing loads a failed dictionary again by itself.
-            return .failed
         }
     }
 
@@ -514,62 +508,86 @@ class DetailContainerViewController: UIViewController {
         }
     }
 
-    /// When a subscribed dictionary loads, update its pending articles
-    private func handleDictLoaded(_ dict: MDict) {
-        if fillPendingArticles(from: { $0.dictId == dict.id ? dict : nil }) {
+    /// When a watched dictionary is ready, fill its pending articles.
+    private func handleDictLoaded(id: String) {
+        if fillPendingArticles(where: { $0.dictId == id }) {
             syncStateToActiveChild()
         }
     }
-    
+
     /// Load pending articles if their dictionaries are already loaded
     /// Called on viewDidLoad to handle cases where dict loaded before this VC
     private func loadPendingArticlesIfReady() {
-        let loaded = fillPendingArticles(from: { article in
-            guard let dict = DictionaryService.shared.dict(id: article.dictId),
-                  dict.state == .loaded else { return nil }
-            return dict
+        let loaded = fillPendingArticles(where: { article in
+            pageProvider.listedSource(article.dictId)?.readiness == .ready
         })
         if loaded {
             syncStateToActiveChild()
         }
     }
 
-    /// Looks up every pending article whose dictionary `dictionary` gives
-    /// (loaded) and fills it with the result, or marks it not found. An
+    /// Asks the page provider about every pending article `isEligible`
+    /// accepts and fills it with the answer, or marks it not found. An
     /// article a fallback found under another key takes that key's id; when
     /// an article with that id is already shown, the pending one is dropped
     /// instead (as `handleEntryLink` does) so that no two articles share an
-    /// id. Returns whether any article changed.
-    private func fillPendingArticles(from dictionary: (ArticleDisplayItem) -> MDict?) -> Bool {
-        // Set by the resolver for the page it was just asked about; the step
-        // for that page is reported before the resolver runs again.
-        var sourceID = ""
-        // The closures run while `openPages` is being changed: they must
-        // not read `articles`, `currentCompactIndex` or `openPages`.
+    /// id. Every answer is read before the list changes, so the list is not
+    /// held while the provider runs. Returns whether any article changed.
+    private func fillPendingArticles(where isEligible: (ArticleDisplayItem) -> Bool) -> Bool {
+        let outcomes: [PendingPageResolution.Outcome<ArticleDisplayItem>?] =
+            articles.filter { Self.isPending($0) }.map { article in
+                guard isEligible(article) else { return nil }
+                return Self.fillOutcome(for: article, answer: pageProvider.pageContent(for: article.entry))
+            }
+        // The pass visits the pending articles front to back, once each: the
+        // order the answers were read in. The closures run while `openPages`
+        // is being changed: they must not read `articles`,
+        // `currentCompactIndex` or `openPages`.
+        var next = 0
         return openPages.resolvePending(
             id: { $0.id },
             isPending: { Self.isPending($0) },
-            resolve: { article in
-                guard let dict = dictionary(article) else { return nil }
-                sourceID = dict.id
-                if let entry = dict.lookup(article.word) {
-                    return .found(article.filled(with: entry))
-                }
-                var missing = article
-                missing.contentState = .notFound
-                return .missing(missing)
+            resolve: { _ in
+                defer { next += 1 }
+                return next < outcomes.count ? outcomes[next] : nil
             },
-            onStep: { step in
-                switch step {
-                case .dropped(_, let pending, let resolved):
-                    debugLog("📖 Pending article \(pending.word) found \(resolved.word), already shown; dropped")
-                case .filled(_, let pending, _):
-                    debugLog("📖 Loaded pending article: \(pending.word) from \(sourceID)")
-                case .markedMissing(_, let pending):
-                    debugLog("⚠️ Word not found: \(pending.word) in \(sourceID)")
-                }
-            }
+            onStep: { step in debugLog(Self.describeFill(step)) }
         )
+    }
+
+    /// What the provider's answer does to a pending article: loaded content
+    /// fills it, `.notFound` marks it not found under its own id, and any
+    /// other answer, or none, leaves it pending.
+    private nonisolated static func fillOutcome(
+        for article: ArticleDisplayItem, answer: PageLookupResult?
+    ) -> PendingPageResolution.Outcome<ArticleDisplayItem>? {
+        guard let answer else { return nil }
+        switch answer.content {
+        case .loaded:
+            return .found(article.filled(with: answer))
+        case .notFound:
+            var missing = article
+            missing.contentState = .notFound
+            return .missing(missing)
+        case .pending, .unavailable, .loadFailed:
+            return nil
+        }
+    }
+
+    /// A fill step as a debug line. Matching stays in this nonisolated
+    /// helper: the same match written inline in main-actor code crashes the
+    /// Swift 6.3.2 optimizer in Release builds.
+    private nonisolated static func describeFill(
+        _ step: PendingPageResolution.Step<ArticleDisplayItem>
+    ) -> String {
+        switch step {
+        case .dropped(_, let pending, let resolved):
+            return "📖 Pending article \(pending.word) found \(resolved.word), already shown; dropped"
+        case .filled(_, let pending, _):
+            return "📖 Loaded pending article: \(pending.word) from \(pending.dictId)"
+        case .markedMissing(_, let pending):
+            return "⚠️ Word not found: \(pending.word) in \(pending.dictId)"
+        }
     }
     
     // MARK: - Child Management

@@ -35,13 +35,7 @@ class CompactTabBarController: UITabBarController {
 
     /// Tab 0: Lookup — word search + article display
     let lookupWordListVC = WordListViewController()
-    let lookupDetailContainer: DetailContainerViewController = {
-        let vc = DetailContainerViewController()
-        // Tag so keyboard-shortcut canPerformAction can distinguish this
-        // instance from the regular split view's off-screen one.
-        vc.isCompactLayoutInstance = true
-        return vc
-    }()
+    let lookupDetailContainer: DetailContainerViewController
     private(set) lazy var lookupNav: UINavigationController = {
         let nav = UINavigationController(rootViewController: lookupWordListVC)
         nav.tabBarItem = UITabBarItem(
@@ -149,8 +143,9 @@ class CompactTabBarController: UITabBarController {
 
     private var cancellables = Set<AnyCancellable>()
 
-    /// Builds the article that a word, bookmark or history tap opens.
-    private let pageProvider = OpenMDictPageProvider()
+    /// The scene's page provider (MainSplitViewController's): builds the
+    /// article a tap opens and answers every page container of the window.
+    private let pageProvider: OpenMDictPageProvider
 
     /// Loading modal for long-running operations (import)
     private weak var loadingVC: LoadingViewController?
@@ -173,8 +168,13 @@ class CompactTabBarController: UITabBarController {
 
     // MARK: - Initialization
 
-    init(flows: any ReaderFlows) {
+    init(flows: any ReaderFlows, pageProvider: OpenMDictPageProvider) {
         self.flows = flows
+        self.pageProvider = pageProvider
+        // Tag so keyboard-shortcut canPerformAction can distinguish this
+        // instance from the regular split view's off-screen one.
+        lookupDetailContainer = DetailContainerViewController(
+            pageProvider: pageProvider, isCompactLayoutInstance: true)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -666,7 +666,7 @@ class CompactTabBarController: UITabBarController {
             sourceTitle: bookmark.dictName)
 
         // Push a fresh detail container for single-article view
-        let detailVC = DetailContainerViewController()
+        let detailVC = DetailContainerViewController(pageProvider: pageProvider)
         detailVC.onArticlesEmptied = { [weak self] in
             self?.bookmarksNav.popViewController(animated: true)
         }
@@ -694,7 +694,7 @@ class CompactTabBarController: UITabBarController {
             for: EntryReference(sourceID: historyItem.dictId, key: historyItem.word),
             sourceTitle: historyItem.dictName ?? historyItem.dictId)
 
-        let detailVC = DetailContainerViewController()
+        let detailVC = DetailContainerViewController(pageProvider: pageProvider)
         detailVC.onArticlesEmptied = { [weak self] in
             self?.historyNav.popViewController(animated: true)
         }

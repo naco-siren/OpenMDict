@@ -35,7 +35,7 @@ class MainSplitViewController: UISplitViewController {
 
     private let dictionaryListVC = DictionaryListViewController()
     private let wordListVC = WordListViewController()
-    private let detailContainer = DetailContainerViewController()
+    private let detailContainer: DetailContainerViewController
     /// Builds the management screens. The factory never memoizes, so each
     /// screen is resolved once into a lazy var below; the secondary-swap
     /// guard in `configureColumns` relies on that identity.
@@ -48,11 +48,12 @@ class MainSplitViewController: UISplitViewController {
     private lazy var bookmarkListVC = BookmarkListViewController()
     private lazy var lookupHistoryListVC = LookupHistoryListViewController()
 
-    /// Builds the article that a word, bookmark or history tap opens.
-    private let pageProvider = OpenMDictPageProvider()
+    /// The scene's page provider: builds the article a word, bookmark or
+    /// history tap opens and answers every page container of the window.
+    private let pageProvider: OpenMDictPageProvider
 
     /// Compact layout: UITabBarController shown when the split view collapses.
-    private(set) lazy var compactTabBarController = CompactTabBarController(flows: flows)
+    private(set) lazy var compactTabBarController = CompactTabBarController(flows: flows, pageProvider: pageProvider)
 
     // MARK: - State
 
@@ -116,6 +117,9 @@ class MainSplitViewController: UISplitViewController {
         flows: any ReaderFlows = OpenMDictFlows()
     ) {
         self.flows = flows
+        let pageProvider = OpenMDictPageProvider()
+        self.pageProvider = pageProvider
+        detailContainer = DetailContainerViewController(pageProvider: pageProvider)
         super.init(style: .tripleColumn)
         
         self.initialGroupId = initialGroupId
