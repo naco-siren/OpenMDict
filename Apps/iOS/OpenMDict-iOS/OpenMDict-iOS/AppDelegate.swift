@@ -18,7 +18,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         let defaults: [String: Any] = [
             "appearanceMode": 1,    // .system
             "searchResultVolume": 2, // .normal (Default)
-            "articlesCapacity": 1,  // .normal (Default)
+            "articlesCapacity": 1,  // .standard (Default)
             "searchAutoFocus": true,
             "dictionaryLoadOrder": 1,  // .auto (tiered lexicographic)
             "showLookupCount": true,

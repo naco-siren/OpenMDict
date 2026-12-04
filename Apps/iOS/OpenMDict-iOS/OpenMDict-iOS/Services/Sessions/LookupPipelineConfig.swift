@@ -10,6 +10,7 @@
 //
 
 import Foundation
+import PadReaderCore
 
 /// Pipeline configuration for SpellingLookupSession, scaled by device RAM tier.
 nonisolated enum LookupPipelineConfig {

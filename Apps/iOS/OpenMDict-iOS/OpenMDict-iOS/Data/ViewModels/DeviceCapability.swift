@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import PadReaderCore
 
 /// Device capability classification based on physical RAM.
 ///
@@ -13,17 +14,7 @@ import Foundation
 /// and this type is thread-safe (read-only system value, `static let` with dispatch_once).
 nonisolated enum DeviceCapability {
 
-    enum RAMTier {
-        case low      // <= 2 GB
-        case medium   // 3–4 GB
-        case high     // >= 6 GB
-    }
-
-    /// Determined once at first access, cached for process lifetime.
-    static let ramTier: RAMTier = {
-        let gb = ProcessInfo.processInfo.physicalMemory / (1024 * 1024 * 1024)
-        if gb <= 2 { return .low }
-        if gb <= 4 { return .medium }
-        return .high
-    }()
+    /// low: up to 2 GB, medium: 3–4 GB, high: 5 GB and more (PadReaderCore's
+    /// `MemoryTier`). Determined once at first access, cached for process lifetime.
+    static let ramTier = MemoryTier(physicalMemory: ProcessInfo.processInfo.physicalMemory)
 }
