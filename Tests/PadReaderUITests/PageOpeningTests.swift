@@ -250,7 +250,7 @@ struct PageOpeningTests {
     @Test("A retry answered directly under another key leaves only that key's page, unlabelled")
     func directRetryUnderAnotherKeyLeavesOnePage() {
         let provider = PageContentProviderTests.ScriptedProvider()
-        provider.listing = ListedSource(title: "S")
+        provider.listing = ListedSource(title: "S", instance: 1, readiness: .ready)
         provider.expectedSource = true
         let guide = EntryReference(sourceID: "src", key: "guide/")
         let guideIndex = EntryReference(sourceID: "src", key: "guide/index.html")

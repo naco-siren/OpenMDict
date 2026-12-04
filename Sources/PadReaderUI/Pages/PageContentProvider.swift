@@ -11,23 +11,36 @@
 //  Answers are synchronous on the main actor, so an open stays one step:
 //  the page is in the list before the caller records or shows anything. A
 //  source that fetches content later answers `.pending`, and the page
-//  waits until a resolver asks again after the source changes.
+//  waits until the provider reports the content's arrival and a resolver
+//  asks again.
 //
 
+import Combine
 import Foundation
 import PadReaderCore
 
-/// A source the library lists now.
-///
-/// It holds what opening a page reads about a source: the title its pages
-/// show.
+/// A source the library lists now: what opening a page and watching a
+/// waiting page read about it.
 public struct ListedSource: Hashable, Sendable {
 
     /// The source's display name, as its pages show it.
     public let title: String
 
-    public init(title: String) {
+    /// Which instance of the source is listed: the same value on every
+    /// call while the same instance stays listed, and a new value whenever
+    /// a different instance is listed. A change to the same instance, such
+    /// as reopening it in place, is reported through
+    /// `PageContentProvider.sourceChanges(of:)` instead. Values compare only
+    /// within one provider.
+    public let instance: Int
+
+    /// How far the listed instance has come towards serving content.
+    public let readiness: PendingPageSource.Readiness
+
+    public init(title: String, instance: Int, readiness: PendingPageSource.Readiness) {
         self.title = title
+        self.instance = instance
+        self.readiness = readiness
     }
 }
 
@@ -41,12 +54,14 @@ public struct ListedSource: Hashable, Sendable {
 ///   them.
 /// - `nil` means the source cannot answer now; whatever decides waiting
 ///   pages decides this page too. `.pending` means the provider has the
-///   request in hand. The page waits: on each change of the source that
-///   the caller observes, `PendingPageSource` decides the waiting pages,
-///   and when it says `.resolve` the caller asks for the content again; an
-///   answer still `.pending` keeps the page waiting. No member of this
-///   protocol reports the content's arrival, so content that arrives
-///   without such a change waits for the next one.
+///   request in hand and reports, through `sourceChanges(of:)`, when the
+///   content is there; a later call then answers with it. Asked again for
+///   an entry it is already fetching, it answers `.pending` without
+///   starting a second fetch: every check and every arrival asks again for
+///   every waiting page of the source. The page waits: on each change the
+///   caller observes, `PendingPageSource` decides the waiting pages, and
+///   when it says `.resolve` the caller asks for the content again; an
+///   answer still `.pending` keeps the page waiting.
 /// - An answer may start fetching content, but it must not change the open
 ///   pages or notify observers synchronously.
 /// - A direct answer carries the entry asked for. An answer that carries
@@ -57,8 +72,9 @@ public struct ListedSource: Hashable, Sendable {
 ///   the waiting page with it through `PageItem.filled(with:)` keeps the
 ///   page's id, and a missing page never appears under another id.
 ///
-/// `listedSource(_:)` names the sources that `PendingPageSource` calls "in
-/// the collection", and `isSourceExpected(_:)` is its `expected`.
+/// `listedSource(_:)` gives what `PendingPageSource` decides from, the
+/// listed instance's readiness, and `isSourceExpected(_:)` gives its
+/// `expected` for a source that is not listed.
 @MainActor
 public protocol PageContentProvider {
 
@@ -69,6 +85,23 @@ public protocol PageContentProvider {
     /// example before the library has been read. Asked only about a source
     /// that is not listed.
     func isSourceExpected(_ sourceID: String) -> Bool
+
+    /// Emits after each change that can list, unlist or replace a source,
+    /// or change whether a source that is not listed is expected. Never on
+    /// subscription. It may emit before the change can be read: a page
+    /// container receives it a main-queue turn later and asks again then.
+    var libraryChanges: AnyPublisher<Void, Never> { get }
+
+    /// Emits after each change of the instance listed under `sourceID` when
+    /// this is called: its readiness, or the arrival of content it answered
+    /// `.pending` for. Never on subscription. It may emit before the change
+    /// can be read; a page container receives it a main-queue turn later.
+    /// It may go on emitting after another instance is listed; a page
+    /// container then rereads the listing and follows the new instance.
+    /// When nothing is listed, it returns a publisher that never emits.
+    /// Report the arrival of content from the main actor, after the answer
+    /// that said `.pending` returned.
+    func sourceChanges(of sourceID: String) -> AnyPublisher<Void, Never>
 
     /// The content of `entry`, by the answer contract above. After a loose
     /// match the answer carries the entry found and `resolvedFrom` set to

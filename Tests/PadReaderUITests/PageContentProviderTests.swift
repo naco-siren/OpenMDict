@@ -1,3 +1,4 @@
+import Combine
 import Testing
 import PadReaderCore
 @testable import PadReaderUI
@@ -60,6 +61,8 @@ struct PageContentProviderTests {
         func isSourceExpected(_ sourceID: String) -> Bool { expectedSource }
         func pageContent(for entry: EntryReference) -> PageLookupResult? { content }
         func resolveSelection(_ text: String, inSource sourceID: String) -> PageLookupResult? { selection }
+        var libraryChanges: AnyPublisher<Void, Never> { Empty().eraseToAnyPublisher() }
+        func sourceChanges(of sourceID: String) -> AnyPublisher<Void, Never> { Empty().eraseToAnyPublisher() }
     }
 
     // MARK: - Pages for an entry
@@ -274,7 +277,7 @@ struct PageContentProviderTests {
     func selectionAnsweredNotFound() {
         let provider = ScriptedProvider()
         let entry = EntryReference(sourceID: "src", key: "notes/a.txt")
-        provider.listing = ListedSource(title: "S")
+        provider.listing = ListedSource(title: "S", instance: 1, readiness: .ready)
         provider.selection = PageLookupResult(entry: entry, content: .notFound)
 
         #expect(provider.page(forSelection: "Notes", inSource: "src") == nil)
@@ -286,5 +289,40 @@ struct PageContentProviderTests {
         #expect(page?.sourceTitle == "S")
         #expect(page?.displayTitle == "Notes")
         #expect(page?.content.html == "<p>n</p>")
+    }
+
+    // MARK: - Listed sources
+
+    @Test("A listed source carries the instance and readiness the provider reports")
+    func listedSourceCarriesInstanceAndReadiness() {
+        let provider = FakePageContentProvider()
+        let letters = provider.listedSource("box-letters")
+        #expect(letters?.title == FakeReferenceDomain.letters.title)
+        #expect(letters?.instance == 1)
+        #expect(letters?.readiness == .ready)
+
+        provider.replace("box-letters")
+        #expect(provider.listedSource("box-letters")?.instance == 2)
+        #expect(provider.listedSource("box-ledgers")?.instance == 1)
+
+        provider.closed = ["box-letters"]
+        #expect(provider.listedSource("box-letters")?.readiness == .opening)
+
+        provider.closed = []
+        provider.failed = ["box-letters"]
+        #expect(provider.listedSource("box-letters")?.readiness == .failed)
+        #expect(provider.listedSource("box-ledgers")?.readiness == .ready)
+
+        provider.listed["box-letters"] = nil
+        #expect(provider.listedSource("box-letters") == nil)
+    }
+
+    @Test("Repeated listings of the same instance give one value")
+    func repeatedListingsGiveOneInstance() {
+        let provider = FakePageContentProvider()
+        let instances = (0..<3).compactMap { _ in provider.listedSource("box-letters")?.instance }
+        #expect(instances.count == 3)
+        #expect(Set(instances).count == 1)
+        #expect(provider.requests == Array(repeating: .listed("box-letters"), count: 3))
     }
 }

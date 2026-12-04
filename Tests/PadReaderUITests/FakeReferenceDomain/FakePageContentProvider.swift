@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import PadReaderCore
 import PadReaderUI
@@ -6,6 +7,13 @@ import PadReaderUI
 /// and its titles differ from them; a path asked for without its ".txt"
 /// extension stands in for a loose match. It notes every question, in
 /// order, and it can hold content back so that answers come in two steps.
+/// It also models a box that becomes ready later (`closed`, then
+/// `sourceChanged`), one that cannot open (`failed`), one that is removed
+/// (`listed[id] = nil`, then `libraryChanged()`), one replaced by another
+/// instance (`replace`, then `libraryChanged()`), and content that arrives
+/// later (`defersContent`, `completeFetches()`, then `sourceChanged`).
+/// Asked again for a paper it is still fetching, it answers `.pending`
+/// again without fetching twice.
 @MainActor
 final class FakePageContentProvider: PageContentProvider {
 
@@ -14,6 +22,7 @@ final class FakePageContentProvider: PageContentProvider {
         case expected(String)
         case content(EntryReference)
         case selection(String, String)
+        case changes(String)
     }
 
     /// Every question asked, in order.
@@ -29,6 +38,13 @@ final class FakePageContentProvider: PageContentProvider {
     var defersContent = false
     private var fetching: Set<String> = []
     private var fetched: Set<String> = []
+    /// Listed boxes that cannot open: their readiness is `.failed`, and
+    /// they answer no content.
+    var failed: Set<String> = []
+    /// The instance listed under each id: 1 until `replace` is called.
+    private(set) var instances: [String: Int] = [:]
+    private let library = PassthroughSubject<Void, Never>()
+    private var changeSubjects: [String: PassthroughSubject<Void, Never>] = [:]
 
     init(listing boxes: [FakeReferenceDomain.Box] = FakeReferenceDomain.boxes) {
         for box in boxes { listed[box.id] = box }
@@ -40,9 +56,33 @@ final class FakePageContentProvider: PageContentProvider {
         fetching.removeAll()
     }
 
+    /// Another instance is listed under `boxID` after this call.
+    func replace(_ boxID: String) {
+        instances[boxID] = instance(of: boxID) + 1
+    }
+
+    /// Sends a library change.
+    func libraryChanged() {
+        library.send()
+    }
+
+    /// Sends a change of the instance listed under `boxID` now.
+    func sourceChanged(_ boxID: String) {
+        changes(of: boxID, instance: instance(of: boxID)).send()
+    }
+
+    /// Sends a change of an earlier instance listed under `boxID`.
+    func sourceChanged(_ boxID: String, instance: Int) {
+        changes(of: boxID, instance: instance).send()
+    }
+
     func listedSource(_ sourceID: String) -> ListedSource? {
         requests.append(.listed(sourceID))
-        return listed[sourceID].map { ListedSource(title: $0.title) }
+        return listed[sourceID].map { box in
+            ListedSource(title: box.title, instance: instance(of: box.id),
+                         readiness: failed.contains(box.id) ? .failed
+                             : closed.contains(box.id) ? .opening : .ready)
+        }
     }
 
     func isSourceExpected(_ sourceID: String) -> Bool {
@@ -52,7 +92,7 @@ final class FakePageContentProvider: PageContentProvider {
 
     func pageContent(for entry: EntryReference) -> PageLookupResult? {
         requests.append(.content(entry))
-        guard let box = listed[entry.sourceID], !closed.contains(box.id) else { return nil }
+        guard let box = listed[entry.sourceID], !closed.contains(box.id), !failed.contains(box.id) else { return nil }
         if let paper = box.papers.first(where: { $0.key == entry.key }) {
             return PageLookupResult(entry: entry, title: paper.title, content: content(of: paper, in: box))
         }
@@ -62,6 +102,16 @@ final class FakePageContentProvider: PageContentProvider {
                                     resolvedFrom: entry.key)
         }
         return PageLookupResult(entry: entry, content: .notFound)
+    }
+
+    var libraryChanges: AnyPublisher<Void, Never> {
+        library.eraseToAnyPublisher()
+    }
+
+    func sourceChanges(of sourceID: String) -> AnyPublisher<Void, Never> {
+        requests.append(.changes(sourceID))
+        guard listed[sourceID] != nil else { return Empty().eraseToAnyPublisher() }
+        return changes(of: sourceID, instance: instance(of: sourceID)).eraseToAnyPublisher()
     }
 
     /// Selections name titles: an exact title leads to its paper, one that
@@ -78,6 +128,18 @@ final class FakePageContentProvider: PageContentProvider {
                                     title: paper.title, content: Self.loaded(paper), resolvedFrom: text)
         }
         return nil
+    }
+
+    private func instance(of boxID: String) -> Int {
+        instances[boxID] ?? 1
+    }
+
+    private func changes(of boxID: String, instance: Int) -> PassthroughSubject<Void, Never> {
+        let key = "\(boxID)#\(instance)"
+        if let subject = changeSubjects[key] { return subject }
+        let subject = PassthroughSubject<Void, Never>()
+        changeSubjects[key] = subject
+        return subject
     }
 
     private func content(of paper: FakeReferenceDomain.Paper, in box: FakeReferenceDomain.Box) -> PageContent {

@@ -6,12 +6,12 @@
 //  that source may have changed.
 //
 //  Why: a page opened before its source could serve it waits. The source
-//  can then become ready, fail to open, leave the collection, or be
-//  replaced by another object under the same id, and the collection may
-//  be empty, or not read yet, when the page starts to wait. A page whose
+//  can then become ready, fail to open, leave the library, or be
+//  replaced by another object under the same id, and the library may be
+//  empty, or still unread, when the page starts to wait. A page whose
 //  wait nothing can end stays a waiting page for good. So the caller asks
 //  again on every change it can observe, always about the source the
-//  collection holds now, and every answer either ends the wait or keeps
+//  library holds now, and every answer either ends the wait or keeps
 //  it for a reason that can still change.
 //
 //  The type holds no state and watches nothing.
@@ -21,7 +21,7 @@ import Foundation
 
 public enum PendingPageSource {
 
-    /// How far a source that is in the collection has come.
+    /// How far a source that is in the library has come.
     public enum Readiness: Sendable, Equatable {
         /// Still opening. It will become ready or fail.
         case opening
@@ -50,22 +50,22 @@ public enum PendingPageSource {
     /// Decides for the pages waiting on one source. Every action but
     /// `keepWaiting` leaves no page waiting on it.
     ///
-    /// | source in the collection | expected | action       |
-    /// |--------------------------|----------|--------------|
-    /// | opening                  | any      | keep waiting |
-    /// | ready                    | any      | resolve      |
-    /// | failed                   | any      | give up      |
-    /// | none                     | yes      | keep waiting |
-    /// | none                     | no       | source gone  |
+    /// | source in the library | expected | action       |
+    /// |-----------------------|----------|--------------|
+    /// | opening               | any      | keep waiting |
+    /// | ready                 | any      | resolve      |
+    /// | failed                | any      | give up      |
+    /// | none                  | yes      | keep waiting |
+    /// | none                  | no       | source gone  |
     ///
     /// - Parameters:
-    ///   - source: The readiness of the source the collection holds under
+    ///   - source: The readiness of the source the library holds under
     ///     the pages' source id now, or `nil` when it holds none. Pass the
     ///     source held now, never one remembered from an earlier call: a
     ///     source that was replaced is a different source.
-    ///   - expected: Whether a source missing from the collection may
-    ///     still join it, for example because the collection has not been
-    ///     read yet or because the caller's records still know it.
+    ///   - expected: Whether a source missing from the library may still
+    ///     join it, for example because the library is still unread
+    ///     or because the caller's records still know it.
     ///     Ignored when `source` is not `nil`, so a caller may skip
     ///     working it out then.
     public static func decide(source: Readiness?, expected: Bool) -> Action {

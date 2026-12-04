@@ -1,3 +1,4 @@
+import Combine
 import Testing
 import PadReaderCore
 @testable import PadReaderUI
@@ -63,7 +64,7 @@ struct PageOpeningEquivalenceTests {
         }
 
         func listedSource(_ sourceID: String) -> ListedSource? {
-            listedTitle(sourceID).map { ListedSource(title: $0) }
+            listedTitle(sourceID).map { ListedSource(title: $0, instance: 1, readiness: ready ? .ready : .opening) }
         }
 
         func isSourceExpected(_ sourceID: String) -> Bool {
@@ -83,6 +84,14 @@ struct PageOpeningEquivalenceTests {
 
         func resolveSelection(_ text: String, inSource sourceID: String) -> PageLookupResult? {
             nil
+        }
+
+        var libraryChanges: AnyPublisher<Void, Never> {
+            Empty().eraseToAnyPublisher()
+        }
+
+        func sourceChanges(of sourceID: String) -> AnyPublisher<Void, Never> {
+            Empty().eraseToAnyPublisher()
         }
     }
 

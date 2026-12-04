@@ -2,22 +2,60 @@
 //  OpenMDictPageProvider.swift
 //  OpenMDict-iOS
 //
-//  What PadReaderUI's open paths take from OpenMDict: the dictionaries
-//  DictionaryService lists, whether one it does not list may still come,
-//  an article's content looked up with every fallback, and the entry a
-//  Jump Search selection finds with full-width folding only. OpenMDict
-//  gives no titles: an article is shown under its key.
+//  What PadReaderUI's open paths and page containers take from OpenMDict:
+//  the dictionaries DictionaryService lists and the instance of each,
+//  whether one it does not list may still come, the changes that can end
+//  an article's wait, an article's content looked up with every fallback,
+//  and the entry a Jump Search selection finds with full-width folding
+//  only. OpenMDict gives no titles: an article is shown under its key.
 //
 
+import Combine
 import OpenMDictKit
 import PadReaderCore
 import PadReaderData
 import PadReaderUI
 
-struct OpenMDictPageProvider: PageContentProvider {
+/// Keeps the instance number of each dictionary it has listed, so a page
+/// container can tell a replaced dictionary from the one it watched.
+final class OpenMDictPageProvider: PageContentProvider {
+
+    /// The dictionary object an id was last listed with, and its instance
+    /// number. Weak: a freed object reads nil, which differs from any listed
+    /// one, so a new object at a reused address still gets a new number.
+    private struct Listing {
+        weak var dict: MDict?
+        var instance: Int
+    }
+
+    private var listings: [String: Listing] = [:]
 
     func listedSource(_ sourceID: String) -> ListedSource? {
-        DictionaryService.shared.dict(id: sourceID).map { ListedSource(title: $0.preferredTitle) }
+        guard let dict = DictionaryService.shared.dict(id: sourceID) else { return nil }
+        return ListedSource(title: dict.preferredTitle,
+                            instance: instance(of: dict, listedAs: sourceID),
+                            readiness: Self.readiness(of: dict.state))
+    }
+
+    /// The dictionary list, and the records and iCloud imports that change
+    /// whether a missing dictionary is expected. The list replays its value
+    /// on subscription, which is not a change, and publishes before it
+    /// changes; containers read it a main-queue turn later.
+    var libraryChanges: AnyPublisher<Void, Never> {
+        Publishers.Merge3(
+            DictionaryService.shared.$allDictionaries.dropFirst().map { _ in },
+            DictMetadataService.shared.$revision.dropFirst().map { _ in },
+            CoreDataStack.shared.cloudKitImportCompletedPublisher.map { _ in })
+            .eraseToAnyPublisher()
+    }
+
+    /// The load state of the dictionary listed under the id now. Articles
+    /// are never answered `.pending`, so no content arrives later.
+    func sourceChanges(of sourceID: String) -> AnyPublisher<Void, Never> {
+        guard let dict = DictionaryService.shared.dict(id: sourceID) else {
+            return Empty().eraseToAnyPublisher()
+        }
+        return dict.$state.dropFirst().map { _ in }.eraseToAnyPublisher()
     }
 
     /// Whether a dictionary the service does not list may still join it: the
@@ -73,5 +111,31 @@ struct OpenMDictPageProvider: PageContentProvider {
         guard found.fallback != nil else { return PageLookupResult(entry: entry, content: content) }
         return PageLookupResult(entry: EntryReference(sourceID: entry.sourceID, key: found.key),
                                 content: content, resolvedFrom: entry.key)
+    }
+
+    /// The instance number of `dict`, listed under `sourceID`: the last one
+    /// given, or the next when another object is listed now.
+    private func instance(of dict: MDict, listedAs sourceID: String) -> Int {
+        var listing = listings[sourceID] ?? Listing(dict: nil, instance: 0)
+        if listing.dict !== dict {
+            listing.dict = dict
+            listing.instance += 1
+            listings[sourceID] = listing
+        }
+        return listing.instance
+    }
+
+    /// How far a listed dictionary has come, as the waiting-article
+    /// decision reads it.
+    private nonisolated static func readiness(of state: MDictLoadState) -> PendingPageSource.Readiness {
+        switch state {
+        case .loaded:
+            return .ready
+        case .unloaded, .loading, .metadataLoaded:
+            return .opening
+        case .error:
+            // Nothing loads a failed dictionary again by itself.
+            return .failed
+        }
     }
 }
