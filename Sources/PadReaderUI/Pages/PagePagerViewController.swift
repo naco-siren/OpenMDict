@@ -19,7 +19,7 @@ import UIKit
 
 /// What the user does with the pager's pages.
 @MainActor
-public protocol PagePagerViewControllerDelegate: AnyObject {
+protocol PagePagerViewControllerDelegate: AnyObject {
     /// The user followed a link that the page view's router turned into an
     /// entry of `sourceID` to open. `fragment` is the link's part after
     /// `#`, nil when it has none. After placing the opened page at index
@@ -46,14 +46,14 @@ public final class PagePagerViewController: UIViewController {
 
     // MARK: - Delegate
 
-    public weak var delegate: (any PagePagerViewControllerDelegate)?
+    weak var delegate: (any PagePagerViewControllerDelegate)?
 
     // MARK: - Pager State
 
     private var pages: [PageItem] = []
     /// id → page, for the data source, which is keyed by the stable page id.
     private var pagesByID: [String: PageItem] = [:]
-    public private(set) var currentPageIndex: Int = 0
+    private(set) var currentPageIndex: Int = 0
     /// Read from the environment when first needed. Every configured cell is set to this step, so cells built later (at launch, while scrolling, after the list changes) show the step last chosen; `setZoomLevel(_:)` changes it.
     private lazy var currentZoomLevel: Int = environment.initialZoomLevel(for: .pager)
     private var bookmarkCancellable: AnyCancellable?
@@ -288,7 +288,7 @@ public final class PagePagerViewController: UIViewController {
     /// ids must be unique; a page appears at most once. Pages whose id was
     /// shown before keep their cell; a page whose content changed reloads
     /// in place. Works before the view loads.
-    public func configure(pages: [PageItem], currentIndex: Int) {
+    func configure(pages: [PageItem], currentIndex: Int) {
         assert(PageItem.idsAreUnique(pages), "Page ids must be unique")
         let oldByID = pagesByID
         self.pages = pages
@@ -333,7 +333,7 @@ public final class PagePagerViewController: UIViewController {
 
     /// Shows the page at `index` and tells the delegate; an index out of
     /// range does nothing.
-    public func showPage(at index: Int, animated: Bool = false) {
+    func showPage(at index: Int, animated: Bool = false) {
         guard index >= 0, index < pages.count else { return }
         currentPageIndex = index
         pageControl.currentPage = index
@@ -345,7 +345,7 @@ public final class PagePagerViewController: UIViewController {
     /// place the page to scroll at index 0 first. When its cell is not laid
     /// out yet it tries once more on the next turn of the main queue. nil
     /// or empty does nothing.
-    public func scroll(toAnchor anchorID: String?) {
+    func scroll(toAnchor anchorID: String?) {
         guard let anchor = anchorID, !anchor.isEmpty else { return }
         let indexPath = IndexPath(item: 0, section: 0)
         if let cell = collectionView.cellForItem(at: indexPath) as? PagerPageCell {
@@ -422,7 +422,7 @@ public final class PagePagerViewController: UIViewController {
 
     // MARK: - Zoom
 
-    public func setZoomLevel(_ level: Int) {
+    func setZoomLevel(_ level: Int) {
         currentZoomLevel = level
         for cell in collectionView.visibleCells {
             (cell as? PagerPageCell)?.setZoomLevel(level)
@@ -441,7 +441,7 @@ public final class PagePagerViewController: UIViewController {
     }
 
     /// As the grid's method of the same name.
-    public func refreshEnhanceDarkModeVisibility() {
+    func refreshEnhanceDarkModeVisibility() {
         for cell in collectionView.visibleCells {
             (cell as? PagerPageCell)?.pageView?.updateEnhanceDarkModeButtonVisibility()
         }
@@ -460,7 +460,7 @@ public final class PagePagerViewController: UIViewController {
 
     /// Shows or hides the find navigator on the current page.
     @available(iOS 16.0, *)
-    public func toggleFind() {
+    func toggleFind() {
         let indexPath = IndexPath(item: currentPageIndex, section: 0)
         guard let cell = collectionView.cellForItem(at: indexPath) as? PagerPageCell else { return }
         if cell.isFindNavigatorVisible {

@@ -4,6 +4,7 @@
 //
 
 import UIKit
+import PadReaderUI
 import OpenMDictKit   // re-exports OpenMDict.SidecarWriteMode for the bootstrap call
 
 @main

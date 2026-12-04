@@ -408,7 +408,7 @@ class CompactTabBarController: UITabBarController {
             historyListVC.reload()
         }
 
-        lookupDetailContainer.onArticlesEmptied = { [weak self] in
+        lookupDetailContainer.onPagesEmptied = { [weak self] in
             guard let self else { return }
             // Pop back to word list when all articles are closed
             lookupNav.popToRootViewController(animated: true)
@@ -639,10 +639,10 @@ class CompactTabBarController: UITabBarController {
         // Push detail container if not already on the nav stack
         if lookupDetailContainer.parent == nil
             || lookupNav.viewControllers.last !== lookupDetailContainer {
-            lookupDetailContainer.pushArticle(article, animated: false)
+            lookupDetailContainer.openPage(article, animated: false)
             lookupNav.pushViewController(lookupDetailContainer, animated: true)
         } else {
-            lookupDetailContainer.pushArticle(article, animated: true)
+            lookupDetailContainer.openPage(article, animated: true)
         }
 
         // Record lookup history
@@ -667,7 +667,7 @@ class CompactTabBarController: UITabBarController {
 
         // Push a fresh detail container for single-article view
         let detailVC = DetailContainerViewController(pageProvider: pageProvider)
-        detailVC.onArticlesEmptied = { [weak self] in
+        detailVC.onPagesEmptied = { [weak self] in
             self?.bookmarksNav.popViewController(animated: true)
         }
         detailVC.onJumpSearchFallback = { [weak self] word in
@@ -677,7 +677,7 @@ class CompactTabBarController: UITabBarController {
             lookupNav.popToRootViewController(animated: false)
             lookupWordListVC.focusSearchBar(withInitialText: word)
         }
-        detailVC.pushArticle(article, animated: false)
+        detailVC.openPage(article, animated: false)
         bookmarksNav.pushViewController(detailVC, animated: true)
 
         // Record lookup history (bookmarkListVC auto-reloads via $revision)
@@ -695,7 +695,7 @@ class CompactTabBarController: UITabBarController {
             sourceTitle: historyItem.dictName ?? historyItem.dictId)
 
         let detailVC = DetailContainerViewController(pageProvider: pageProvider)
-        detailVC.onArticlesEmptied = { [weak self] in
+        detailVC.onPagesEmptied = { [weak self] in
             self?.historyNav.popViewController(animated: true)
         }
         detailVC.onJumpSearchFallback = { [weak self] word in
@@ -705,7 +705,7 @@ class CompactTabBarController: UITabBarController {
             lookupNav.popToRootViewController(animated: false)
             lookupWordListVC.focusSearchBar(withInitialText: word)
         }
-        detailVC.pushArticle(article, animated: false)
+        detailVC.openPage(article, animated: false)
         historyNav.pushViewController(detailVC, animated: true)
 
         // Record lookup history (lookupHistoryListVC auto-reloads via $revision)
@@ -961,7 +961,7 @@ class CompactTabBarController: UITabBarController {
 
         // ALWAYS overwrite — ensures stale articles from a previous collapse
         // are replaced, even when the regular side sends an empty array.
-        lookupDetailContainer.restoreArticles(articles, currentIndex: currentArticleIndex)
+        lookupDetailContainer.restorePages(articles, currentIndex: currentArticleIndex)
 
         // Push/pop lookup detail based on whether articles exist.
         if !articles.isEmpty {
@@ -1000,8 +1000,8 @@ class CompactTabBarController: UITabBarController {
         CompactState(
             group: currentGroup,
             dict: currentDict,
-            articles: lookupDetailContainer.allArticles,
-            currentArticleIndex: lookupDetailContainer.currentVisibleArticleIndex,
+            articles: lookupDetailContainer.allPages,
+            currentArticleIndex: lookupDetailContainer.currentPageIndex,
             selectedTab: selectedIndex
         )
     }

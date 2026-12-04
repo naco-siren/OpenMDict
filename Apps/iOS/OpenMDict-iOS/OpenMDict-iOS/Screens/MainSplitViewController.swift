@@ -125,7 +125,7 @@ class MainSplitViewController: UISplitViewController {
         self.initialGroupId = initialGroupId
         
         for article in initialArticles {
-            detailContainer.preloadArticle(article)
+            detailContainer.preloadPage(article)
         }
         
         if let mode = ArticleLayoutMode(rawValue: initialLayoutMode) {
@@ -166,7 +166,7 @@ class MainSplitViewController: UISplitViewController {
             // (e.g. after modal dismiss) don't overwrite compact's live articles
             // with the stale detailContainer copy.
             if activeLayout == .regular {
-                if !detailContainer.allArticles.isEmpty {
+                if !detailContainer.allPages.isEmpty {
                     transferStateToCompact()
                 }
                 activeLayout = .compact
@@ -180,10 +180,10 @@ class MainSplitViewController: UISplitViewController {
                 }
                 isUserInitiatedScene = false  // consumed
 
-                debugLog("📱 viewDidAppear: activeLayout → compact (transferred \(detailContainer.allArticles.count) articles)")
+                debugLog("📱 viewDidAppear: activeLayout → compact (transferred \(detailContainer.allPages.count) articles)")
             }
-        } else if !detailContainer.allArticles.isEmpty {
-            debugLog("📱 viewDidAppear: showing secondary with \(detailContainer.allArticles.count) articles")
+        } else if !detailContainer.allPages.isEmpty {
+            debugLog("📱 viewDidAppear: showing secondary with \(detailContainer.allPages.count) articles")
             show(.secondary)
         }
     }
@@ -337,7 +337,7 @@ class MainSplitViewController: UISplitViewController {
             self?.showLookupHistoryList()
         }
         
-        detailContainer.onArticlesEmptied = { [weak self] in
+        detailContainer.onPagesEmptied = { [weak self] in
             guard let self, isCollapsed else { return }
             show(.supplementary)
         }
@@ -903,14 +903,14 @@ class MainSplitViewController: UISplitViewController {
             let lookupDetail = compactTabBarController.lookupDetailContainer
             let lookupNav = compactTabBarController.lookupNav
             if lookupDetail.parent == nil || lookupNav.viewControllers.last !== lookupDetail {
-                lookupDetail.pushArticle(article, animated: false)
+                lookupDetail.openPage(article, animated: false)
                 lookupNav.pushViewController(lookupDetail, animated: animated)
             } else {
-                lookupDetail.pushArticle(article, animated: animated)
+                lookupDetail.openPage(article, animated: animated)
             }
             return
         }
-        detailContainer.pushArticle(article, animated: animated)
+        detailContainer.openPage(article, animated: animated)
         show(.secondary)
     }
 
@@ -1242,7 +1242,7 @@ class MainSplitViewController: UISplitViewController {
     // MARK: Window Category
 
     @objc func closeArticleShortcut() {
-        let articles = activeDetailContainer.allArticles
+        let articles = activeDetailContainer.allPages
         guard !articles.isEmpty else {
             // No articles — in multi-window scenario, close the window
             if UIApplication.shared.openSessions.count > 1,
@@ -1253,7 +1253,7 @@ class MainSplitViewController: UISplitViewController {
             }
             return
         }
-        activeDetailContainer.closeArticle(articles[0])  // Close most recent (index 0)
+        activeDetailContainer.closePage(articles[0])  // Close most recent (index 0)
     }
 
     @objc func newWindowShortcut() {
@@ -1519,7 +1519,7 @@ class MainSplitViewController: UISplitViewController {
             articles = state.articles
             groupId = state.group?.id ?? ""
         } else {
-            articles = detailContainer.allArticles
+            articles = detailContainer.allPages
             groupId = currentGroup?.id ?? ""
         }
 
@@ -1582,11 +1582,11 @@ extension MainSplitViewController {
             group: currentGroup,
             dict: currentDict,
             searchSession: searchSession,
-            articles: detailContainer.allArticles,
-            currentArticleIndex: detailContainer.currentVisibleArticleIndex,
+            articles: detailContainer.allPages,
+            currentArticleIndex: detailContainer.currentPageIndex,
             columnTarget: columnTargetSnapshot
         )
-        detailContainer.stopWatchingDictionaries()
+        detailContainer.stopWatchingSources()
     }
 
     /// Read state from the compact tab bar controller and apply to regular-mode VCs.
@@ -1613,7 +1613,7 @@ extension MainSplitViewController {
 
         // ALWAYS overwrite — ensures stale articles from a previous expand
         // are replaced, even when the compact side sends an empty array.
-        detailContainer.restoreArticles(state.articles, currentIndex: state.currentArticleIndex)
+        detailContainer.restorePages(state.articles, currentIndex: state.currentArticleIndex)
 
         // Restore column target based on selected tab
         switch state.selectedTab {
@@ -1640,7 +1640,7 @@ extension MainSplitViewController {
                 configureColumns(for: .lookup)
             }
         }
-        compactTabBarController.lookupDetailContainer.stopWatchingDictionaries()
+        compactTabBarController.lookupDetailContainer.stopWatchingSources()
     }
 }
 

@@ -6,6 +6,7 @@
 import CoreSpotlight
 import OpenMDictKit
 import PadReaderCore
+import PadReaderUI
 import UIKit
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
@@ -102,11 +103,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // Notify source window if this was a drag & drop
         if let sourceSessionId = sourceSessionId, let articleId = initialArticles.first?.id {
             NotificationCenter.default.post(
-                name: .articleMovedToNewScene,
+                name: .readerPageMovedToNewScene,
                 object: nil,
                 userInfo: [
-                    "articleId": articleId,
-                    "sourceSessionId": sourceSessionId
+                    ReaderNotificationKey.pageID: articleId,
+                    ReaderNotificationKey.sourceSessionID: sourceSessionId
                 ]
             )
         }

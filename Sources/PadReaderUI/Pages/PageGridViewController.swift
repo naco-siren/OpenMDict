@@ -18,7 +18,7 @@ import UIKit
 
 /// What the user does with the grid's pages.
 @MainActor
-public protocol PageGridViewControllerDelegate: AnyObject {
+protocol PageGridViewControllerDelegate: AnyObject {
     /// The user closed `page` from its header or its context menu.
     func pageGrid(_ grid: PageGridViewController, didClose page: PageItem)
     /// The user tapped `page` in the grid layout, asking to read it in
@@ -72,7 +72,7 @@ public class PageGridViewController: UIViewController {
     /// the layout is invalidated whenever the size differs.
     private var lastLayoutSize: CGSize = .zero
 
-    public weak var delegate: (any PageGridViewControllerDelegate)?
+    weak var delegate: (any PageGridViewControllerDelegate)?
     /// Receives the grid's layout diagnostics with the file and line that
     /// wrote them; nil drops them without building them.
     public var log: (@MainActor (_ message: String, _ file: String, _ line: Int) -> Void)?
@@ -334,7 +334,7 @@ public class PageGridViewController: UIViewController {
 
     /// Rebuilds the layout; call it when the safe area changes during a
     /// trait transition, where invalidating alone leaves cells in place.
-    public func invalidateLayoutForSafeAreaChange() {
+    func invalidateLayoutForSafeAreaChange() {
         writeLog("[\(instanceID)] PageGrid.invalidateLayoutForSafeAreaChange called, current safeArea: \(view.safeAreaInsets)")
 
         // Just invalidating doesn't fully update cell positions
@@ -345,7 +345,7 @@ public class PageGridViewController: UIViewController {
 
     /// Shows `pages` in order. Page ids must be unique; a page appears at
     /// most once.
-    public func configure(pages: [PageItem], animated: Bool) {
+    func configure(pages: [PageItem], animated: Bool) {
         assert(PageItem.idsAreUnique(pages), "Page ids must be unique")
         self.pages = pages
         applySnapshot(animated: animated)
@@ -355,7 +355,7 @@ public class PageGridViewController: UIViewController {
         pageControl?.numberOfPages = pages.count
     }
 
-    public func applyLayout(_ mode: PageLayoutMode, animated: Bool) {
+    func applyLayout(_ mode: PageLayoutMode, animated: Bool) {
         let oldMode = self.layoutMode
         self.layoutMode = mode
 
@@ -416,7 +416,7 @@ public class PageGridViewController: UIViewController {
     }
 
     /// Scrolls `page` to the middle of the view.
-    public func scroll(to page: PageItem, animated: Bool) {
+    func scroll(to page: PageItem, animated: Bool) {
         guard let index = pages.firstIndex(of: page),
               dataSource.snapshot().numberOfItems > 0 else { return }
 
@@ -429,10 +429,10 @@ public class PageGridViewController: UIViewController {
     }
 
     /// The collection view's content offset, for paging the list layout.
-    public var currentScrollOffset: CGPoint { collectionView.contentOffset }
+    var currentScrollOffset: CGPoint { collectionView.contentOffset }
 
     /// The index of the page under the view's middle, or nil if no page is there.
-    public var visiblePageIndex: Int? {
+    var visiblePageIndex: Int? {
         // The bounds' origin is the content offset, so their middle is
         // already in the collection view's content coordinates.
         let center = CGPoint(x: collectionView.bounds.midX,
@@ -442,7 +442,7 @@ public class PageGridViewController: UIViewController {
 
     /// Scrolls the item at `indexPath` to the vertical middle, for paging
     /// the list layout.
-    public func scrollToItem(at indexPath: IndexPath, animated: Bool) {
+    func scrollToItem(at indexPath: IndexPath, animated: Bool) {
         collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: animated)
     }
 
@@ -464,7 +464,7 @@ public class PageGridViewController: UIViewController {
     /// place the page to scroll at index 0 first. When its cell is not laid
     /// out yet it tries once more on the next turn of the main queue. nil
     /// or empty does nothing.
-    public func scroll(toAnchor anchorID: String?) {
+    func scroll(toAnchor anchorID: String?) {
         guard let anchor = anchorID, !anchor.isEmpty else { return }
         let indexPath = IndexPath(item: 0, section: 0)
         if let cell = collectionView.cellForItem(at: indexPath) as? PageCell {
@@ -477,7 +477,7 @@ public class PageGridViewController: UIViewController {
         }
     }
 
-    public func setZoomLevel(_ level: Int) {
+    func setZoomLevel(_ level: Int) {
         zoomLevel = level
 
         // Update all visible cells
@@ -501,7 +501,7 @@ public class PageGridViewController: UIViewController {
     /// Updates the enhance button of every visible page; call it after the
     /// setting behind the page view configuration's `showsEnhanceControl`
     /// changes.
-    public func refreshEnhanceDarkModeVisibility() {
+    func refreshEnhanceDarkModeVisibility() {
         for cell in collectionView.visibleCells {
             guard let pageCell = cell as? PageCell else { continue }
             pageCell.pageView?.updateEnhanceDarkModeButtonVisibility()
@@ -877,7 +877,7 @@ extension PageGridViewController {
 extension PageGridViewController {
     /// Highlights `keyword` in every visible page, and in pages that
     /// scroll into view later; nil clears it.
-    public func highlightKeyword(_ keyword: String?) {
+    func highlightKeyword(_ keyword: String?) {
         currentHighlightKeyword = keyword
         for cell in collectionView.visibleCells {
             (cell as? PageCell)?.highlightKeyword(keyword)

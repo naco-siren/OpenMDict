@@ -2,7 +2,7 @@
 //  ArticlesViewController.swift
 //  OpenMDict-iOS
 //
-//  OpenMDict's names for PadReaderUI's page grid, which shows the open
+//  OpenMDict's name for PadReaderUI's page grid, which shows the open
 //  articles in regular width, and the grid built with OpenMDict's wording
 //  and symbols.
 //
@@ -10,7 +10,6 @@
 import PadReaderUI
 
 typealias ArticlesViewController = PageGridViewController
-typealias ArticlesViewControllerDelegate = PageGridViewControllerDelegate
 
 extension PageGridViewController {
     /// The grid with OpenMDict's wording and symbols. Under VERBOSE_LOGGING

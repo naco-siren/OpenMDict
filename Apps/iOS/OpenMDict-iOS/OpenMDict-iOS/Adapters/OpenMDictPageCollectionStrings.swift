@@ -2,9 +2,10 @@
 //  OpenMDictPageCollectionStrings.swift
 //  OpenMDict-iOS
 //
-//  OpenMDict's wording and symbols for PadReaderUI's page grid and pager:
-//  the empty detail area, the grid's context menu and the confirmation
-//  before a bookmark is removed, from the existing L10n strings.
+//  OpenMDict's wording and symbols for PadReaderUI's page grid, pager and
+//  page container: the empty detail area, the grid's context menu, the
+//  confirmation before a bookmark is removed and the detail area's
+//  navigation bar, from the existing L10n strings.
 //
 
 import PadReaderUI
@@ -33,5 +34,21 @@ extension PageCollectionSymbols {
     static var openMDict: PageCollectionSymbols {
         let preview: String = if #available(iOS 17.0, *) { "book.pages" } else { "menucard" }
         return PageCollectionSymbols(empty: "book.closed", preview: preview)
+    }
+}
+
+extension PageContainerStrings {
+    /// The detail area's navigation bar copy, from the existing L10n
+    /// strings. The layout names keep the framework's English, as the
+    /// layout picker shows them; the Jump Search title is the page views'
+    /// own, so the edit menu shows one title before and after iOS 26.
+    static var openMDict: PageContainerStrings {
+        PageContainerStrings(
+            menus: .openMDict,
+            layoutGroup: L10n.Detail.layout,
+            zoomGroup: L10n.Detail.zoom,
+            currentZoomLevel: { L10n.Detail.currentLevel($0) },
+            highlightPlaceholder: L10n.Detail.keywordsPlaceholder,
+            jumpSearch: PageViewStrings.openMDict.jumpSearch)
     }
 }
