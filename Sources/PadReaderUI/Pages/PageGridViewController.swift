@@ -60,7 +60,7 @@ struct PageMenuItem {
 // MARK: - Page Grid View Controller
 
 @MainActor
-public final class PageGridViewController: UIViewController {
+public class PageGridViewController: UIViewController {
 
     private let instanceID = UUID().uuidString.prefix(8)
 
@@ -444,6 +444,20 @@ public final class PageGridViewController: UIViewController {
     /// the list layout.
     public func scrollToItem(at indexPath: IndexPath, animated: Bool) {
         collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: animated)
+    }
+
+    /// Scrolls the list layout one screen by `direction` (-1 back, 1 on)
+    /// from the page its offset rests nearest, among `count` pages; nothing
+    /// when the view has no height or the target is out of range. The
+    /// content offset is in content coordinates, so it divides by the page
+    /// height as it is.
+    func scrollListPage(by direction: Int, count: Int, animated: Bool = true) {
+        let pageHeight = view.bounds.height
+        guard pageHeight > 0 else { return }
+        let currentPage = Int(round(currentScrollOffset.y / pageHeight))
+        let targetPage = currentPage + direction
+        guard targetPage >= 0, targetPage < count else { return }
+        scrollToItem(at: IndexPath(item: targetPage, section: 0), animated: animated)
     }
 
     /// Scrolls the page at index 0 to the element with id `anchorID`, so

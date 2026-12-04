@@ -2,16 +2,17 @@
 //  PageEnvironment.swift
 //  PadReaderUI
 //
-//  What the page grid, the pager, their cells and the content loader take
-//  from the app: what it records about an entry and the changes the user
-//  makes to it, the HTML of each state of a page, the address a page is
-//  shown under, the placeholder over a page whose source is missing, the
-//  page view each kind of collection builds, the activity a dragged page
-//  carries, the zoom step pages start at, and whether the app shows more
-//  than one window. A grid or pager receives the environment when it is
-//  created and hands it to its cells in every configure call; nothing is
-//  read from anywhere else, so screens with different environments can run
-//  side by side.
+//  What the page grid, the pager, their cells, the content loader and the
+//  page container take from the app: what it records about an entry and
+//  the changes the user makes to it, the HTML of each state of a page, the
+//  address a page is shown under, the placeholder over a page whose source
+//  is missing, the page view each kind of collection builds, the activity
+//  a dragged page carries and a page container donates, the zoom step
+//  pages start at, and whether the app shows more than one window. A page
+//  container, grid or pager receives the environment when it is created,
+//  and a grid or pager hands it to its cells in every configure call.
+//  Nothing is read from anywhere else, so screens with different
+//  environments can run side by side.
 //
 
 #if os(iOS)
@@ -89,9 +90,9 @@ public protocol PageAnnotations {
     var enhanceStrengthChanges: AnyPublisher<Void, Never> { get }
 }
 
-/// What the page grid, the pager, their cells and the content loader take
-/// from the app. They hold the environment strongly, so an environment that
-/// refers to its owner holds it weakly.
+/// What the page grid, the pager, their cells, the content loader and the
+/// page container take from the app. They hold the environment strongly,
+/// so an environment that refers to its owner holds it weakly.
 @MainActor
 public protocol PageEnvironment {
     /// What the app records about the entry a page shows.
@@ -125,15 +126,17 @@ public protocol PageEnvironment {
     /// `.loadFailed`.
     func statusOverlay(for page: PageItem) -> PageStatusOverlay
 
-    /// The activity a page dragged out of the grid carries, so another
-    /// window of the app can open it. `sessionID` is the persistent
-    /// identifier of the dragging window's scene session, nil when the grid
-    /// is in no window scene; an app that closes the page in that window
-    /// once another opens it records the id in the activity.
+    /// The activity for a page: carried by a page dragged out of the grid,
+    /// with `sessionID` the persistent identifier of the dragging window's
+    /// scene session (nil when the grid is in no window scene), and donated
+    /// by a page container for the page it shows, with `sessionID` nil. An
+    /// app that closes the page in the dragging window once another opens
+    /// it records the id in the activity.
     func activity(for page: PageItem, draggedFromSession sessionID: String?) -> NSUserActivity
-    /// The zoom step pages in a `kind` collection start at. A grid or pager
-    /// asks at most once, when it first needs the step, and not at all when
-    /// `setZoomLevel(_:)` comes first.
+    /// The zoom step pages in a `kind` collection start at. A page
+    /// container asks once for the zoom step it starts at (`.pager` for a
+    /// container serving the compact layout, else `.grid`); a grid or pager
+    /// asks at most once, and not when `setZoomLevel(_:)` comes first.
     func initialZoomLevel(for kind: PageCollectionKind) -> Int
     /// Whether the app can show more than one window. The grid's context
     /// menu offers to open a page in a new window only then; it is read

@@ -7,12 +7,13 @@ import PadReaderCore
 @testable import PadReaderUI
 
 /// Pins the page grid: its empty state, its three layouts and their size
-/// changes, the list's scroll end, selection, the context menu's items,
-/// actions and find, the removal confirmation the grid presents, the
-/// header gate, the page views' callbacks reaching the delegate, drag,
-/// when the source's enhance strength is applied, the enhance button's
-/// refresh, the refreshes the annotations' publishers start, the zoom
-/// step, the highlight, the unique-id check, and its diagnostics.
+/// changes, the list's scroll end and paging, selection, the context
+/// menu's items, actions and find, the removal confirmation the grid
+/// presents, the header gate, the page views' callbacks reaching the
+/// delegate, drag, when the source's enhance strength is applied, the
+/// enhance button's refresh, the refreshes the annotations' publishers
+/// start, the zoom step, the highlight, the unique-id check, and its
+/// diagnostics.
 @MainActor
 @Suite
 struct PageGridViewControllerTests {
@@ -176,6 +177,35 @@ struct PageGridViewControllerTests {
             grid.applyLayout(.columns, animated: false)
             #expect(control.isHidden)
         }
+    }
+
+    @Test("The list layout scrolls one screen per call and stops at the ends")
+    func scrollListPage() throws {
+        let grid = makeGrid()
+        let window = PageInspection.hostController(grid, size: CGSize(width: 400, height: 600))
+        defer { unhost(window) }
+        grid.configure(pages: Array(pages.prefix(3)), animated: false)
+        grid.applyLayout(.list, animated: false)
+        window.layoutIfNeeded()
+        #expect(grid.currentScrollOffset.y == 0)
+
+        grid.scrollListPage(by: 1, count: 3, animated: false)
+        #expect(grid.currentScrollOffset.y == 600)
+        grid.scrollListPage(by: 1, count: 3, animated: false)
+        #expect(grid.currentScrollOffset.y == 1200)
+        grid.scrollListPage(by: 1, count: 3, animated: false)
+        #expect(grid.currentScrollOffset.y == 1200)
+        grid.scrollListPage(by: -1, count: 3, animated: false)
+        #expect(grid.currentScrollOffset.y == 600)
+
+        // A grid with no height has no screen to scroll by.
+        let unhosted = makeGrid()
+        unhosted.view.frame = CGRect(x: 0, y: 0, width: 400, height: 0)
+        unhosted.configure(pages: Array(pages.prefix(3)), animated: false)
+        unhosted.applyLayout(.list, animated: false)
+        let before = unhosted.currentScrollOffset
+        unhosted.scrollListPage(by: 1, count: 3, animated: false)
+        #expect(unhosted.currentScrollOffset == before)
     }
 
     @Test("In the list, the end of a scroll moves the page control to the page shown and lets exactly that page take touches")
