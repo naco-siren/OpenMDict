@@ -3,11 +3,15 @@ import Combine
 import Foundation
 import PadReaderCore
 @testable import PadReaderData
-import PadReaderUI
+@testable import PadReaderUI
 import Testing
+#if os(iOS)
+import UIKit
+#endif
 
 /// Pins what the store-backed providers read from the framework's stores:
-/// rows, titles, sources, openings, removals and when they report changes.
+/// rows, titles, sources, openings, removals and when they report changes;
+/// on iOS, also the saved-entry list shown over them.
 @MainActor
 @Suite(.serialized)
 struct StoreBackedProvidersTests {
@@ -158,30 +162,62 @@ struct StoreBackedProvidersTests {
         await stores.settle()
     }
 
-    @Test("Removing a saved row deletes only the record it was read from")
+    @Test("Several records for one entry give one row, read from the newest")
+    func savedRowPerEntry() throws {
+        let stores = try makeStores()
+        try insertSource(Domain.letters, into: stores)
+        try insertBookmark(Self.letterA, createdAt: Self.at(100), title: "Older copy", into: stores)
+        let newest = try insertBookmark(Self.letterA, createdAt: Self.at(300), title: "Newest copy", into: stores)
+        let letter = try insertBookmark(Self.letterB, createdAt: Self.at(200), into: stores)
+        try insertBookmark(Self.letterA, createdAt: Self.at(150), into: stores)
+        let undated = try insertBookmark(Self.ledgerB, createdAt: nil, into: stores)
+        try insertBookmark(Self.ledgerB, createdAt: nil, into: stores)
+        #expect(stores.bookmarks.all().count == 6)
+
+        let rows = stores.saved.savedEntries()
+        #expect(rows.map(\.entry) == [Self.letterA, Self.letterB, Self.ledgerB])
+        #expect(rows.map(\.date) == [Self.at(300), Self.at(200), nil])
+        #expect(rows.map(\.title) == ["Newest copy", nil, nil])
+        #expect(rows[0].recordID as? NSManagedObjectID == newest)
+        #expect(rows[1].recordID as? NSManagedObjectID == letter)
+        #expect(rows[0].sourceTitle == Domain.letters.title)
+        #expect(rows[0].isSourceAvailable)
+        // The undated copies are told apart only by the store's order.
+        let undatedIDs = stores.bookmarks.all().filter { $0.entry == Self.ledgerB }.map(\.objectID)
+        #expect(rows[2].recordID as? NSManagedObjectID == undatedIDs.first)
+        #expect(undatedIDs.contains(undated))
+    }
+
+    @Test("Removing a saved row deletes every record of its entry in one change")
     func savedRemove() throws {
         let stores = try makeStores()
-        let first = try insertBookmark(Self.letterA, createdAt: Self.at(200), into: stores)
-        let second = try insertBookmark(Self.letterA, createdAt: Self.at(100), into: stores)
+        try insertBookmark(Self.letterA, createdAt: Self.at(200), into: stores)
+        try insertBookmark(Self.letterA, createdAt: Self.at(100), into: stores)
+        let ledger = try insertBookmark(Self.ledgerA, createdAt: Self.at(50), into: stores)
         let provider = stores.saved
+        var changes = 0
+        let subscription = provider.changes.sink { changes += 1 }
+        defer { subscription.cancel() }
 
         let rows = provider.savedEntries()
-        #expect(rows.count == 2)
-        let firstRow = try #require(rows.first { $0.recordID as? NSManagedObjectID == first })
-        provider.remove(firstRow)
-
-        let remaining = provider.savedEntries()
-        #expect(remaining.count == 1)
-        #expect(remaining.first?.entry == Self.letterA)
-        #expect(remaining.first?.recordID as? NSManagedObjectID == second)
-
+        #expect(rows.map(\.entry) == [Self.letterA, Self.ledgerA])
         let revision = stores.bookmarks.revision
+        provider.remove(rows[0])
+
+        #expect(stores.bookmarks.all().filter { $0.entry == Self.letterA }.isEmpty)
+        #expect(stores.bookmarks.revision == revision + 1)
+        #expect(changes == 1)
+        #expect(provider.savedEntries().map { $0.recordID as? NSManagedObjectID } == [ledger])
+
+        // Removing it again, or a row this store did not make, changes nothing.
+        provider.remove(rows[0])
         provider.remove(EntryRow(
-            entry: Self.letterA, date: nil, sourceTitle: "", isSourceAvailable: false, recordID: "x"
+            entry: Self.ledgerA, date: nil, sourceTitle: "", isSourceAvailable: false, recordID: "x"
         ))
-        provider.remove(EntryRow(entry: Self.letterA, date: nil, sourceTitle: "", isSourceAvailable: false))
-        #expect(stores.bookmarks.revision == revision)
-        #expect(provider.savedEntries().map { $0.recordID as? NSManagedObjectID } == [second])
+        provider.remove(EntryRow(entry: Self.ledgerA, date: nil, sourceTitle: "", isSourceAvailable: false))
+        #expect(stores.bookmarks.revision == revision + 1)
+        #expect(changes == 1)
+        #expect(provider.savedEntries().map { $0.recordID as? NSManagedObjectID } == [ledger])
     }
 
     @Test("Removing every saved entry empties the list once the background delete lands")
@@ -199,6 +235,56 @@ struct StoreBackedProvidersTests {
         }
         #expect(provider.savedEntries().isEmpty)
     }
+
+#if os(iOS)
+    @Test("The saved-entry list over these stores shows one row for two records of one entry, and removing it removes both")
+    func hostedSavedRowPerEntry() throws {
+        let stores = try makeStores()
+        try insertBookmark(Self.letterA, createdAt: Self.at(300), title: "Newest copy", into: stores)
+        try insertBookmark(Self.letterB, createdAt: Self.at(200), into: stores)
+        try insertBookmark(Self.letterA, createdAt: Self.at(100), title: "Older copy", into: stores)
+
+        // Every record falls under one date heading, so repeated rows would
+        // reach the data source in one section.
+        let list = SavedEntryListViewController(provider: stores.saved, strings: Domain.savedEntryStrings)
+        list.now = { Self.at(400) }
+        list.calendar = {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: "UTC")!
+            return calendar
+        }
+        let window = PageInspection.hostController(list)
+        defer {
+            list.presentedViewController?.dismiss(animated: false)
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        list.collectionView.layoutIfNeeded()
+
+        let shown = list.dataSource.snapshot().itemIdentifiers
+        #expect(list.dataSource.snapshot().numberOfSections == 1)
+        #expect(shown.map(\.entry) == [Self.letterA, Self.letterB])
+        #expect(shown.map(\.date) == [Self.at(300), Self.at(200)])
+        let texts = list.collectionView.indexPathsForVisibleItems.sorted().compactMap { indexPath in
+            let cell = list.collectionView.cellForItem(at: indexPath) as? UICollectionViewListCell
+            return (cell?.contentConfiguration as? UIListContentConfiguration)?.text
+        }
+        #expect(texts == ["Newest copy", Self.letterB.key])
+
+        // Delete in the confirmation, as a tap on it would. UIAlertAction
+        // offers no public way to run its handler; it keeps it under the
+        // key `handler`.
+        let row = try #require(shown.first)
+        let alert = list.removalAlert(for: row) { _ in }
+        let delete = alert.actions[1]
+        typealias Handler = @convention(block) (UIAlertAction) -> Void
+        let handler = try #require(delete.value(forKey: "handler") as AnyObject?)
+        unsafeBitCast(handler, to: Handler.self)(delete)
+
+        #expect(stores.bookmarks.all().map(\.entry) == [Self.letterB])
+        #expect(list.dataSource.snapshot().itemIdentifiers.map(\.entry) == [Self.letterB])
+    }
+#endif
 
     // MARK: - History
 

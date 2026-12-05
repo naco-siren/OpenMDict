@@ -134,7 +134,7 @@ struct BookmarkStoreProbeTests {
         let before = store.revision
         store.clearAll()
         try await waitUntil("cleared") { store.revision != before }
-        store.delete(objectID: id)
+        store.delete(objectIDs: [id])
         #expect(store.all().isEmpty)
     }
 }

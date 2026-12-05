@@ -56,12 +56,16 @@ public final class StoreBackedSavedEntryListProvider: SavedEntryListProvider {
         .eraseToAnyPublisher()
     }
 
-    /// The bookmarks, newest first. A row's title is the bookmark's stored
-    /// title when it is not empty and differs from the key; its source's
-    /// name and availability come from the source store; its record id
-    /// lets `remove(_:)` delete that one record.
+    /// The bookmarks, newest first, one row per entry. Sync can leave
+    /// several records for one entry; the row is read from the newest of
+    /// them, the first `all()` returns. A row's title is that record's
+    /// stored title when it is not empty and differs from the key; its
+    /// source's name and availability come from the source store; its
+    /// record id marks it as read from this store.
     public func savedEntries() -> [EntryRow] {
-        bookmarks.all().map { bookmark in
+        var listed = Set<EntryReference>()
+        return bookmarks.all().compactMap { bookmark in
+            guard listed.insert(bookmark.entry).inserted else { return nil }
             let source = sources.metadata(for: bookmark.entry.sourceID)
             return EntryRow(
                 entry: bookmark.entry,
@@ -83,11 +87,14 @@ public final class StoreBackedSavedEntryListProvider: SavedEntryListProvider {
         }
     }
 
-    /// Deletes the one bookmark record the row was read from; a row that
-    /// did not come from this store is left alone.
+    /// Deletes every bookmark record of the row's entry, the one the row
+    /// was read from and any other copy, in one change: a copy left behind
+    /// would bring the row back. A row without a managed-object record id
+    /// (none, or an id of another kind) is left alone.
     public func remove(_ row: EntryRow) {
-        guard let objectID = row.recordID as? NSManagedObjectID else { return }
-        bookmarks.delete(objectID: objectID)
+        guard row.recordID is NSManagedObjectID else { return }
+        let records = bookmarks.all().filter { $0.entry == row.entry }.map(\.objectID)
+        bookmarks.delete(objectIDs: records)
     }
 
     /// Deletes every bookmark in the background; `changes` emits once they

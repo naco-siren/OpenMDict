@@ -141,13 +141,38 @@ struct BookmarkStoreTests {
         let target = try #require(store.all().first { $0.entry == Self.entry })
         let before = store.revision
 
-        store.delete(objectID: target.objectID)
+        store.delete(objectIDs: [target.objectID])
         #expect(store.all().map(\.entry) == [Self.other])
         #expect(store.revision == before + 1)
 
-        store.delete(objectID: target.objectID)
+        store.delete(objectIDs: [target.objectID])
         #expect(store.all().map(\.entry) == [Self.other])
         #expect(store.revision == before + 1)
+    }
+
+    @Test("Deleting several records removes them in one change; records already gone are skipped")
+    func deleteByObjectIDs() throws {
+        let (store, persistence) = try makeStore()
+        try persistence.insertRecord(schema: store.schema, entry: Self.entry, createdAt: Date())
+        try persistence.insertRecord(schema: store.schema, entry: Self.entry, createdAt: Date())
+        store.toggle(Self.other)
+        let copies = store.all().filter { $0.entry == Self.entry }.map(\.objectID)
+        #expect(copies.count == 2)
+        let before = store.revision
+
+        store.delete(objectIDs: copies)
+        #expect(store.all().map(\.entry) == [Self.other])
+        #expect(store.revision == before + 1)
+
+        store.delete(objectIDs: copies)
+        store.delete(objectIDs: [])
+        #expect(store.all().map(\.entry) == [Self.other])
+        #expect(store.revision == before + 1)
+
+        let other = try #require(store.all().first?.objectID)
+        store.delete(objectIDs: copies + [other])
+        #expect(store.all().isEmpty)
+        #expect(store.revision == before + 2)
     }
 
     @Test("Clearing removes everything and then bumps the revision",

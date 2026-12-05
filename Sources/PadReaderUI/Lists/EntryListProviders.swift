@@ -33,17 +33,20 @@ public protocol SavedEntryListProvider {
     /// turn later and reads every row again.
     var changes: AnyPublisher<Void, Never> { get }
 
-    /// Every saved entry, most recently saved first. Rows should be one per
-    /// entry, because rows compare by entry. A row's date is when it was
-    /// saved; nil when that is not known.
+    /// Every saved entry, most recently saved first, one row per entry:
+    /// rows compare by entry, and the list's data source refuses two equal
+    /// rows. A provider whose store can hold several records for one entry
+    /// lists one of them. A row's date is when it was saved; nil when that
+    /// is not known.
     func savedEntries() -> [EntryRow]
 
     /// When and how often each of `entries` was opened. Entries never
     /// opened are absent.
     func usage(of entries: [EntryReference]) -> [EntryReference: EntryUsage]
 
-    /// Removes the saved entry `row` stands for. The list reads its rows
-    /// again right after.
+    /// Removes the saved entry `row` stands for, with every record of it
+    /// the provider keeps, so the row does not come back. The list reads
+    /// its rows again right after.
     func remove(_ row: EntryRow)
 
     /// Removes every saved entry. The removal may complete later: the list

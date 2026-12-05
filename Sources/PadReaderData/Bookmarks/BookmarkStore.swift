@@ -57,8 +57,10 @@ public struct BookmarkSchema: Sendable, Equatable {
 /// One bookmark, detached from Core Data.
 ///
 /// Two values are equal when they bookmark the same entry, whatever record
-/// they were read from: duplicates created by sync collapse in a diffable
-/// data source.
+/// they were read from. Sync can leave several records for one entry, and
+/// `all()` returns each of them, so its result can hold equal values. A
+/// diffable data source refuses equal items, so a list shows one value
+/// per entry.
 public struct Bookmark: Sendable, Hashable {
 
     public let objectID: NSManagedObjectID
@@ -195,16 +197,24 @@ public final class BookmarkStore {
 
     // MARK: - Delete
 
-    /// Deletes one bookmark record. Does nothing if it is already gone.
-    public func delete(objectID: NSManagedObjectID) {
-        // `existingObject(with:)`, not `object(with:)`: the latter returns a
-        // fault for a record that was deleted meanwhile (by sync, or by an
-        // app's own clean-up), and saving that raises an Objective-C
-        // exception Swift cannot catch.
+    /// Deletes the given bookmark records in one save, with one revision
+    /// change, such as every record `all()` returned for one entry.
+    /// Records already gone are skipped; when none is left, nothing
+    /// changes.
+    public func delete(objectIDs: [NSManagedObjectID]) {
         let context = persistence.viewContext
-        do {
-            let object = try context.existingObject(with: objectID)
+        var deletedAny = false
+        for objectID in objectIDs {
+            // `existingObject(with:)`, not `object(with:)`: the latter
+            // returns a fault for a record that was deleted meanwhile (by
+            // sync, or by an app's own clean-up), and saving that raises an
+            // Objective-C exception Swift cannot catch.
+            guard let object = try? context.existingObject(with: objectID) else { continue }
             context.delete(object)
+            deletedAny = true
+        }
+        guard deletedAny else { return }
+        do {
             try context.save()
             revision &+= 1
         } catch {
