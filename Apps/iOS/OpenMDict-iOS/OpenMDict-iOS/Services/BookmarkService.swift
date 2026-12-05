@@ -21,12 +21,11 @@ import PadReaderData
 
 // MARK: - Value Type (Sendable, Hashable)
 
-/// Sendable value type representing a bookmark.
-/// Decouples the UI layer from NSManagedObject.
-/// Defined at file scope (not nested inside BookmarkService) so that
-/// Hashable conformance is nonisolated — required for DiffableDataSource
-/// under the project's `-default-isolation=MainActor` setting.
-nonisolated struct BookmarkItem: Sendable, Hashable, DateGroupable {
+/// Sendable value type representing a bookmark, detached from
+/// NSManagedObject. At file scope (not nested inside BookmarkService) so
+/// that its Hashable conformance is nonisolated under the project's
+/// `-default-isolation=MainActor` setting.
+nonisolated struct BookmarkItem: Sendable, Hashable {
     let objectID: NSManagedObjectID
     let word: String
     let dictId: String
@@ -35,8 +34,6 @@ nonisolated struct BookmarkItem: Sendable, Hashable, DateGroupable {
     /// `false` for records synced from another device whose dictionary hasn't been synced yet.
     let isDictAvailable: Bool
     let createdAt: Date?
-
-    var groupingDate: Date? { createdAt }
 
     func hash(into hasher: inout Hasher) {
         hasher.combine(word)
@@ -83,9 +80,9 @@ extension BookmarkStore {
         isBookmarked(EntryReference(sourceID: dictId, key: word))
     }
 
-    /// Fetch all bookmarks, most recent first.
-    /// Note: `dictName` and `isDictAvailable` are populated with defaults here.
-    /// The UI layer resolves the actual display name from `DictMetadataService`.
+    /// Every bookmark, most recent first, for the AI Coach games, which
+    /// read only the word and dictionary id: `dictName` is left empty and
+    /// `isDictAvailable` true.
     func allBookmarks() -> [BookmarkItem] {
         all().map { bookmark in
             BookmarkItem(
@@ -97,10 +94,5 @@ extension BookmarkStore {
                 createdAt: bookmark.createdAt
             )
         }
-    }
-
-    /// Delete a single bookmark by its managed object ID.
-    func deleteBookmark(objectID: NSManagedObjectID) {
-        delete(objectID: objectID)
     }
 }

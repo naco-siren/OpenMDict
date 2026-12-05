@@ -40,17 +40,13 @@ nonisolated struct DateSection<Item> {
 ///
 /// Sections are ordered by their first item's date, newest first; items
 /// keep their input order, which need not be sorted. Items whose
-/// `groupingDate` is nil form a last section titled `unknownSectionTitle`,
-/// or are dropped when it is nil.
-nonisolated func groupItemsByDate<T: DateGroupable>(
-    _ items: [T],
-    unknownSectionTitle: String? = nil
-) -> [DateSection<T>] {
+/// `groupingDate` is nil are dropped.
+nonisolated func groupItemsByDate<T: DateGroupable>(_ items: [T]) -> [DateSection<T>] {
     DateBucket.groupByDate(
         items,
         date: { $0.groupingDate },
         title: { $0.openMDictTitle },
-        undatedTitle: unknownSectionTitle,
+        undatedTitle: nil,
         now: Date(),
         calendar: .current
     )

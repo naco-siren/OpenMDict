@@ -660,7 +660,7 @@ class CompactTabBarController: UITabBarController {
 
     // MARK: - Bookmark Selection (Bookmarks tab)
 
-    private func handleBookmarkSelected(_ bookmark: BookmarkItem) {
+    private func handleBookmarkSelected(_ bookmark: EntryRow) {
         let article = pageProvider.page(
             for: EntryReference(sourceID: bookmark.dictId, key: bookmark.word),
             sourceTitle: bookmark.dictName)

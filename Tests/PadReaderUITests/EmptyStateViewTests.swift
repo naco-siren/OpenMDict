@@ -110,5 +110,64 @@ struct EmptyStateViewTests {
         view.configure(.placeholder(icon: nil, title: "Empty"))
         view.configure(.compact(icon: "tray", title: "None"))
     }
+
+    @Test("entryList: 48pt tertiaryLabel icon of unspecified weight, one-line semibold 17 title in its own row, 12pt spacing, 32pt sides")
+    func entryListPreset() throws {
+        let c = EmptyStateView.Configuration.entryList(icon: "tray", title: "T", message: "M")
+        #expect(c.iconSystemName == "tray")
+        #expect(c.iconPointSize == 48)
+        #expect(c.iconWeight == .unspecified)
+        #expect(c.iconTint == .tertiaryLabel)
+        #expect(c.title == "T")
+        #expect(c.titleFont == .systemFont(ofSize: 17, weight: .semibold))
+        #expect(c.titleColor == .secondaryLabel)
+        #expect(c.message == "M")
+        #expect(c.messageFont == .systemFont(ofSize: 14))
+        #expect(c.messageColor == .tertiaryLabel)
+        #expect(c.showsSpinner == false)
+        #expect(c.stackSpacing == 12)
+        #expect(c.spacingAfterIcon == 12)
+        #expect(c.sideInset == 32)
+        #expect(c.titleLineLimit == 1)
+        #expect(c.titleBesideSpinner == false)
+        #expect(c.actionTitle == nil)
+        #expect(c.actionHandler == nil)
+
+        // A message too long for one line widens the content to the insets.
+        let message = String(repeating: "A message long enough to wrap. ", count: 6)
+        let view = EmptyStateView(frame: .zero)
+        view.configure(.entryList(icon: "tray", title: "T", message: message))
+        let window = PageInspection.host(view, style: .light)
+        defer { window.isHidden = true }
+        window.frame = CGRect(x: 0, y: 0, width: 240, height: 600)
+        view.frame = window.bounds
+        window.layoutIfNeeded()
+
+        let labels = PageInspection.descendants(of: view).compactMap { $0 as? UILabel }
+        let messageLabel = try #require(labels.first { $0.text == message })
+        let titleLabel = try #require(labels.first { $0.text == "T" })
+        let messageFrame = messageLabel.convert(messageLabel.bounds, to: window)
+        #expect(messageFrame.minX >= 32)
+        #expect(messageFrame.minX < 40)
+        #expect(titleLabel.numberOfLines == 1)
+        // The title is a row of the vertical stack, like the message, and
+        // keeps a plain label's alignment.
+        let stack = try #require(messageLabel.superview as? UIStackView)
+        #expect(titleLabel.superview === stack)
+        #expect(stack.arrangedSubviews.firstIndex(of: titleLabel) == stack.arrangedSubviews.firstIndex(of: messageLabel).map { $0 - 1 })
+        #expect(titleLabel.textAlignment == .natural)
+
+        // Another preset puts the title back beside the spinner, centered.
+        view.configure(.compact(icon: "tray", title: "T"))
+        window.layoutIfNeeded()
+        #expect(titleLabel.superview !== stack)
+        #expect((titleLabel.superview as? UIStackView)?.axis == .horizontal)
+        #expect(titleLabel.textAlignment == .center)
+
+        let placeholder = EmptyStateView.Configuration.placeholder(icon: "tray", title: "T")
+        #expect(placeholder.sideInset == 40)
+        #expect(placeholder.titleLineLimit == 0)
+        #expect(placeholder.titleBesideSpinner)
+    }
 }
 #endif

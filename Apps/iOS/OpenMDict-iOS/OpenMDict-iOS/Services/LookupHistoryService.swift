@@ -22,9 +22,6 @@ import Foundation
 import PadReaderCore
 import PadReaderData
 
-/// Convenience alias for the (word, dictId) pair used throughout lookup history.
-typealias WordDictPair = (word: String, dictId: String)
-
 // MARK: - Value Types (file-scope, nonisolated)
 
 /// Sendable value type representing a lookup history record.
@@ -143,17 +140,6 @@ extension LookupHistoryStore {
     /// Total lookup count for a (word, dictId) pair across all contexts.
     func totalLookupCount(word: String, dictId: String) -> Int {
         totalCount(for: EntryReference(sourceID: dictId, key: word))
-    }
-
-    /// Batch-fetch lookup metadata for a list of (word, dictId) pairs.
-    /// Returns a dictionary keyed by "word\0dictId" with aggregated lookup info.
-    func lookupMetadata(for pairs: [WordDictPair]) -> [String: (lastDate: Date?, count: Int)] {
-        let entries = pairs.map { EntryReference(sourceID: $0.dictId, key: $0.word) }
-        var result: [String: (lastDate: Date?, count: Int)] = [:]
-        for (entry, summary) in summaries(for: entries) {
-            result["\(entry.key)\0\(entry.sourceID)"] = (lastDate: summary.lastLookedUpAt, count: summary.count)
-        }
-        return result
     }
 
     /// Fetch ALL history records across all contexts, grouped by date.

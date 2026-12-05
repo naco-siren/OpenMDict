@@ -10,6 +10,7 @@
 //
 //    [ icon                ]      large SF Symbol; hidden when nil
 //    [ spinner + title row ]      spinner hidesWhenStopped → collapses
+//    [ title               ]      instead of beside the spinner (entryList)
 //    [ message             ]      multi-line body copy; hidden when nil
 //    [ action button       ]      hidden when title is nil
 //
@@ -36,9 +37,16 @@
 //        The placeholder look with an orange warning triangle, for states
 //        the user should notice.
 //
-//  Apps add their own presets in extensions of `Configuration`. Callers
-//  needing more control build a `Configuration` directly: every field has
-//  a default and is mutable.
+//    .entryList(icon:title:message:)   (internal)
+//        The empty state of a list of entries: a 48pt icon of unspecified
+//        weight, a one-line semibold 17 title in its own row of the stack,
+//        and a 14pt message, 12pt apart, at least 32pt from the view's
+//        sides.
+//
+//  Apps add their own presets in extensions of `Configuration`, from its
+//  public fields, each of which has a default and is mutable. The side
+//  inset, the title's line limit and whether the title shares the
+//  spinner's row are set only by the framework's own presets.
 //
 
 #if os(iOS)
@@ -89,6 +97,18 @@ public final class EmptyStateView: UIView {
         // Layout spacing
         public var stackSpacing: CGFloat = 16
         public var spacingAfterIcon: CGFloat = 24
+
+        /// The least distance from the content to the view's leading and
+        /// trailing edges. Set only by the framework's presets.
+        var sideInset: CGFloat = 40
+        /// The most lines the title takes; 0 lets it wrap. Set only by the
+        /// framework's presets.
+        var titleLineLimit: Int = 0
+        /// Whether the title sits in a row beside the spinner, centered.
+        /// When false it is a row of its own, aligned like a plain label,
+        /// and the spinner's row shows only while the spinner runs. Set
+        /// only by the framework's presets.
+        var titleBesideSpinner: Bool = true
 
         /// The placeholder look with no content. Presets, including the
         /// ones apps declare in extensions, start from this.
@@ -178,6 +198,12 @@ public final class EmptyStateView: UIView {
     /// retaining `self`.
     private var actionHandler: (() -> Void)?
 
+    /// Keep the content off the view's sides; `configure(_:)` sets how far.
+    private lazy var leadingInset = containerStack.leadingAnchor.constraint(
+        greaterThanOrEqualTo: leadingAnchor, constant: 40)
+    private lazy var trailingInset = containerStack.trailingAnchor.constraint(
+        lessThanOrEqualTo: trailingAnchor, constant: -40)
+
     // MARK: - Init
 
     public override init(frame: CGRect) {
@@ -202,8 +228,8 @@ public final class EmptyStateView: UIView {
         NSLayoutConstraint.activate([
             containerStack.centerXAnchor.constraint(equalTo: centerXAnchor),
             containerStack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            containerStack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 40),
-            containerStack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -40),
+            leadingInset,
+            trailingInset,
         ])
     }
 
@@ -237,12 +263,16 @@ public final class EmptyStateView: UIView {
         }
 
         // Title
+        placeTitle(besideSpinner: configuration.titleBesideSpinner, showsSpinner: configuration.showsSpinner)
         titleLabel.text = configuration.title
         titleLabel.textColor = configuration.titleColor
         titleLabel.font = configuration.titleFont
-        // The title row stays visible while any child has content: title
-        // text or a running spinner. With the spinner hidesWhenStopped and
-        // the label hidden when empty, the row collapses by itself.
+        titleLabel.numberOfLines = configuration.titleLineLimit
+        // Beside the spinner, the title row stays visible while the title
+        // or a running spinner has content: with the spinner
+        // hidesWhenStopped and the label hidden when empty, the row
+        // collapses by itself. In a row of its own, the title hides when
+        // empty and placeTitle hides the spinner's row while it is stopped.
         titleLabel.isHidden = (configuration.title?.isEmpty ?? true)
 
         // Message
@@ -274,6 +304,31 @@ public final class EmptyStateView: UIView {
         // Spacing
         containerStack.spacing = configuration.stackSpacing
         containerStack.setCustomSpacing(configuration.spacingAfterIcon, after: iconView)
+        leadingInset.constant = configuration.sideInset
+        trailingInset.constant = -configuration.sideInset
+    }
+
+    /// Puts the title in the spinner's row, or in a row of its own just
+    /// below it.
+    private func placeTitle(besideSpinner: Bool, showsSpinner: Bool) {
+        if besideSpinner {
+            if titleLabel.superview !== titleRow {
+                titleLabel.removeFromSuperview()
+                titleRow.addArrangedSubview(titleLabel)
+            }
+            titleLabel.textAlignment = .center
+            titleRow.isHidden = false
+        } else {
+            if titleLabel.superview !== containerStack,
+               let rowIndex = containerStack.arrangedSubviews.firstIndex(of: titleRow) {
+                titleLabel.removeFromSuperview()
+                containerStack.insertArrangedSubview(titleLabel, at: rowIndex + 1)
+            }
+            titleLabel.textAlignment = .natural
+            // A row holding only a stopped spinner would still take the
+            // stack's spacing.
+            titleRow.isHidden = !showsSpinner
+        }
     }
 
     // MARK: - Actions
@@ -367,6 +422,29 @@ extension EmptyStateView.Configuration {
             actionHandler: actionHandler
         )
         c.iconTint = .systemOrange
+        return c
+    }
+
+    /// The empty state of a list of entries: a 48pt icon of unspecified
+    /// weight, a one-line semibold 17pt title in its own row and a 14pt
+    /// message, 12pt apart, kept 32pt from the list's sides.
+    static func entryList(icon: String, title: String, message: String) -> Self {
+        var c = Self()
+        c.iconSystemName = icon
+        c.iconPointSize = 48
+        c.iconWeight = .unspecified
+        c.iconTint = .tertiaryLabel
+        c.title = title
+        c.titleFont = .systemFont(ofSize: 17, weight: .semibold)
+        c.titleColor = .secondaryLabel
+        c.titleLineLimit = 1
+        c.titleBesideSpinner = false
+        c.message = message
+        c.messageFont = .systemFont(ofSize: 14)
+        c.messageColor = .tertiaryLabel
+        c.stackSpacing = 12
+        c.spacingAfterIcon = 12
+        c.sideInset = 32
         return c
     }
 }
