@@ -36,13 +36,14 @@ let package = Package(
             path: "Sources/PadReaderData"
         ),
 
-        // UIKit / WebKit layer. It enables the same upcoming features as
+        // UIKit / WebKit layer. It reads the framework's stores for the
+        // default list providers. It enables the same upcoming features as
         // the app's approachable-concurrency setting, so async code and
         // conformances in UI types keep one meaning on both sides of the
         // package boundary. Types still state `@MainActor` explicitly.
         .target(
             name: "PadReaderUI",
-            dependencies: ["PadReaderCore"],
+            dependencies: ["PadReaderCore", "PadReaderData"],
             path: "Sources/PadReaderUI",
             swiftSettings: [
                 .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
@@ -101,7 +102,7 @@ let package = Package(
 
         .testTarget(
             name: "PadReaderUITests",
-            dependencies: ["PadReaderCore", "PadReaderUI"],
+            dependencies: ["PadReaderCore", "PadReaderData", "PadReaderUI"],
             path: "Tests/PadReaderUITests"
         ),
 
