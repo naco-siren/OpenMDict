@@ -689,7 +689,7 @@ class CompactTabBarController: UITabBarController {
 
     // MARK: - History Selection (History tab)
 
-    private func handleHistorySelected(_ historyItem: HistoryItem) {
+    private func handleHistorySelected(_ historyItem: EntryRow) {
         let article = pageProvider.page(
             for: EntryReference(sourceID: historyItem.dictId, key: historyItem.word),
             sourceTitle: historyItem.dictName ?? historyItem.dictId)

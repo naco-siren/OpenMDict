@@ -2,9 +2,9 @@
 //  OpenMDictEntryLists.swift
 //  OpenMDict-iOS
 //
-//  OpenMDict's wording for PadReaderUI's bookmarks list, from the existing
-//  L10n strings, and the names the shells use for a row's word, dictionary
-//  and availability.
+//  OpenMDict's wording for PadReaderUI's bookmarks and lookup history
+//  lists, from the existing L10n strings, and the names the shells use for
+//  a row's word, dictionary and availability.
 //
 
 import PadReaderCore
@@ -31,6 +31,23 @@ extension SavedEntryListStrings {
             sourceUnavailable: L10n.dictUnavailable,
             dateTitle: { $0.openMDictTitle },
             undatedTitle: L10n.HistorySection.unknown
+        )
+    }
+}
+
+extension HistoryListStrings {
+    static var openMDict: HistoryListStrings {
+        HistoryListStrings(
+            title: L10n.LookupHistory.title,
+            clearAll: L10n.History.clearAll,
+            clearAllTitle: L10n.LookupHistory.clearAllConfirmTitle,
+            clearAllMessage: L10n.LookupHistory.clearAllConfirmMessage,
+            delete: L10n.delete,
+            cancel: L10n.cancel,
+            emptyTitle: L10n.LookupHistory.empty,
+            emptyMessage: L10n.LookupHistory.emptySubtitle,
+            sourceUnavailable: L10n.dictUnavailable,
+            dateTitle: { $0.openMDictTitle }
         )
     }
 }

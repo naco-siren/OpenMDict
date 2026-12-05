@@ -13,4 +13,12 @@ extension FakeReferenceDomain {
         cancel: "Keep", delete: "Unflag now", emptyTitle: "Nothing flagged",
         emptyMessage: "Flag a paper to keep it here.", sourceUnavailable: "Box missing",
         dateTitle: { "when: \($0)" }, undatedTitle: "Never read")
+
+    /// The archive's wording for its reading log. Every string differs
+    /// from the English defaults, so a test sees which ones the list used.
+    static let historyStrings = HistoryListStrings(
+        title: "Reading log", clearAll: "Empty log", clearAllTitle: "Empty the log?",
+        clearAllMessage: "Every reading goes.", delete: "Strike", cancel: "Keep",
+        emptyTitle: "Nothing read", emptyMessage: "Read a paper to log it here.",
+        sourceUnavailable: "Box missing", dateTitle: { "read: \($0)" })
 }

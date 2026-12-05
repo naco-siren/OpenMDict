@@ -104,6 +104,59 @@ public struct SavedEntryListStrings: Sendable {
     public static let english = SavedEntryListStrings()
 }
 
+/// The text the history list shows.
+public struct HistoryListStrings: Sendable {
+    /// The list's title.
+    public var title: String
+    /// The title of the button, and before iOS 16 of the menu item, that
+    /// removes the whole history.
+    public var clearAll: String
+    /// The title of the confirmation before the whole history is removed.
+    public var clearAllTitle: String
+    /// The message of that confirmation.
+    public var clearAllMessage: String
+    /// A row's delete action, and the confirmation's destructive button.
+    public var delete: String
+    /// The confirmation's button that keeps the history.
+    public var cancel: String
+    /// The title shown when the history is empty.
+    public var emptyTitle: String
+    /// The message shown when the history is empty.
+    public var emptyMessage: String
+    /// Shown under a row whose source is not available, after the source's
+    /// name when it has one.
+    public var sourceUnavailable: String
+    /// The heading of each date group.
+    public var dateTitle: @Sendable (DateBucket) -> String
+
+    public init(
+        title: String = "History",
+        clearAll: String = "Clear All",
+        clearAllTitle: String = "Clear All History?",
+        clearAllMessage: String = "All history will be removed. This cannot be undone.",
+        delete: String = "Delete",
+        cancel: String = "Cancel",
+        emptyTitle: String = "No History",
+        emptyMessage: String = "Pages you open appear here.",
+        sourceUnavailable: String = "Source not available",
+        dateTitle: @escaping @Sendable (DateBucket) -> String = { EntryListDates.englishTitle($0) }
+    ) {
+        self.title = title
+        self.clearAll = clearAll
+        self.clearAllTitle = clearAllTitle
+        self.clearAllMessage = clearAllMessage
+        self.delete = delete
+        self.cancel = cancel
+        self.emptyTitle = emptyTitle
+        self.emptyMessage = emptyMessage
+        self.sourceUnavailable = sourceUnavailable
+        self.dateTitle = dateTitle
+    }
+
+    /// The English defaults.
+    public static let english = HistoryListStrings()
+}
+
 /// The English date headings the lists' strings start from. Default
 /// arguments of the public initializers call it, so it is usable from
 /// inlinable code.

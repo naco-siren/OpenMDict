@@ -10,7 +10,7 @@
 //  word is the entry key, a dictionary is the source, and the search context
 //  is the lookup scope. This file names that mapping, keeps the
 //  word/dictId spelling the rest of the app uses, and groups records by
-//  date for the history lists.
+//  date for the word list's history and the quiz engine.
 //
 //  `revision` (Combine @Published) changes after every mutation so the UI
 //  can react without NotificationCenter.
@@ -153,11 +153,6 @@ extension LookupHistoryStore {
     /// Delete a single record by its managed object ID.
     func deleteRecord(objectID: NSManagedObjectID) {
         delete(objectID: objectID)
-    }
-
-    /// Delete ALL lookup history records across all contexts.
-    func clearAllHistory() {
-        clearAll()
     }
 
     // MARK: - Date Grouping
