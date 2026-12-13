@@ -9,6 +9,7 @@
 import Foundation
 import Combine
 import OpenMDictKit
+import PadReaderUI
 
 /// Protocol for the lookup session consumed by WordListViewController.
 ///
@@ -64,5 +65,20 @@ extension LookupSessionProtocol {
     var statusMessage: String? { nil }
     var statusMessagePublisher: AnyPublisher<String?, Never> {
         Just<String?>(nil).eraseToAnyPublisher()
+    }
+}
+
+/// What the protocol asks for that PadReaderUI's query session base holds
+/// under its own names, for the sessions built on it.
+extension LookupSessionProtocol where Self: QuerySessionBase<SearchContext> {
+    var isSearchSettled: Bool { isSettled }
+    var isSearchSettledPublisher: AnyPublisher<Bool, Never> { $isSettled.eraseToAnyPublisher() }
+
+    func setContext(group: MDicts) {
+        setContext(.group(group))
+    }
+
+    func setContext(dict: MDict) {
+        setContext(.dictionary(dict))
     }
 }

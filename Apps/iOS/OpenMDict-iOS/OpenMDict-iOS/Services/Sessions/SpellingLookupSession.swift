@@ -9,17 +9,19 @@ import Foundation
 import PadReaderCore
 import Combine
 import OpenMDictKit
+import PadReaderUI
 
 /// Independent lookup session for each scene
-/// Manages its own query, context, and results
+/// Manages its own results; the query, the context and the settled flag are the base's
 @MainActor
-final class SpellingLookupSession: ObservableObject, LookupSessionProtocol {
+final class SpellingLookupSession: QuerySessionBase<SearchContext>, LookupSessionProtocol {
     
     // MARK: - Inputs
 
-    private let querySubject = CurrentValueSubject<String, Never>("")
-    private let contextSubject = CurrentValueSubject<SearchContext, Never>(.none)
-    private let volumeSubject: CurrentValueSubject<SearchResultVolume, Never>
+    private var volume: SearchResultVolume
+    /// One direct search per call of `search(query:context:)`; a new one
+    /// replaces the one before it.
+    private let directSearches = PassthroughSubject<AnyPublisher<[WordSearchResult], Never>, Never>()
 
     // MARK: - Output
 
@@ -37,16 +39,11 @@ final class SpellingLookupSession: ObservableObject, LookupSessionProtocol {
     /// Lemma-resolved related forms, the first part of `lemmaResults`.
     private var relatedForms: [WordDisplayItem] = []
 
-    /// Whether the full search pipeline (results → lemma → suggestions) has settled
-    /// for the current query. Consumers show "Searching…" when false + query non-empty.
-    @Published private(set) var isSearchSettled: Bool = true
-
     // MARK: - Protocol Publisher Accessors
 
     var resultsPublisher: AnyPublisher<[WordDisplayItem], Never> { $results.eraseToAnyPublisher() }
     var lemmaResultsPublisher: AnyPublisher<[WordDisplayItem], Never> { $lemmaResults.eraseToAnyPublisher() }
     var suggestionsPublisher: AnyPublisher<[String], Never> { $suggestions.eraseToAnyPublisher() }
-    var isSearchSettledPublisher: AnyPublisher<Bool, Never> { $isSearchSettled.eraseToAnyPublisher() }
 
     // MARK: - State
 
@@ -56,55 +53,24 @@ final class SpellingLookupSession: ObservableObject, LookupSessionProtocol {
 
     init() {
         let raw = UserDefaults.standard.integer(forKey: "searchResultVolume")
-        let volume = SearchResultVolume(rawValue: raw) ?? .normal
-        self.volumeSubject = CurrentValueSubject(volume)
-        subscribeToSettingsChanges()
+        self.volume = SearchResultVolume(rawValue: raw) ?? .normal
+        super.init(context: .none, queryDebounceMilliseconds: LookupPipelineConfig.queryDebounceMs)
         setupPipeline()
         setupLemmaPipeline()
-        setupSuggestionsPipeline()
+        subscribeToSettingsChanges()
     }
     
     // MARK: - Reactive Pipeline
     
     /// Core reactive pipeline:
     /// ```
-    /// (query, context, volume) ──► map to lookupPublisher ──► switchToLatest ──► results
-    ///                                                             ↑
-    ///                                             Key: auto-cancels previous search
+    /// search(query:context:) ──► lookupPublisher ──► switchToLatest ──► results
+    ///                                                      ↑
+    ///                                      Key: auto-cancels previous search
     /// ```
     /// Volume changes (from Settings.bundle) trigger re-search automatically.
     private func setupPipeline() {
-        Publishers.CombineLatest3(
-            querySubject
-                .debounce(for: .milliseconds(LookupPipelineConfig.queryDebounceMs), scheduler: RunLoop.main)
-                .removeDuplicates(),
-            contextSubject
-                .removeDuplicates(),
-            volumeSubject
-                .removeDuplicates()
-        )
-        .map { query, context, volume -> AnyPublisher<[WordSearchResult], Never> in
-            // Trim whitespace so trailing spaces (e.g. "look ") still match "look"
-            guard let searchQuery = QueryChange.searchTerm(for: query),
-                  let lookupable = context.lookupable else {
-                return Just([]).eraseToAnyPublisher()
-            }
-
-            // Log search start
-            let contextName: String
-            switch context {
-            case .group(let g): contextName = "group '\(g.name)'"
-            case .dictionary(let d): contextName = "dict '\(d.loggingTitle)'"
-            case .none: contextName = "none"
-            }
-            print("🔍 Search '\(searchQuery)' in \(contextName)")
-
-            let limit = volume.perDictLimit
-
-            return lookupable.lookupPublisher(prefix: searchQuery, limit: limit)
-                .eraseToAnyPublisher()
-        }
-        .switchToLatest()
+        directSearches.switchToLatest()
         // lookupPublisher emits on background thread. Hop to main BEFORE any
         // @MainActor code (WordDisplayItem mapping, @Published assignment).
         // lookupPublisher emits N times — once per enabled dict as each finishes
@@ -123,14 +89,51 @@ final class SpellingLookupSession: ObservableObject, LookupSessionProtocol {
             self.results = direct
             self.publishRelatedRows()
             // Fast path: enough direct results → lemma/suggestions will be skipped.
-            if self.stageGate.settlesEarly(rowCount: direct.count, isSettled: self.isSearchSettled) {
-                self.isSearchSettled = true
+            if self.stageGate.settlesEarly(rowCount: direct.count, isSettled: self.isSettled) {
+                self.isSettled = true
             }
             if !items.isEmpty {
                 print("🔍 Results: \(direct.count) direct, \(self.fallbackResults.count) fallback")
             }
         }
         .store(in: &cancellables)
+    }
+
+    /// Starts the direct search; the later stages follow from its answers.
+    override func search(query: String, context: SearchContext) -> Task<Void, Never>? {
+        directSearches.send(directSearch(query: query, context: context))
+        return nil
+    }
+
+    private func directSearch(query: String, context: SearchContext) -> AnyPublisher<[WordSearchResult], Never> {
+        // Trim whitespace so trailing spaces (e.g. "look ") still match "look"
+        guard let searchQuery = QueryChange.searchTerm(for: query),
+              let lookupable = context.lookupable else {
+            return Just([]).eraseToAnyPublisher()
+        }
+
+        // Log search start
+        let contextName: String
+        switch context {
+        case .group(let g): contextName = "group '\(g.name)'"
+        case .dictionary(let d): contextName = "dict '\(d.loggingTitle)'"
+        case .none: contextName = "none"
+        }
+        print("🔍 Search '\(searchQuery)' in \(contextName)")
+
+        return lookupable.lookupPublisher(prefix: searchQuery, limit: volume.perDictLimit)
+            .eraseToAnyPublisher()
+    }
+
+    /// Clears the related forms and the suggestions and cancels their tasks
+    /// at once (switchMap semantics). The fallback rows stay, like
+    /// `results`, until the search for the new query replaces them.
+    override func queryDidChange() {
+        lemmaTask?.cancel()
+        relatedForms = []
+        publishRelatedRows()
+        suggestionsTask?.cancel()
+        suggestions = []
     }
 
     /// The thresholds that decide whether the direct rows are enough or a
@@ -153,7 +156,7 @@ final class SpellingLookupSession: ObservableObject, LookupSessionProtocol {
     private var lemmaTask: Task<Void, Never>?
 
     /// Lemma resolution pipeline:
-    /// - Clears stale lemma results immediately when query changes (switchMap semantics).
+    /// - `queryDidChange()` clears stale lemma results immediately when query changes.
     /// - After direct search results settle (300ms debounce), evaluates whether
     ///   lemma resolution is needed (results < 3).
     /// - Runs layered resolution on background thread:
@@ -161,20 +164,7 @@ final class SpellingLookupSession: ObservableObject, LookupSessionProtocol {
     ///   Layer 2: NLTagger + English inflection rules → search candidates → merge
     /// - All intermediate state is invisible to user (search bar shows raw query only).
     private func setupLemmaPipeline() {
-        // 1) Immediate clear + cancel on query change (switchMap semantics).
-        //    The fallback rows stay, like `results`, until the search for
-        //    the new query replaces them.
-        querySubject
-            .removeDuplicates()
-            .dropFirst()
-            .sink { [weak self] _ in
-                self?.lemmaTask?.cancel()
-                self?.relatedForms = []
-                self?.publishRelatedRows()
-            }
-            .store(in: &cancellables)
-
-        // 2) Evaluate after direct results settle
+        // Evaluate after direct results settle
         $results
             .debounce(for: .milliseconds(LookupPipelineConfig.lemmaDebounceMs), scheduler: DispatchQueue.main)
             .sink { [weak self] results in
@@ -186,7 +176,7 @@ final class SpellingLookupSession: ObservableObject, LookupSessionProtocol {
     private func evaluateLemmaResolution(for results: [WordDisplayItem]) {
         lemmaTask?.cancel()
 
-        let query = querySubject.value
+        let query = currentQuery
         guard stageGate.wantsFurtherStage(rowCount: results.count, queryIsEmpty: query.isEmpty) else {
             if !query.isEmpty {
                 print("🔍 Lemma: skipped (\(results.count) direct results ≥ 3)")
@@ -198,8 +188,8 @@ final class SpellingLookupSession: ObservableObject, LookupSessionProtocol {
         }
         print("🔍 Lemma: resolving '\(query)' (\(results.count) direct results)")
 
-        let context = contextSubject.value
-        let volume = volumeSubject.value
+        let context = currentContext
+        let volume = volume
         let existingWords = Set(results.map { $0.word.lowercased() })
 
         // Capture reader+metadata tuples on MainActor — safe to pass to background
@@ -246,7 +236,7 @@ final class SpellingLookupSession: ObservableObject, LookupSessionProtocol {
             } else {
                 print("🔍 Lemma: no results")
             }
-            // Chain to suggestions (terminal stage that marks isSearchSettled)
+            // Chain to suggestions (terminal stage that marks isSettled)
             self.evaluateSuggestions(for: self.results, relatedForms: items)
         }
     }
@@ -255,48 +245,33 @@ final class SpellingLookupSession: ObservableObject, LookupSessionProtocol {
 
     private var suggestionsTask: Task<Void, Never>?
 
-    /// Derived suggestions pipeline:
-    /// - Clears stale suggestions immediately when query changes.
-    /// - Triggered by `evaluateLemmaResolution` chaining to `evaluateSuggestions`
+    /// Terminal stage of the search pipeline (results → lemma → suggestions).
+    /// Marks `isSettled = true` on all exit paths (sync and async).
+    /// - `queryDidChange()` clears stale suggestions immediately when query changes.
+    /// - Triggered by `evaluateLemmaResolution` chaining to it
     ///   (sequential: results → lemma → suggestions), NOT by Combine subscription.
     ///   This avoids race conditions where combineLatest would fire before lemma completes.
     /// - When total results < 3 and query is non-empty, runs Levenshtein-ranked
     ///   suggestions on a background thread (`@concurrent`).
     /// - Deduplicates against both direct results and lemma results.
-    /// - `evaluateSuggestions` is the terminal stage that marks `isSearchSettled = true`.
-    private func setupSuggestionsPipeline() {
-        // Clear stale suggestions immediately when query changes
-        querySubject
-            .removeDuplicates()
-            .dropFirst()
-            .sink { [weak self] _ in
-                self?.suggestionsTask?.cancel()
-                self?.suggestions = []
-            }
-            .store(in: &cancellables)
-        // Suggestions are now triggered by evaluateLemmaResolution → evaluateSuggestions chain
-    }
-
-    /// Terminal stage of the search pipeline (results → lemma → suggestions).
-    /// Marks `isSearchSettled = true` on all exit paths (sync and async).
     /// The search's fallback rows count toward no threshold; suggestions
     /// are only deduplicated against them.
     private func evaluateSuggestions(for results: [WordDisplayItem], relatedForms: [WordDisplayItem]) {
         suggestionsTask?.cancel()
 
-        let query = querySubject.value
+        let query = currentQuery
         let totalResults = results.count + relatedForms.count
         guard stageGate.wantsFurtherStage(rowCount: totalResults, queryIsEmpty: query.isEmpty) else {
             if !query.isEmpty {
                 print("🔍 Suggestions: skipped (\(totalResults) total results ≥ 3) → settled")
             }
             suggestions = []
-            isSearchSettled = true
+            isSettled = true
             return
         }
         print("🔍 Suggestions: computing for '\(query)' (\(totalResults) total results)")
 
-        let context = contextSubject.value
+        let context = currentContext
         // Deduplicate against the direct, related-form and fallback rows (case-insensitive)
         let existingWords = Set(
             (results + relatedForms + fallbackResults).map { $0.word.lowercased() }
@@ -312,7 +287,7 @@ final class SpellingLookupSession: ObservableObject, LookupSessionProtocol {
 
         guard !readers.isEmpty else {
             suggestions = []
-            isSearchSettled = true
+            isSettled = true
             return
         }
 
@@ -327,7 +302,7 @@ final class SpellingLookupSession: ObservableObject, LookupSessionProtocol {
 
             guard !Task.isCancelled else { return }
             self?.suggestions = filtered
-            self?.isSearchSettled = true
+            self?.isSettled = true
             if !filtered.isEmpty {
                 print("🔍 Suggestions: found \(filtered.count) → settled")
             } else {
@@ -343,57 +318,12 @@ final class SpellingLookupSession: ObservableObject, LookupSessionProtocol {
             .compactMap { _ in
                 SearchResultVolume(rawValue: UserDefaults.standard.integer(forKey: "searchResultVolume"))
             }
-            .removeDuplicates()
             .sink { [weak self] newVolume in
-                self?.volumeSubject.send(newVolume)
+                guard let self, newVolume != volume else { return }
+                volume = newVolume
+                searchAgain()
             }
             .store(in: &cancellables)
-    }
-    
-    // MARK: - API
-    
-    func updateQuery(_ query: String) {
-        // Idempotent: a no-op if the query hasn't changed. Otherwise the
-        // `removeDuplicates()` downstream would still skip re-firing the
-        // pipeline, but we'd already have toggled isSearchSettled to false
-        // with no settled path to flip it back to true → spinner deadlock.
-        // This lets callers (e.g. WordListVC mirroring searchBar.text from
-        // the active session's currentQuery on scope flip) safely call
-        // updateQuery without worrying about double-fires.
-        switch QueryChange.decide(new: query, current: querySubject.value) {
-        case .ignore:
-            return
-        case .send(let unsettles):
-            if unsettles {
-                isSearchSettled = false
-            }
-            querySubject.send(query)
-        }
-    }
-    
-    func setContext(_ context: SearchContext) {
-        contextSubject.send(context)
-    }
-    
-    func setContext(group: MDicts) {
-        setContext(.group(group))
-    }
-    
-    func setContext(dict: MDict) {
-        setContext(.dictionary(dict))
-    }
-    
-    func clearSearch() {
-        querySubject.send("")
-        isSearchSettled = true
-    }
-    
-    var currentQuery: String {
-        querySubject.value
-    }
-    
-    var currentContext: SearchContext {
-        contextSubject.value
     }
 }
 
