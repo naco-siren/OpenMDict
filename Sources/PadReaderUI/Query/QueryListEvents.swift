@@ -1,6 +1,6 @@
 //
 //  QueryListEvents.swift
-//  OpenMDict-iOS
+//  PadReaderUI
 //
 //  Receives what UIKit reports to the query list: the table's questions
 //  and taps, the field's text and activity, taps on a scope, and dropped

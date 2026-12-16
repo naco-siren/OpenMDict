@@ -1,6 +1,6 @@
 //
 //  QueryListViewController.swift
-//  OpenMDict-iOS
+//  PadReaderUI
 //
 //  The list under a query field, in three states:
 //  - field not active: the entries opened from here, under date headings
@@ -19,36 +19,35 @@
 #if os(iOS)
 import Combine
 import PadReaderCore
-import PadReaderUI
 import UIKit
 
 /// A query field, its scopes, and the rows for what is typed.
 @MainActor
-class QueryListViewController: UIViewController {
+open class QueryListViewController: UIViewController {
 
     // MARK: - Callbacks
 
     /// Called with the entry a tap on a found or history row opens.
-    var onOpen: ((QueryOpening) -> Void)?
+    public var onOpen: ((QueryOpening) -> Void)?
     /// Called when the user asks for the whole history.
-    var onViewAllHistory: (() -> Void)?
+    public var onViewAllHistory: (() -> Void)?
     /// Called when the query field becomes active.
-    var onSearchActivated: (() -> Void)?
+    public var onSearchActivated: (() -> Void)?
     /// Called when the query field stops being active.
-    var onSearchDeactivated: (() -> Void)?
+    public var onSearchDeactivated: (() -> Void)?
 
     // MARK: - For subclasses
 
     /// What is searched now; nil while nothing is chosen. Read at each use.
     /// Call `contextDidChange()` when it stands for something else, and
     /// `refreshTitle()` when only its title or symbol changed.
-    var context: QueryListContext? { nil }
+    open var context: QueryListContext? { nil }
 
     /// The scopes the bar under the field offers, the first one selected at
     /// the start. With fewer than two there is no bar; a list without any
     /// shows the session `session` is set to. Read when the field is made
     /// and at `reloadScopes()`.
-    var scopes: [QueryScopeDescriptor] { [] }
+    open var scopes: [QueryScopeDescriptor] { [] }
 
     /// The session that searches in the scope `scopeID`, asked for each
     /// time the scope is selected, and for the first scope when the view
@@ -63,7 +62,7 @@ class QueryListViewController: UIViewController {
     ///
     /// - Parameter current: The session of the scope that was selected, for
     ///   a new one to take its query from.
-    func session(for scopeID: String, replacing current: (any QuerySession)?) -> (any QuerySession)? {
+    open func session(for scopeID: String, replacing current: (any QuerySession)?) -> (any QuerySession)? {
         current
     }
 
@@ -72,13 +71,13 @@ class QueryListViewController: UIViewController {
     ///
     /// A section left out here still counts as found. An override that can
     /// hide everything overrides `emptyState()` too, or the list is blank.
-    func visibleSections(of found: [QuerySection]) -> [QuerySection] {
+    open func visibleSections(of found: [QuerySection]) -> [QuerySection] {
         found.filter { !$0.rows.isEmpty }
     }
 
     /// What to show in place of the rows, or nil to show the rows. Asked
     /// after every change to what the list shows.
-    func emptyState() -> EmptyStateView.Configuration? {
+    open func emptyState() -> EmptyStateView.Configuration? {
         if !activity.isActive {
             if context == nil { return noContextState }
             return history.isEmpty ? noHistoryState : nil
@@ -110,12 +109,12 @@ class QueryListViewController: UIViewController {
 
     /// The actions of the context menu of a row that opens `opening`, asked
     /// for when the menu opens. Without any there is no menu.
-    func contextMenuActions(for opening: QueryOpening) -> [UIAction] { [] }
+    open func contextMenuActions(for opening: QueryOpening) -> [UIAction] { [] }
 
     /// The row whose action a tap on `row` does, asked for at the tap: for
     /// rows whose action depends on what the list shows by then, which the
     /// session that made them does not know.
-    func rowToSelect(_ row: QueryRow) -> QueryRow { row }
+    open func rowToSelect(_ row: QueryRow) -> QueryRow { row }
 
     // MARK: - Session and scope
 
@@ -125,7 +124,7 @@ class QueryListViewController: UIViewController {
     /// It takes the place of the current scope's session, whichever scope
     /// that is. An app that is handed the session of another scope keeps it
     /// for `session(for:replacing:)` to return.
-    var session: (any QuerySession)? {
+    public var session: (any QuerySession)? {
         didSet {
             guard session !== oldValue, isViewLoaded else { return }
             followSession()
@@ -138,14 +137,14 @@ class QueryListViewController: UIViewController {
 
     /// The scope last selected. Nil stands for the first one: before any
     /// was selected, and until `reloadScopes()` brings other scopes.
-    private(set) var currentScopeID: String?
+    public private(set) var currentScopeID: String?
 
     /// The scopes the bar shows.
-    private(set) var shownScopes: [QueryScopeDescriptor] = []
+    public private(set) var shownScopes: [QueryScopeDescriptor] = []
 
     /// Treats the field as active at all times, for a demonstration that
     /// types into it without the user. Set it before the view loads.
-    var isAlwaysActive = false
+    public var isAlwaysActive = false
 
     // MARK: - State
 
@@ -186,6 +185,9 @@ class QueryListViewController: UIViewController {
     /// read each time the history is.
     var now: () -> Date = { Date() }
     var calendar: () -> Calendar = { Calendar.current }
+    /// The clipboard's text. From iOS 16 on the system asks the user at each
+    /// read.
+    var clipboardString: () -> String? = { UIPasteboard.general.string }
 
     private var activity = Activity()
     private var sections: [ListSection] = []
@@ -210,7 +212,7 @@ class QueryListViewController: UIViewController {
     ///     list holds it strongly.
     ///   - strings: The list's wording.
     ///   - clipboard: What the list offers of the clipboard.
-    init(
+    public init(
         history: any QueryHistoryProvider,
         strings: QueryListStrings = .english,
         clipboard: QueryClipboardPolicy = QueryClipboardPolicy()
@@ -223,7 +225,7 @@ class QueryListViewController: UIViewController {
     }
 
     /// Not supported: a list is created in code.
-    required init?(coder: NSCoder) {
+    public required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
     }
 
@@ -278,7 +280,7 @@ class QueryListViewController: UIViewController {
 
     // MARK: - Lifecycle
 
-    override func viewDidLoad() {
+    open override func viewDidLoad() {
         super.viewDidLoad()
 
         navigationItem.largeTitleDisplayMode = .never
@@ -322,7 +324,7 @@ class QueryListViewController: UIViewController {
         refreshTitle()
     }
 
-    override func viewWillAppear(_ animated: Bool) {
+    public override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
 
         // The user may have copied something on a screen pushed over the
@@ -339,13 +341,13 @@ class QueryListViewController: UIViewController {
     /// Reads the history of the new context and shows its title. Can be
     /// called before the view loads. The app gives its sessions what they
     /// search itself.
-    func contextDidChange() {
+    public func contextDidChange() {
         loadHistory()
         refreshTitle()
     }
 
     /// Shows the context's symbol and title in the navigation bar.
-    func refreshTitle() {
+    public func refreshTitle() {
         guard let context else {
             // The bar button items are the app's, so they stay.
             title = nil
@@ -377,7 +379,7 @@ class QueryListViewController: UIViewController {
     /// gone, the first one is selected. Does nothing when they are the ones
     /// shown: setting a bar's titles again lays it out again, which the user
     /// would see flicker.
-    func reloadScopes() {
+    public func reloadScopes() {
         guard isViewLoaded else { return }
         let searchBar = searchController.searchBar
         let scopes = scopes
@@ -503,7 +505,7 @@ class QueryListViewController: UIViewController {
 
     /// Reads the field and the session and draws them at once, for a caller
     /// that measures the rows right after.
-    func syncWithSession() {
+    public func syncWithSession() {
         guard session != nil else { return }
         readSession()
         updateActivity()
@@ -515,7 +517,7 @@ class QueryListViewController: UIViewController {
     /// Makes the table's sections from what the list holds and redraws it.
     /// Every change to the rows ends here; the settled flag and the status
     /// line redraw the empty state only.
-    func rebuildSections() {
+    public func rebuildSections() {
         if !activity.isActive {
             sections = historySections
         } else if activity.query.isEmpty {
@@ -534,7 +536,7 @@ class QueryListViewController: UIViewController {
         history.map { group in
             ListSection(title: group.title, rows: group.items.map { record in
                 ListRow(kind: .history,
-                        row: QueryRow(title: record.title ?? record.entry.key, sourceTitle: record.sourceTitle,
+                        row: QueryRow(title: record.listTitle, sourceTitle: record.sourceTitle,
                                       symbol: "clock", action: .open(record.entry, fragment: nil)),
                         record: record)
             })
@@ -542,7 +544,7 @@ class QueryListViewController: UIViewController {
     }
 
     /// The id of the clipboard's section, for `frame(ofSection:in:)`.
-    static let clipboardSectionID = "clipboard"
+    public static let clipboardSectionID = "clipboard"
 
     /// The clipboard row: its text where the list could read it, otherwise
     /// a button that reads it, which is when the system asks the user.
@@ -567,7 +569,7 @@ class QueryListViewController: UIViewController {
             // Reading here would ask the user before they touched the row.
             clipboardText = nil
         } else {
-            clipboardText = clipboard.offered(UIPasteboard.general.string)
+            clipboardText = clipboard.offered(clipboardString())
         }
     }
 
@@ -602,19 +604,19 @@ class QueryListViewController: UIViewController {
     }
 
     /// Puts `text` in the field, which searches for it.
-    func setSearchText(_ text: String) {
+    public func setSearchText(_ text: String) {
         searchController.searchBar.text = text
     }
 
     /// Activates the field and shows the keyboard.
-    func focusSearchBar() {
+    public func focusSearchBar() {
         searchController.isActive = true
         searchController.searchBar.becomeFirstResponder()
     }
 
     /// Activates the field, shows the keyboard, and puts `text` in the
     /// field a main-queue turn later, when it is ready to take it.
-    func focusSearchBar(withInitialText text: String) {
+    public func focusSearchBar(withInitialText text: String) {
         focusSearchBar()
         DispatchQueue.main.async { [weak self] in
             self?.setSearchText(text)
@@ -622,36 +624,36 @@ class QueryListViewController: UIViewController {
     }
 
     /// Whether the field has the keyboard.
-    var isSearchBarFirstResponder: Bool {
+    public var isSearchBarFirstResponder: Bool {
         searchController.searchBar.isFirstResponder
     }
 
     /// Whether the field is active, with or without the keyboard.
-    var isSearchBarActive: Bool {
+    public var isSearchBarActive: Bool {
         searchController.isActive
     }
 
     /// Whether there is more than space in the field.
-    var hasSearchText: Bool {
+    public var hasSearchText: Bool {
         !(searchController.searchBar.text ?? "").trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     /// Deactivates the field.
-    func dismissSearchBar() {
+    public func dismissSearchBar() {
         searchController.isActive = false
     }
 
     /// Gives the keyboard back to a field that is still active, so
     /// `onSearchActivated` is not called again. For a field that is not
     /// active use `focusSearchBar()`.
-    func refocusSearchBar() {
+    public func refocusSearchBar() {
         searchController.searchBar.becomeFirstResponder()
     }
 
     /// Empties the field, deactivates it and clears the session. Used when
     /// another list takes over: an active search cannot move between two
     /// search controllers.
-    func resetSearchState() {
+    public func resetSearchState() {
         searchController.searchBar.text = nil
         if searchController.isActive {
             searchController.isActive = false
@@ -692,7 +694,7 @@ class QueryListViewController: UIViewController {
 
     /// Where the section with the id lies in `coordinateSpace`; nil while
     /// the list does not show it.
-    func frame(ofSection id: String, in coordinateSpace: UIView) -> CGRect? {
+    public func frame(ofSection id: String, in coordinateSpace: UIView) -> CGRect? {
         guard let index = sections.firstIndex(where: { $0.id == id }) else { return nil }
         return tableView.convert(tableView.rect(forSection: index), to: coordinateSpace)
     }
@@ -742,7 +744,7 @@ class QueryListViewController: UIViewController {
 
     private func select(_ listRow: ListRow) {
         if listRow.kind == .pasteButton {
-            if let text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+            if let text = clipboardString()?.trimmingCharacters(in: .whitespacesAndNewlines),
                !text.isEmpty {
                 setSearchText(text)
             }
@@ -834,7 +836,7 @@ class QueryListViewController: UIViewController {
     }
 }
 
-nonisolated extension QueryClipboardPolicy {
+extension QueryClipboardPolicy {
 
     /// `text` without the space around it, or nil when the row is not to
     /// offer it.

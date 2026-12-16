@@ -89,7 +89,7 @@ public struct QueryOpening: Hashable, Sendable {
     /// at; nil for the top, as for every history row.
     public let fragment: String?
 
-    public init(entry: EntryReference, title: String, sourceTitle: String, fragment: String? = nil) {
+    init(entry: EntryReference, title: String, sourceTitle: String, fragment: String? = nil) {
         self.entry = entry
         self.title = title
         self.sourceTitle = sourceTitle
