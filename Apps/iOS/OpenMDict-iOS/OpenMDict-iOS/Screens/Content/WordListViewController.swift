@@ -19,24 +19,22 @@ import PadReaderUI
 
 class WordListViewController: UIViewController {
 
-    // MARK: - Display State
-
-    /// Three-state display model replacing the old boolean `isSearching`.
-    private enum DisplayState: Equatable {
-        case idle                    // search bar not active
-        case activeEmpty             // search bar focused, no text
-        case activeWithQuery(String) // search bar focused, has text
+    /// Whether the field is active, and the query in it without the space
+    /// around it; always empty while the field is not active.
+    private struct Activity: Equatable {
+        var isActive = false
+        var query = ""
     }
 
     // MARK: - Section Model
 
     /// A section as the table shows it.
-    private struct SectionData {
+    private struct ListSection {
         /// The session's id of the section, or the clipboard's; nil for
         /// history, which has no one section.
         var id: String?
-        let title: String
-        let rows: [ListRow]
+        var title: String
+        var rows: [ListRow]
     }
 
     private enum RowKind {
@@ -61,6 +59,8 @@ class WordListViewController: UIViewController {
     private let isTutorialMode: Bool
 
     private let historyProvider: any QueryHistoryProvider
+    private let strings = QueryListStrings.openMDict
+    private let clipboard: QueryClipboardPolicy
 
     /// - Parameter isTutorialMode: Whether the Lookup Basics tutorial shows
     ///   the list.
@@ -72,6 +72,11 @@ class WordListViewController: UIViewController {
                 history: LookupHistoryService.shared,
                 sources: DictMetadataService.shared
             )
+        clipboard = QueryClipboardPolicy(
+            maxCharacters: 50,
+            maxWords: 10,
+            fixedText: isTutorialMode ? "ephemeral" : nil
+        )
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -95,7 +100,14 @@ class WordListViewController: UIViewController {
         return searchBar.convert(searchBar.bounds, to: coordinateSpace)
     }
 
-    var onWordSelected: ((WordDisplayItem) -> Void)?
+    var onWordSelected: ((WordDisplayItem) -> Void)? {
+        didSet {
+            onOpen = onWordSelected.map { select in { select(WordDisplayItem(opening: $0)) } }
+        }
+    }
+
+    /// Called with the entry a tap on a found or history row opens.
+    private var onOpen: ((QueryOpening) -> Void)?
     var onViewAllHistory: (() -> Void)?
     var onSearchActivated: (() -> Void)?
     var onSearchDeactivated: (() -> Void)?
@@ -164,6 +176,12 @@ class WordListViewController: UIViewController {
     /// this stays in lock-step with what the user is actually browsing.
     private var resolvedContext: SearchContext = .none
 
+    /// What is searched now; nil while nothing is chosen. Read at each use,
+    /// so a renamed group or dictionary never shows an old name.
+    private var context: QueryListContext? {
+        QueryListContext(resolvedContext)
+    }
+
     /// Swap the active session and rewire subscriptions. Idempotent if the
     /// session reference hasn't changed.
     private func setActiveSession(_ session: (any LookupSessionProtocol)?) {
@@ -178,8 +196,8 @@ class WordListViewController: UIViewController {
     /// `cancellables` so they can be torn down when the session is replaced.
     private var searchCancellables = Set<AnyCancellable>()
 
-    private var displayState: DisplayState = .idle
-    private var sections: [SectionData] = []
+    private var activity = Activity()
+    private var sections: [ListSection] = []
 
     /// The sections last read from the session, which changes to it reach
     /// one by one.
@@ -209,7 +227,7 @@ class WordListViewController: UIViewController {
         sc.searchResultsUpdater = self
         sc.delegate = self
         sc.obscuresBackgroundDuringPresentation = false
-        sc.searchBar.placeholder = L10n.WordList.searchPlaceholder
+        sc.searchBar.placeholder = strings.searchPlaceholder
         // Dictionary keys use straight quotes and hyphens; Smart Punctuation
         // would turn "o'clock" into "o’clock" (the lookup also falls back to
         // the other apostrophe, but prefix search reads better without it).
@@ -421,7 +439,7 @@ class WordListViewController: UIViewController {
         navigationController?.navigationBar.prefersLargeTitles = false
         
         navigationItem.backButtonDisplayMode = .default
-        navigationItem.backButtonTitle = L10n.WordList.backButtonTitle
+        navigationItem.backButtonTitle = strings.backButton
 
         navigationItem.searchController = searchController
         navigationItem.hidesSearchBarWhenScrolling = false
@@ -506,9 +524,9 @@ class WordListViewController: UIViewController {
             }
             .store(in: &cancellables)
         loadHistory()
-        if isTutorialMode { updateDisplayState() }
+        if isTutorialMode { updateActivity() }
         rebuildSections()
-        updateTitleView()
+        refreshTitle()
     }
 
     deinit {
@@ -523,7 +541,7 @@ class WordListViewController: UIViewController {
         // Refresh clipboard when returning from a pushed VC (e.g. article detail)
         // so it picks up text the user may have copied in the WebView.
         // iOS 16+: always shows placeholder, no refresh needed.
-        if #unavailable(iOS 16.0), case .activeEmpty = displayState {
+        if #unavailable(iOS 16.0), activity.isActive, activity.query.isEmpty {
             refreshClipboard()
             rebuildSections()
         }
@@ -531,22 +549,14 @@ class WordListViewController: UIViewController {
 
     // MARK: - Display State Management
 
-    private func updateDisplayState() {
-        let isActive = isTutorialMode || searchController.isActive
-        let query = (searchController.searchBar.text ?? "")
-            .trimmingCharacters(in: .whitespaces)
-
-        let newState: DisplayState
-        if !isActive {
-            newState = .idle
-        } else if query.isEmpty {
-            newState = .activeEmpty
-        } else {
-            newState = .activeWithQuery(query)
+    private func updateActivity() {
+        var newActivity = Activity()
+        if isTutorialMode || searchController.isActive {
+            newActivity.isActive = true
+            newActivity.query = (searchController.searchBar.text ?? "").trimmingCharacters(in: .whitespaces)
         }
-
-        guard newState != displayState else { return }
-        displayState = newState
+        guard newActivity != activity else { return }
+        activity = newActivity
         rebuildSections()
     }
 
@@ -555,29 +565,23 @@ class WordListViewController: UIViewController {
     /// Rebuild `sections` from backing stores and reload the table view.
     /// This is the terminal convergence point for all reactive signals.
     private func rebuildSections() {
-        var newSections: [SectionData] = []
-
-        switch displayState {
-        case .idle:
-            newSections = historySections
-
-        case .activeEmpty:
-            newSections = (clipboardSection.map { [$0] } ?? []) + historySections
-
-        case .activeWithQuery:
-            newSections = visibleSections(of: found).map { section in
-                SectionData(id: section.id, title: section.title, rows: section.rows.map { ListRow(kind: .found, row: $0) })
+        if !activity.isActive {
+            sections = historySections
+        } else if activity.query.isEmpty {
+            sections = (clipboardSection.map { [$0] } ?? []) + historySections
+        } else {
+            sections = visibleSections(of: found).map { section in
+                ListSection(id: section.id, title: section.title,
+                            rows: section.rows.map { ListRow(kind: .found, row: $0) })
             }
         }
-
-        sections = newSections
         tableView.reloadData()
         updateEmptyState()
     }
 
-    private var historySections: [SectionData] {
+    private var historySections: [ListSection] {
         history.map { group in
-            SectionData(title: group.title, rows: group.items.map { record in
+            ListSection(title: group.title, rows: group.items.map { record in
                 ListRow(kind: .history,
                         row: QueryRow(title: record.title ?? record.entry.key, sourceTitle: record.sourceTitle,
                                       symbol: "clock", action: .open(record.entry, fragment: nil)),
@@ -588,20 +592,20 @@ class WordListViewController: UIViewController {
 
     /// The clipboard row: its text where the list could read it, otherwise
     /// a button that reads it, which is when the system asks the user.
-    private var clipboardSection: SectionData? {
+    private var clipboardSection: ListSection? {
         let row: ListRow
-        if let text = isTutorialMode ? "ephemeral" : clipboardText {
+        if let text = clipboard.fixedText ?? clipboardText {
             let shown = text.count > 60 ? String(text.prefix(60)) + "\u{2026}" : text
             row = ListRow(kind: .clipboardText,
                           row: QueryRow(title: shown, symbol: "doc.on.clipboard", action: .search(text)))
         } else if #available(iOS 16.0, *) {
             row = ListRow(kind: .pasteButton,
-                          row: QueryRow(title: L10n.WordList.clipboardPasteFromClipboard, symbol: "doc.on.clipboard",
+                          row: QueryRow(title: strings.pasteFromClipboard, symbol: "doc.on.clipboard",
                                         action: .search("")))
         } else {
             return nil
         }
-        return SectionData(id: Self.clipboardSectionID, title: L10n.WordList.clipboardHeader, rows: [row])
+        return ListSection(id: Self.clipboardSectionID, title: strings.clipboardHeader, rows: [row])
     }
 
     /// The sections to show while there is a query: those of `found`, the
@@ -656,7 +660,7 @@ class WordListViewController: UIViewController {
         searchSession?.clearSearch()
         dropFound()
         isSettled = true
-        displayState = .idle
+        activity = Activity()
         rebuildSections()
     }
 
@@ -736,35 +740,20 @@ class WordListViewController: UIViewController {
             .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                self?.updateTitleView()
+                self?.refreshTitle()
             }
             .store(in: &cancellables)
     }
 
     // MARK: - History Data
 
-    /// The context's scope; nil without one, which stands for the whole
-    /// history.
-    ///
-    /// Reads `resolvedContext`, NOT `searchSession?.currentContext`: on the
-    /// `.article` scope the active session is nil, so the session-based read
-    /// would collapse to `.none` and show the unfiltered history.
-    /// `resolvedContext` stays correct across every scope.
-    private var lookupScope: LookupScope? {
-        switch resolvedContext {
-        case .group(let group): return .collection(group.id)
-        case .dictionary(let dict): return .source(dict.id)
-        case .none: return nil
-        }
-    }
-
     private func loadHistory() {
         // A dictionary that is not on this device has nothing to open here;
         // its rows show in the whole history only.
         history = DateBucket.groupByDate(
-            historyProvider.entries(openedIn: lookupScope).filter(\.isSourceAvailable),
+            historyProvider.entries(openedIn: context?.scope).filter(\.isSourceAvailable),
             date: { $0.date },
-            title: { $0.openMDictTitle },
+            title: strings.dateTitle,
             undatedTitle: nil,
             now: Date(),
             calendar: Calendar.current
@@ -776,21 +765,10 @@ class WordListViewController: UIViewController {
 
     private func refreshClipboard() {
         if #available(iOS 16.0, *) {
-            // Don't read clipboard upfront — avoids system paste permission alert.
-            // Clipboard section shows actionable placeholder; actual read happens on tap.
+            // Reading here would ask the user before they touched the row.
             clipboardText = nil
         } else {
-            // iOS 15: Read clipboard directly (no system alert).
-            // Only show if text is reasonable for a dictionary lookup.
-            let text = UIPasteboard.general.string?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if let text, !text.isEmpty,
-               text.count <= 50,
-               text.components(separatedBy: .whitespaces).filter({ !$0.isEmpty }).count <= 10 {
-                clipboardText = text
-            } else {
-                clipboardText = nil
-            }
+            clipboardText = clipboard.offered(UIPasteboard.general.string)
         }
     }
 
@@ -798,21 +776,17 @@ class WordListViewController: UIViewController {
     /// Bypasses the Combine pipeline's async `.receive(on: .main)` delivery.
     /// Used in tutorial mode where mock data must be visible immediately
     /// before the coaching mark resolves spotlight frames.
-    func syncFromSession() {
+    func syncWithSession() {
         guard let session = searchSession else { return }
         found = session.sections
         isSettled = session.isSettled
-        updateDisplayState()
+        updateActivity()
         rebuildSections()
     }
 
-    /// Inject text into the search bar, triggering the reactive search pipeline.
-    /// Public in tutorial mode; called internally for clipboard paste.
-    func injectSearchText(_ text: String) {
+    /// Puts `text` in the field, which searches for it.
+    func setSearchText(_ text: String) {
         searchController.searchBar.text = text
-        searchController.searchBar.delegate?.searchBar?(
-            searchController.searchBar, textDidChange: text
-        )
     }
 
     // MARK: - Context Setting (called by MainSplitVC)
@@ -829,7 +803,7 @@ class WordListViewController: UIViewController {
         articleSession?.setContext(.group(group))
         resolvedContext = .group(group)
         loadHistory()  // Reload history filtered by new context
-        updateTitleView()
+        refreshTitle()
         // Re-evaluate `.article` scope eligibility: the new group may
         // have zero enabled (non-userExcluded) dicts, in which case the
         // scope button should disappear.
@@ -842,7 +816,7 @@ class WordListViewController: UIViewController {
         articleSession?.setContext(.dictionary(dict))
         resolvedContext = .dictionary(dict)
         loadHistory()  // Reload history filtered by new context
-        updateTitleView()
+        refreshTitle()
         // Single-dict context: `.article` scope shows iff THIS dict is
         // not user-excluded. See `articleScopeAvailable()`.
         if isViewLoaded { applyScopeBarRefresh() }
@@ -860,7 +834,7 @@ class WordListViewController: UIViewController {
         searchController.isActive = true
         searchController.searchBar.becomeFirstResponder()
         DispatchQueue.main.async { [weak self] in
-            self?.injectSearchText(text)
+            self?.setSearchText(text)
         }
     }
 
@@ -892,215 +866,87 @@ class WordListViewController: UIViewController {
 
     // MARK: - UI Updates
 
-    private func updateEmptyState() {
+    /// What to show in place of the rows, or nil to show the rows.
+    private func emptyState() -> EmptyStateView.Configuration? {
         // In tutorial mode, never show empty state — the mock session drives content
-        if isTutorialMode {
-            emptyStateView.isHidden = true
-            tableView.isHidden = false
-            return
-        }
-
-        // Article scope: "coming soon" ONLY while the enabled dicts aren't
-        // all indexed yet (no queryable sidecar exists, so there's literally
-        // nothing to search — explain it's on the way, regardless of whether
-        // the user has typed). Once every enabled dict is indexed, fall
-        // through to the same idle / activeEmpty / activeWithQuery logic as
-        // the other scopes: history + clipboard when empty, real results /
-        // no-results / searching spinner when querying. This is the fix for
-        // the case where every *enabled* dict (Bible) was indexed; only a
-        // *disabled* dict (WordNet) was unfinished — so search should run.
+        if isTutorialMode { return nil }
+        // Until every enabled dictionary is indexed there is nothing to
+        // search, whatever is in the field.
         if currentScope == .article && !articleScopeFullyIndexed() {
-            configureEmptyState(
+            return .compact(
                 icon: "text.magnifyingglass",
                 title: L10n.WordList.articleScopeComingSoonTitle,
-                message: L10n.WordList.articleScopeComingSoonMessage,
-                buttonTitle: nil
+                message: L10n.WordList.articleScopeComingSoonMessage
             )
-            emptyStateView.isHidden = false
-            tableView.isHidden = true
-            return
         }
-
-        switch displayState {
-        case .idle:
-            let context = resolvedContext
-            if case .none = context {
-                // No context selected — prompt user to pick a source
-                configureEmptyState(
-                    icon: "text.book.closed",
-                    title: L10n.WordList.selectDictionaryOrGroup,
-                    message: nil,
-                    buttonTitle: nil
-                )
-                emptyStateView.isHidden = false
-                tableView.isHidden = true
-            } else if history.isEmpty {
-                // Context selected but no history in this source
-                configureEmptyState(
-                    icon: "clock",
-                    title: L10n.WordList.noHistoryInSource(contextDisplayName(for: context)),
-                    message: L10n.WordList.noHistoryInContextMessage,
-                    buttonTitle: L10n.WordList.viewAllHistory
-                )
-                emptyStateView.isHidden = false
-                tableView.isHidden = true
-            } else {
-                emptyStateView.isHidden = true
-                tableView.isHidden = false
-            }
-
-        case .activeEmpty:
-            if sections.isEmpty {
-                // No clipboard and no history — show placeholder
-                let context = resolvedContext
-                configureEmptyState(
-                    icon: "clock",
-                    title: L10n.WordList.noHistoryInSource(contextDisplayName(for: context)),
-                    message: L10n.WordList.noHistoryInContextMessage,
-                    buttonTitle: L10n.WordList.viewAllHistory
-                )
-                emptyStateView.isHidden = false
-                tableView.isHidden = true
-            } else {
-                emptyStateView.isHidden = true
-                tableView.isHidden = false
-            }
-
-        case .activeWithQuery:
-            let context = resolvedContext
-            if case .none = context {
-                configureEmptyState(
-                    icon: "text.book.closed",
-                    title: L10n.WordList.selectDictionaryOrGroup,
-                    message: nil,
-                    buttonTitle: nil
-                )
-                emptyStateView.isHidden = false
-                tableView.isHidden = true
-            } else if found.allSatisfy(\.rows.isEmpty) {
-                if !isSettled {
-                    // Pipeline still running — show searching indicator with
-                    // an animated spinner so the placeholder doesn't look frozen
-                    // during the multi-second first semantic preload (or any
-                    // slower spelling pipeline phase). `statusMessage` is
-                    // non-nil only for SemanticLookupSession's progress phases
-                    // (Loading X / Computing / Checking spelling).
-                    configureSearchingState(
-                        title: L10n.WordList.searching,
-                        message: statusMessage
-                    )
-                } else {
-                    // All pipelines settled with no results
-                    let noResultsIcon: String
-                    if #available(iOS 16.0, *) {
-                        noResultsIcon = "info.bubble"
-                    } else {
-                        noResultsIcon = "info.circle"
-                    }
-                    configureEmptyState(
-                        icon: noResultsIcon,
-                        title: L10n.WordList.noResults(
-                            query: searchController.searchBar.text ?? ""),
-                        message: nil,
-                        buttonTitle: nil
-                    )
-                }
-                emptyStateView.isHidden = false
-                tableView.isHidden = true
-            } else {
-                emptyStateView.isHidden = true
-                tableView.isHidden = false
-            }
+        if !activity.isActive {
+            if context == nil { return noContextState }
+            return history.isEmpty ? noHistoryState : nil
         }
-    }
-
-    /// Configure the empty state view with the given content.
-    /// Pass `nil` for `message` or `buttonTitle` to hide those elements.
-    /// Stops the loading spinner (if running) and restores the symbol icon —
-    /// the spinner-mode counterpart is `configureSearchingState()`.
-    private func configureEmptyState(
-        icon: String,
-        title: String,
-        message: String?,
-        buttonTitle: String?
-    ) {
-        emptyStateView.configure(.compact(
+        if activity.query.isEmpty {
+            return sections.isEmpty ? noHistoryState : nil
+        }
+        if context == nil { return noContextState }
+        guard found.allSatisfy(\.rows.isEmpty) else { return nil }
+        if !isSettled {
+            return .loading(
+                icon: "rectangle.and.text.magnifyingglass",
+                title: strings.searching,
+                message: statusMessage
+            )
+        }
+        let icon: String
+        if #available(iOS 16.0, *) {
+            icon = "info.bubble"
+        } else {
+            icon = "info.circle"
+        }
+        return .compact(
             icon: icon,
-            title: title,
-            message: message,
-            showsSpinner: false,
-            actionTitle: buttonTitle,
-            actionHandler: buttonTitle != nil
-                ? { [weak self] in self?.onViewAllHistory?() }
-                : nil
-        ))
+            title: strings.noResults(searchController.searchBar.text ?? ""),
+            message: nil
+        )
     }
 
-    /// Configure the empty state view as a "searching" indicator:
-    ///
-    ///   Column {
-    ///       Icon("rectangle.and.text.magnifyingglass")
-    ///       Row { Spinner, Title }
-    ///       Message?
-    ///   }
-    ///
-    /// Used in both spelling and semantic scopes whenever the pipeline isn't
-    /// settled. The rest of the empty-state cases route through
-    /// `configureEmptyState`, which stops the spinner — the title row then
-    /// degrades to title-only since `hidesWhenStopped` collapses the spinner's
-    /// stack slot.
-    ///
-    /// `message` is the dynamic status line: semantic scope feeds it
-    /// "Loading X…", "Computing matches…", or "Checking spelling…" from
-    /// the session's progress reporter; spelling scope leaves it nil.
-    private func configureSearchingState(title: String, message: String? = nil) {
-        emptyStateView.configure(.loading(
-            icon: "rectangle.and.text.magnifyingglass",
-            title: title,
-            message: message
-        ))
+    private var noContextState: EmptyStateView.Configuration {
+        .compact(icon: "text.book.closed", title: strings.noContext, message: nil)
     }
 
-    /// Human-readable name for the current search context (group or dictionary).
-    private func contextDisplayName(for context: SearchContext) -> String {
-        switch context {
-        case .group(let g):      return g.name
-        case .dictionary(let d): return d.preferredTitle
-        case .none:              return ""
+    private var noHistoryState: EmptyStateView.Configuration {
+        .compact(
+            icon: "clock",
+            title: strings.noHistory(context?.title ?? ""),
+            message: strings.noHistoryMessage,
+            actionTitle: strings.viewAllHistory,
+            actionHandler: { [weak self] in self?.onViewAllHistory?() }
+        )
+    }
+
+    private func updateEmptyState() {
+        let state = emptyState()
+        if let state {
+            emptyStateView.configure(state)
         }
+        emptyStateView.isHidden = state == nil
+        tableView.isHidden = state != nil
     }
 
-    private func updateTitleView() {
-        // Stable context, not the active session's — on the `.article`
-        // scope the session is nil and the title would blank out.
-        let context = resolvedContext
-        let iconName: String
-        let titleText: String
-
-        switch context {
-        case .group(let group):
-            iconName = group.isDefault ? "books.vertical.fill" : "folder"
-            titleText = group.name
-        case .dictionary(let dict):
-            iconName = "book.fill"
-            titleText = dict.preferredTitle
-        case .none:
+    /// Shows the context's symbol and title in the navigation bar.
+    func refreshTitle() {
+        guard let context else {
+            // The bar button items are the app's, so they stay.
             title = nil
             navigationItem.title = nil
             navigationItem.titleView = nil
-            // Do NOT clear leftBarButtonItem here — in compact tab mode it
-            // holds the sidebar toggle button set by CompactTabBarController.
             return
         }
 
-        // Static titleView (icon + label).
-        // In compact tab mode, leftBarButtonItem is set externally by CompactTabBarController.
-        let imageView = UIImageView(image: UIImage(systemName: iconName))
+        let imageView = UIImageView(image: UIImage(systemName: context.symbol))
         imageView.tintColor = .label
         imageView.contentMode = .scaleAspectFit
 
         let label = UILabel()
-        label.text = titleText
+        label.text = context.title
         label.font = .systemFont(ofSize: 17, weight: .semibold)
 
         let stack = UIStackView(arrangedSubviews: [imageView, label])
@@ -1110,9 +956,8 @@ class WordListViewController: UIViewController {
 
         navigationItem.title = nil
         navigationItem.titleView = stack
-        navigationItem.backButtonTitle = titleText
+        navigationItem.backButtonTitle = context.title
     }
-
 }
 
 // MARK: - UITableViewDataSource
@@ -1135,37 +980,35 @@ extension WordListViewController: UITableViewDataSource {
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "Cell", for: indexPath)
-        var c = cell.defaultContentConfiguration()
+        let base = cell.defaultContentConfiguration()
+        cell.contentConfiguration = row(at: indexPath).map { content(of: $0, base: base) } ?? base
+        return cell
+    }
 
-        guard let listRow = row(at: indexPath) else {
-            cell.contentConfiguration = c
-            return cell
-        }
-
+    private func content(of listRow: ListRow, base: UIListContentConfiguration) -> UIListContentConfiguration {
+        var content = base
         let row = listRow.row
-        c.text = row.title
-        c.image = UIImage(systemName: row.symbol)
-        c.imageProperties.tintColor = .secondaryLabel
-        c.secondaryTextProperties.color = .secondaryLabel
+        content.text = row.title
+        content.image = UIImage(systemName: row.symbol)
+        content.imageProperties.tintColor = .secondaryLabel
+        content.secondaryTextProperties.color = .secondaryLabel
         switch listRow.kind {
         case .clipboardText:
-            c.secondaryText = L10n.WordList.clipboardPasteToSearch
+            content.secondaryText = strings.pasteToSearch
         case .pasteButton:
-            c.imageProperties.tintColor = .tintColor
-            c.textProperties.color = .tintColor
+            content.imageProperties.tintColor = .tintColor
+            content.textProperties.color = .tintColor
         case .history:
-            // In one dictionary every row would name the same one.
-            if lookupScope?.sourceID == nil {
-                c.secondaryText = row.sourceTitle
+            // In one source every row would name the same one.
+            if context?.scope.sourceID == nil {
+                content.secondaryText = row.sourceTitle
             }
         case .found:
-            if lookupScope?.collectionID != nil {
-                c.secondaryText = row.sourceTitle
+            if context?.scope.collectionID != nil {
+                content.secondaryText = row.sourceTitle
             }
         }
-
-        cell.contentConfiguration = c
-        return cell
+        return content
     }
 
     // Swipe-to-delete (history mode only)
@@ -1195,32 +1038,35 @@ extension WordListViewController: UITableViewDelegate {
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
 
-        guard let listRow = row(at: indexPath) else { return }
+        guard let row = row(at: indexPath) else { return }
+        select(row)
+    }
 
+    /// What a tap on the row opens whatever the list shows.
+    private func opening(of row: QueryRow) -> QueryOpening? {
+        guard let opened = row.action.opened else { return nil }
+        return QueryOpening(entry: opened.entry, title: row.title, sourceTitle: row.sourceTitle ?? "",
+                            fragment: opened.fragment)
+    }
+
+    private func select(_ listRow: ListRow) {
         if listRow.kind == .pasteButton {
-            // Reading the clipboard is what makes the system ask the user.
             if let text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
                !text.isEmpty {
-                injectSearchText(text)
+                setSearchText(text)
             }
             return
         }
         let row = rowToSelect(listRow.row)
-        if let word = openedWord(of: row) {
-            onWordSelected?(word)
+        if let opening = opening(of: row) {
+            onOpen?(opening)
         } else if let search = row.action.searched {
             if search.scopeID == Self.spellingScopeID {
                 setScope(.spelling, query: search.text)
             } else {
-                injectSearchText(search.text)
+                setSearchText(search.text)
             }
         }
-    }
-
-    /// The word a tap on the row opens whatever the context is.
-    private func openedWord(of row: QueryRow) -> WordDisplayItem? {
-        guard let opened = row.action.opened else { return nil }
-        return WordDisplayItem(word: opened.entry.key, dictId: opened.entry.sourceID, dictName: row.sourceTitle ?? "")
     }
 
     /// The row whose action a tap on `row` does. A word without a
@@ -1229,49 +1075,51 @@ extension WordListViewController: UITableViewDelegate {
     /// goes into the field.
     private func rowToSelect(_ row: QueryRow) -> QueryRow {
         guard let search = row.action.searched, search.scopeID != nil else { return row }
-        switch resolvedContext {
-        case .dictionary(let dict):
-            return QueryRow(title: row.title, sourceTitle: dict.preferredTitle, symbol: row.symbol,
-                            action: .open(EntryReference(sourceID: dict.id, key: search.text), fragment: nil))
-        case .group:
-            return row
-        case .none:
+        guard let context else {
             return QueryRow(title: row.title, symbol: row.symbol, action: .search(search.text))
         }
+        guard let dictID = context.scope.sourceID else { return row }
+        return QueryRow(title: row.title, sourceTitle: context.title, symbol: row.symbol,
+                        action: .open(EntryReference(sourceID: dictID, key: search.text), fragment: nil))
     }
 
     func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
-        // Context menu for rows that open a word: found words and history
-        guard let row = row(at: indexPath), let word = openedWord(of: row.row) else { return nil }
-
+        guard let row = row(at: indexPath), let opening = opening(of: row.row) else { return nil }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-            guard let self = self else { return nil }
-
-            // Create article - try to load if dictionary is ready
-            let dict = DictionaryService.shared.dict(id: word.dictId)
-            var article = ArticleDisplayItem(
-                word: word.word,
-                dictId: word.dictId,
-                dictName: word.dictName,
-                contentState: .pending
-            )
-            if let dict = dict, let entry = dict.lookup(word.word) {
-                article.contentState = .loaded(html: entry.article.html, css: nil)
-            }
-
-            var actions: [UIAction] = [
-                UIAction(title: L10n.Articles.open, image: UIImage(systemName: "doc.text")) { _ in
-                    self.onWordSelected?(word)
-                },
-            ]
-            if UIApplication.shared.supportsMultipleScenes {
-                actions.append(UIAction(title: L10n.Articles.openInNewWindow, image: UIImage(systemName: "square.split.2x1")) { [weak self] _ in
-                    let session = self?.view.window?.windowScene?.session
-                    SceneDelegate.openNewWindow(for: article, sourceSession: session)
-                })
-            }
-            return UIMenu(children: actions)
+            guard let self else { return nil }
+            let actions = contextMenuActions(for: opening)
+            return actions.isEmpty ? nil : UIMenu(children: actions)
         }
+    }
+
+    /// The actions of the context menu of a row that opens `opening`, asked
+    /// for when the menu opens.
+    private func contextMenuActions(for opening: QueryOpening) -> [UIAction] {
+        let word = WordDisplayItem(opening: opening)
+
+        // Create article - try to load if dictionary is ready
+        var article = ArticleDisplayItem(
+            word: word.word,
+            dictId: word.dictId,
+            dictName: word.dictName,
+            contentState: .pending
+        )
+        if let dict = DictionaryService.shared.dict(id: word.dictId), let entry = dict.lookup(word.word) {
+            article.contentState = .loaded(html: entry.article.html, css: nil)
+        }
+
+        var actions: [UIAction] = [
+            UIAction(title: L10n.Articles.open, image: UIImage(systemName: "doc.text")) { _ in
+                self.onWordSelected?(word)
+            },
+        ]
+        if UIApplication.shared.supportsMultipleScenes {
+            actions.append(UIAction(title: L10n.Articles.openInNewWindow, image: UIImage(systemName: "square.split.2x1")) { [weak self] _ in
+                let session = self?.view.window?.windowScene?.session
+                SceneDelegate.openNewWindow(for: article, sourceSession: session)
+            })
+        }
+        return actions
     }
 }
 
@@ -1282,7 +1130,7 @@ extension WordListViewController: UISearchResultsUpdating {
         let query = searchController.searchBar.text ?? ""
         // Just update the query - reactive pipeline handles the rest!
         searchSession?.updateQuery(query)
-        updateDisplayState()
+        updateActivity()
     }
 }
 
@@ -1291,13 +1139,13 @@ extension WordListViewController: UISearchResultsUpdating {
 extension WordListViewController: UISearchControllerDelegate {
     func willPresentSearchController(_ searchController: UISearchController) {
         refreshClipboard()
-        updateDisplayState()
+        updateActivity()
         onSearchActivated?()
     }
 
     func willDismissSearchController(_ searchController: UISearchController) {
         clipboardText = nil
-        updateDisplayState()
+        updateActivity()
         onSearchDeactivated?()
     }
 }
@@ -1402,7 +1250,7 @@ extension WordListViewController {
         // which is a no-op when the value already matches (idempotent guard).
         searchController.searchBar.text = activeSession?.currentQuery
 
-        updateDisplayState()
+        updateActivity()
         // snapshotActiveSessionState already ran inside resubscribeToSearch
         // Session via setActiveSession, so `found` already reflects the new
         // active session. We still rebuild sections here for the
@@ -1430,5 +1278,19 @@ extension WordListViewController: UIDropInteractionDelegate {
                   !text.isEmpty else { return }
             self?.focusSearchBar(withInitialText: text)
         }
+    }
+}
+
+nonisolated extension QueryClipboardPolicy {
+
+    /// `text` without the space around it, or nil when the row is not to
+    /// offer it.
+    func offered(_ text: String?) -> String? {
+        guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty,
+              text.count <= maxCharacters,
+              text.components(separatedBy: .whitespaces).filter({ !$0.isEmpty }).count <= maxWords
+        else { return nil }
+        return text
     }
 }

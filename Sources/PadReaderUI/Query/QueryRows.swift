@@ -77,3 +77,22 @@ public struct QuerySection: Hashable, Sendable {
         self.rows = rows
     }
 }
+
+/// An entry a query list opens, from a found row or from its history.
+public struct QueryOpening: Hashable, Sendable {
+    public let entry: EntryReference
+    /// What the row called the entry.
+    public let title: String
+    /// The name of the entry's source; empty when the row had none.
+    public let sourceTitle: String
+    /// The place in the entry's page the row leads to, for the app to start
+    /// at; nil for the top, as for every history row.
+    public let fragment: String?
+
+    public init(entry: EntryReference, title: String, sourceTitle: String, fragment: String? = nil) {
+        self.entry = entry
+        self.title = title
+        self.sourceTitle = sourceTitle
+        self.fragment = fragment
+    }
+}

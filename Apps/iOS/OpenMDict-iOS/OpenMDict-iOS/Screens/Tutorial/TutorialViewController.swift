@@ -511,12 +511,12 @@ final class TutorialViewController: UIViewController {
         default: return false
         }
 
-        // Set search bar text (updates displayState)
-        embeddedWordListVC?.injectSearchText(queryText)
+        // Put the step's text in the field
+        embeddedWordListVC?.setSearchText(queryText)
         // Publish mock data and sync synchronously so section frames
         // are available immediately for coaching mark spotlight
         session.setStep(stepIndex)
-        embeddedWordListVC?.syncFromSession()
+        embeddedWordListVC?.syncWithSession()
         return false
     }
 

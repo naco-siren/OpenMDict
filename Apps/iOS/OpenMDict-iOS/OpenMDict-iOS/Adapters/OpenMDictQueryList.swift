@@ -2,13 +2,34 @@
 //  OpenMDictQueryList.swift
 //  OpenMDict-iOS
 //
-//  What OpenMDict's lookup sessions find, as PadReaderUI's rows: the
-//  sections of a search with their headings and symbols.
+//  What OpenMDict's word list and lookup sessions give PadReaderUI's query
+//  list: its wording from the existing L10n strings, the sections a search
+//  finds with their headings and symbols, and a group or dictionary as the
+//  list's context.
 //
 
 import OpenMDictKit
 import PadReaderCore
 import PadReaderUI
+
+extension QueryListStrings {
+    static var openMDict: QueryListStrings {
+        QueryListStrings(
+            searchPlaceholder: L10n.WordList.searchPlaceholder,
+            backButton: L10n.WordList.backButtonTitle,
+            clipboardHeader: L10n.WordList.clipboardHeader,
+            pasteToSearch: L10n.WordList.clipboardPasteToSearch,
+            pasteFromClipboard: L10n.WordList.clipboardPasteFromClipboard,
+            searching: L10n.WordList.searching,
+            noResults: { L10n.WordList.noResults(query: $0) },
+            noContext: L10n.WordList.selectDictionaryOrGroup,
+            noHistory: { L10n.WordList.noHistoryInSource($0) },
+            noHistoryMessage: L10n.WordList.noHistoryInContextMessage,
+            viewAllHistory: L10n.WordList.viewAllHistory,
+            dateTitle: { $0.openMDictTitle }
+        )
+    }
+}
 
 extension QuerySection {
     static let relatedFormsID = "relatedForms"
@@ -64,7 +85,25 @@ extension QueryRow {
     }
 }
 
+extension QueryListContext {
+    init?(_ context: SearchContext) {
+        switch context {
+        case .group(let group):
+            self.init(scope: .collection(group.id), title: group.name,
+                      symbol: group.isDefault ? "books.vertical.fill" : "folder")
+        case .dictionary(let dict):
+            self.init(scope: .source(dict.id), title: dict.preferredTitle, symbol: "book.fill")
+        case .none:
+            return nil
+        }
+    }
+}
+
 extension WordDisplayItem {
+    init(opening: QueryOpening) {
+        self.init(word: opening.entry.key, dictId: opening.entry.sourceID, dictName: opening.sourceTitle)
+    }
+
     /// The word a found row stands for, with the dictionary it opens in, or
     /// an empty one when it names none.
     init(row: QueryRow) {
