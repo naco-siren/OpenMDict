@@ -58,7 +58,7 @@ extension QuerySection {
     /// it there instead.
     static func semanticSuggestions(_ words: [WordDisplayItem]) -> QuerySection {
         QuerySection(id: "semanticSuggestions", title: L10n.WordList.semanticSuggestionsHeader,
-                     rows: words.map { .suggestion($0.word, action: .search($0.word, scopeID: WordListViewController.spellingScopeID)) })
+                     rows: words.map { .suggestion($0.word, action: .search($0.word, scopeID: WordListViewController.SearchScope.spelling.rawValue)) })
     }
 }
 

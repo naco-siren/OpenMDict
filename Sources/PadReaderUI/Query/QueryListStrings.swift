@@ -3,7 +3,8 @@
 //  PadReaderUI
 //
 //  The copy of the query list, and what it needs to know of the app to
-//  show it: what is searched, and how it treats the clipboard.
+//  show it: what is searched, the scopes it offers, and how it treats the
+//  clipboard.
 //
 //  The framework ships no string catalog, so the defaults are plain
 //  English; an app that localizes passes its own strings. The headings of
@@ -88,6 +89,18 @@ public struct QueryListContext: Hashable, Sendable {
         self.scope = scope
         self.title = title
         self.symbol = symbol
+    }
+}
+
+/// One way to search that the bar under the query field offers.
+public struct QueryScopeDescriptor: Hashable, Sendable {
+    public let id: String
+    /// The button's title.
+    public let title: String
+
+    public init(id: String, title: String) {
+        self.id = id
+        self.title = title
     }
 }
 
