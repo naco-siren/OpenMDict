@@ -10,6 +10,7 @@
 import Foundation
 import Combine
 import OpenMDictKit
+import PadReaderUI
 
 @MainActor
 final class MockLookupSession: LookupSessionProtocol {
@@ -19,25 +20,24 @@ final class MockLookupSession: LookupSessionProtocol {
     @Published private(set) var results: [WordDisplayItem] = []
     @Published private(set) var lemmaResults: [WordDisplayItem] = []
     @Published private(set) var suggestions: [String] = []
-    @Published private(set) var isSearchSettled: Bool = true
+    @Published private(set) var isSettled: Bool = true
 
     var resultsPublisher: AnyPublisher<[WordDisplayItem], Never> { $results.eraseToAnyPublisher() }
     var lemmaResultsPublisher: AnyPublisher<[WordDisplayItem], Never> { $lemmaResults.eraseToAnyPublisher() }
     var suggestionsPublisher: AnyPublisher<[String], Never> { $suggestions.eraseToAnyPublisher() }
-    var isSearchSettledPublisher: AnyPublisher<Bool, Never> { $isSearchSettled.eraseToAnyPublisher() }
+    var isSettledPublisher: AnyPublisher<Bool, Never> { $isSettled.eraseToAnyPublisher() }
+    let statusMessage: String? = nil
+    var statusMessagePublisher: AnyPublisher<String?, Never> { Just(statusMessage).eraseToAnyPublisher() }
 
     // MARK: - Input (no-ops in tutorial)
 
     private(set) var currentQuery: String = ""
-    // Default to a fake group context so WordListVC shows dict name subtitles
     private(set) var currentContext: SearchContext = .group(
         MDicts(id: "__tutorial_group__", name: "All Dictionaries", isDefault: true)
     )
 
     func updateQuery(_ query: String) { currentQuery = query }
     func setContext(_ context: SearchContext) { currentContext = context }
-    func setContext(group: MDicts) { currentContext = .group(group) }
-    func setContext(dict: MDict) { currentContext = .dictionary(dict) }
     func clearSearch() {
         results = []
         lemmaResults = []

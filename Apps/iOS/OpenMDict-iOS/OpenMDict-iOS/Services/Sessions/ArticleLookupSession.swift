@@ -20,7 +20,7 @@
 //  `lemmaResults` and `suggestions` are always empty: article search is a
 //  semantic full-text match, so there's no morphological "related forms"
 //  section and a Levenshtein spelling fallback would be off-register.
-//  `statusMessage` uses the protocol's nil default — the searching spinner
+//  `statusMessage` stays the base's nil — the searching spinner
 //  (driven by isSettled) is enough feedback, including for the slow
 //  first-query encoder build.
 //
@@ -48,7 +48,7 @@ final class ArticleLookupSession: QuerySessionBase<SearchContext>, LookupSession
     var resultsPublisher: AnyPublisher<[WordDisplayItem], Never> { $results.eraseToAnyPublisher() }
     var lemmaResultsPublisher: AnyPublisher<[WordDisplayItem], Never> { $lemmaResults.eraseToAnyPublisher() }
     var suggestionsPublisher: AnyPublisher<[String], Never> { $suggestions.eraseToAnyPublisher() }
-    // statusMessage / statusMessagePublisher use the protocol's nil default.
+    // statusMessage stays nil, as the base has it.
 
     // MARK: - Init
 

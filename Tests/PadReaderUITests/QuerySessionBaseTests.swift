@@ -282,4 +282,46 @@ struct QuerySessionBaseTests {
         session.setContext(nil)
         #expect(session.isSettled && session.found.isEmpty)
     }
+
+    // MARK: - As a list reads it
+
+    @Test("A session gives its sections on subscription, then each time they are set; its status line is nil until it sets one")
+    func sections() async throws {
+        let fake = FakeQuerySession(queryDebounceMilliseconds: 1)
+        fake.setContext(.collection(FakeReferenceDomain.everything.id))
+        let session: any QuerySession = fake
+        var updates: [[String]] = [], flags: [Bool] = [], messages: [String?] = []
+        var subscriptions = Set<AnyCancellable>()
+        session.sectionUpdates.sink { updates.append([$0.title] + $0.rows.map(\.title)) }.store(in: &subscriptions)
+        session.isSettledPublisher.sink { flags.append($0) }.store(in: &subscriptions)
+        session.statusMessagePublisher.sink { messages.append($0) }.store(in: &subscriptions)
+        #expect(updates == [["Papers"]])
+        #expect(flags == [true])
+
+        session.updateQuery("winter")
+        try await ListTestPersistence.waitUntil("the search settled") { flags.count > 1 && flags.last == true }
+        #expect(updates.last == ["Papers", "A Reply in Winter"])
+        let row = try #require(session.sections.first?.rows.first)
+        #expect(row == FakeReferenceDomain.queryRow(FakeReferenceDomain.letters.papers[2], in: FakeReferenceDomain.letters))
+        #expect(session.sections.map(\.id) == ["papers"])
+        #expect(session.statusMessage == nil)
+        #expect(messages == [nil])
+        fake.statusMessage = "Asking the night clerk"
+        #expect(session.statusMessage == "Asking the night clerk")
+        #expect(messages == [nil, "Asking the night clerk"])
+    }
+
+    @Test("An action says what it opens or searches for, and nothing for the other")
+    func rowActions() {
+        let entry = EntryReference(sourceID: "box", key: "a/1")
+        let open = QueryRowAction.open(entry, fragment: "p2")
+        #expect(open.opened?.entry == entry)
+        #expect(open.opened?.fragment == "p2")
+        #expect(open.searched == nil)
+        let here = QueryRowAction.search("harbour")
+        #expect(here.opened == nil)
+        #expect(here.searched?.text == "harbour")
+        #expect(here.searched?.scopeID == nil)
+        #expect(QueryRowAction.search("harbour", scopeID: "titles").searched?.scopeID == "titles")
+    }
 }

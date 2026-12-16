@@ -59,19 +59,20 @@ final class SemanticLookupSession: QuerySessionBase<SearchContext>, LookupSessio
     /// we did find.
     @Published private(set) var suggestions: [String] = []
 
-    /// Status copy ("Checking spelling…") surfaced by WordListVC in the
-    /// searching empty state. Only the spelling-fallback branch sets it now
-    /// — the main NLEmbedding compute is fast enough (sub-50ms typical) that
-    /// no per-phase narration is useful. Cleared to nil when the pipeline
-    /// settles.
-    @Published private(set) var statusMessage: String? = nil
+    // `statusMessage` is the base's. Only the spelling-fallback branch sets
+    // it ("Checking spelling…"): the NLEmbedding compute is fast enough
+    // (sub-50ms typical) to need no line of its own. Cleared when the
+    // pipeline settles.
 
     // MARK: - Protocol Publisher Accessors
 
     var resultsPublisher: AnyPublisher<[WordDisplayItem], Never> { $results.eraseToAnyPublisher() }
     var lemmaResultsPublisher: AnyPublisher<[WordDisplayItem], Never> { $lemmaResults.eraseToAnyPublisher() }
     var suggestionsPublisher: AnyPublisher<[String], Never> { $suggestions.eraseToAnyPublisher() }
-    var statusMessagePublisher: AnyPublisher<String?, Never> { $statusMessage.eraseToAnyPublisher() }
+
+    static func resultsSection(_ results: [WordDisplayItem]) -> QuerySection {
+        .semanticSuggestions(results)
+    }
 
     // MARK: - State
 

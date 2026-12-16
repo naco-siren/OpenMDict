@@ -1288,13 +1288,13 @@ final class TutorialViewController: UIViewController {
             return nil
 
         case .wordListClipboard:
-            return embeddedWordListVC?.sectionFrame(matching: .clipboard, in: view)
+            return embeddedWordListVC?.frame(ofSection: WordListViewController.clipboardSectionID, in: view)
 
         case .wordListSearchBar:
             return embeddedWordListVC?.searchBarFrame(in: view)
 
         case .wordListRelatedForms:
-            if var frame = embeddedWordListVC?.sectionFrame(matching: .relatedForms, in: view) {
+            if var frame = embeddedWordListVC?.frame(ofSection: QuerySection.relatedFormsID, in: view) {
                 // Extend bottom edge for more breathing room below the last row
                 frame.size.height += 40
                 return frame
@@ -1302,7 +1302,7 @@ final class TutorialViewController: UIViewController {
             return nil
 
         case .wordListSuggestions:
-            return embeddedWordListVC?.sectionFrame(matching: .suggestions, in: view)
+            return embeddedWordListVC?.frame(ofSection: QuerySection.spellingSuggestionsID, in: view)
 
         case .mgmtImportCell:
             if isGuideCompact {

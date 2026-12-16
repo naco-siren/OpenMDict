@@ -44,6 +44,17 @@ open class QuerySessionBase<Context: Equatable> {
     /// is published, also one that changes nothing.
     @Published public var isSettled = true
 
+    /// `isSettled` on subscription and each time it is set.
+    public var isSettledPublisher: AnyPublisher<Bool, Never> { $isSettled.eraseToAnyPublisher() }
+
+    /// What the running search is doing, for a list to show while nothing
+    /// is found yet. Nil, as it is at the start, says nothing. Only the
+    /// session writes it; the base leaves it alone.
+    @Published public var statusMessage: String?
+
+    /// `statusMessage` on subscription and each time it is set.
+    public var statusMessagePublisher: AnyPublisher<String?, Never> { $statusMessage.eraseToAnyPublisher() }
+
     private let querySubject = CurrentValueSubject<String, Never>("")
     private let contextSubject: CurrentValueSubject<Context, Never>
     /// Sends to search again with the same query and context.

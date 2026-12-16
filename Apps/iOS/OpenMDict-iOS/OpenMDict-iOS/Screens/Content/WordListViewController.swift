@@ -7,7 +7,7 @@
 //  - Active + empty query: search bar focused — shows clipboard + history
 //  - Active + query: search bar has text — shows search results (+ suggestions if few)
 //
-//  All search logic is handled by the reactive pipeline in SpellingLookupSession.
+//  All search logic is in the lookup sessions, which give the list sections of rows.
 //  History data is fetched from LookupHistoryService.
 //
 
@@ -31,32 +31,19 @@ class WordListViewController: UIViewController {
 
     // MARK: - Section Model
 
-    fileprivate enum SectionType {
-        case clipboard
-        case history(String)         // title = date string ("Today", "Yesterday", …)
-        case searchResults
-        case relatedForms            // lemma-resolved related forms (inflections, base forms)
-        // Two parallel "we couldn't return direct hits, here are some adjacent ideas"
-        // sections, surfaced visually identically (same header copy, same row icon)
-        // since they play the same role from the user's perspective — just sourced
-        // from different algorithms behind the scenes. SectionType names describe
-        // what the section IS; RowItem names describe what individual rows ARE.
-        case spellingSuggestions     // Levenshtein-distance fuzzy fallback
-        case semanticSuggestions     // NLEmbedding semantic neighbors (deduped to words; no dict tag)
-    }
-
+    /// A section as the table shows it.
     private struct SectionData {
-        let type: SectionType
+        /// The session's id of the section, or the clipboard's; nil for
+        /// history, which has no one section.
+        var id: String?
+        let title: String
         let rows: [RowItem]
     }
 
     private enum RowItem {
         case clipboardContent(String?)     // nil = clipboard empty → placeholder
         case historyRecord(HistoryItem)
-        case searchResult(WordDisplayItem)
-        case relatedForm(WordDisplayItem)  // lemma-derived result (tap opens article)
-        case suggestion(String)
-        case semanticCandidate(String)     // semantic neighbor; tap behavior depends on context
+        case found(QueryRow)
     }
 
     // MARK: - State
@@ -66,39 +53,20 @@ class WordListViewController: UIViewController {
     /// and UISearchController cannot be naturally activated.
     var isTutorialMode = false
 
-    /// Returns the frame of a section matching the given type, in the specified
-    /// coordinate space. Used by the tutorial coaching mark for spotlighting.
-    func sectionFrame(matching kind: TutorialSectionKind, in coordinateSpace: UIView) -> CGRect? {
-        guard let idx = sections.firstIndex(where: { kind.matches($0.type) }) else { return nil }
-        let rect = tableView.rect(forSection: idx)
-        return tableView.convert(rect, to: coordinateSpace)
+    /// The id of the clipboard's section, for `frame(ofSection:in:)`.
+    static let clipboardSectionID = "clipboard"
+
+    /// Where the section with the id lies in `coordinateSpace`; nil while
+    /// the list does not show it.
+    func frame(ofSection id: String, in coordinateSpace: UIView) -> CGRect? {
+        guard let index = sections.firstIndex(where: { $0.id == id }) else { return nil }
+        return tableView.convert(tableView.rect(forSection: index), to: coordinateSpace)
     }
 
     /// Returns the frame of the search bar in the specified coordinate space.
     func searchBarFrame(in coordinateSpace: UIView) -> CGRect? {
         guard let searchBar = navigationItem.searchController?.searchBar else { return nil }
         return searchBar.convert(searchBar.bounds, to: coordinateSpace)
-    }
-
-    /// Section kinds queryable from outside (tutorial use).
-    enum TutorialSectionKind {
-        case clipboard
-        case searchResults
-        case relatedForms
-        case suggestions
-
-        fileprivate func matches(_ type: SectionType) -> Bool {
-            switch (self, type) {
-            case (.clipboard, .clipboard): return true
-            case (.searchResults, .searchResults): return true
-            case (.relatedForms, .relatedForms): return true
-            // Tutorial currently only runs against spelling-scope UX, so the
-            // public `.suggestions` kind maps to the spelling variant.
-            // (`.semanticSuggestions` isn't a tutorial target yet.)
-            case (.suggestions, .spellingSuggestions): return true
-            default: return false
-            }
-        }
     }
 
     var onWordSelected: ((WordDisplayItem) -> Void)?
@@ -187,18 +155,13 @@ class WordListViewController: UIViewController {
     private var displayState: DisplayState = .idle
     private var sections: [SectionData] = []
 
-    /// Current displayed words (bound to SpellingLookupSession.$results)
-    private var displayedWords: [WordDisplayItem] = []
-
-    /// Lemma-resolved related forms (bound to SpellingLookupSession.$lemmaResults)
-    private var lemmaWords: [WordDisplayItem] = []
-
-    /// Suggested words when search results are few (bound to SpellingLookupSession.$suggestions)
-    private var suggestedWords: [String] = []
+    /// The sections last read from the session, which changes to it reach
+    /// one by one.
+    private var found: [QuerySection] = []
 
     /// Whether the full search pipeline has settled for the current query.
     /// When false + query non-empty + all results empty → show "Searching…" instead of "No results".
-    private var isSearchSettled: Bool = true
+    private var isSettled: Bool = true
 
     /// Dynamic status line shown beneath the "查询中" title in the searching
     /// empty state. Set by SemanticLookupSession's progress callback as it
@@ -270,6 +233,9 @@ class WordListViewController: UIViewController {
         /// activeSession will be a real article-content session.
         case article = 2
     }
+
+    /// The spelling scope, for a row that sends its text there.
+    static let spellingScopeID = "spelling"
 
     /// Build the `scopeButtonTitles` array for the current toggle state +
     /// current search context. The `.article` scope is added iff:
@@ -456,9 +422,7 @@ class WordListViewController: UIViewController {
         // `setContext(group:)` from `applyInitialSelection` has already
         // landed on it. Subscribe straight to that.
 
-        subscribeToSearchResults()
-        subscribeToLemmaResults()
-        subscribeToSuggestions()
+        subscribeToSections()
         subscribeToSearchSettled()
         subscribeToHistoryChanges()
         // M15: the article-search master toggle lives in
@@ -572,7 +536,7 @@ class WordListViewController: UIViewController {
             // History only (date-grouped)
             for group in historyGroups {
                 newSections.append(SectionData(
-                    type: .history(group.title),
+                    title: group.title,
                     rows: group.records.map { .historyRecord($0) }
                 ))
             }
@@ -582,98 +546,51 @@ class WordListViewController: UIViewController {
             if isTutorialMode {
                 // Tutorial: always show clipboard with fake text
                 newSections.append(SectionData(
-                    type: .clipboard,
+                    id: Self.clipboardSectionID, title: L10n.WordList.clipboardHeader,
                     rows: [.clipboardContent("ephemeral")]
                 ))
             } else if #available(iOS 16.0, *) {
                 // Always show actionable placeholder (reads clipboard on tap)
                 newSections.append(SectionData(
-                    type: .clipboard,
+                    id: Self.clipboardSectionID, title: L10n.WordList.clipboardHeader,
                     rows: [.clipboardContent(nil)]
                 ))
             } else if let clipboardText {
                 // iOS 15: only show when clipboard has valid text
                 newSections.append(SectionData(
-                    type: .clipboard,
+                    id: Self.clipboardSectionID, title: L10n.WordList.clipboardHeader,
                     rows: [.clipboardContent(clipboardText)]
                 ))
             }
             // History
             for group in historyGroups {
                 newSections.append(SectionData(
-                    type: .history(group.title),
+                    title: group.title,
                     rows: group.records.map { .historyRecord($0) }
                 ))
             }
 
         case .activeWithQuery:
-            // Semantic scope: candidate words (deduped, no per-dict rows) PLUS
-            // optionally a spelling-suggestions section if the SemanticLookup
-            // Session decided the query looked like a typo (few matches / low
-            // top similarity) and fired the Levenshtein fuzzy fallback.
-            // `displayedWords` here is the session's `results` — each entry's
-            // `.word` is the candidate; dictId/dictName are intentionally empty
-            // (the candidate isn't tied to one dict — tap routes via context,
-            // see didSelectRowAt).
-            //
-            // Spelling scope: the existing three-section layout (results +
-            // lemma-related forms + fuzzy suggestions). Each result row
-            // shows its source dict.
-            switch currentScope {
-            case .semantic:
-                if !displayedWords.isEmpty {
-                    newSections.append(SectionData(
-                        type: .semanticSuggestions,
-                        rows: displayedWords.map { .semanticCandidate($0.word) }
-                    ))
-                }
-                // Same `.spellingSuggestions` rendering as spelling scope —
-                // visually consistent, taps still go through the existing
-                // `.suggestion` handler (injectSearchText).
-                if !suggestedWords.isEmpty {
-                    newSections.append(SectionData(
-                        type: .spellingSuggestions,
-                        rows: suggestedWords.map { .suggestion($0) }
-                    ))
-                }
-            case .spelling:
-                if !displayedWords.isEmpty {
-                    newSections.append(SectionData(
-                        type: .searchResults,
-                        rows: displayedWords.map { .searchResult($0) }
-                    ))
-                }
-                if !lemmaWords.isEmpty {
-                    newSections.append(SectionData(
-                        type: .relatedForms,
-                        rows: lemmaWords.map { .relatedForm($0) }
-                    ))
-                }
-                if !suggestedWords.isEmpty {
-                    newSections.append(SectionData(
-                        type: .spellingSuggestions,
-                        rows: suggestedWords.map { .suggestion($0) }
-                    ))
-                }
-            case .article:
-                // Article-content results: each is a concrete article in a
-                // specific dict (word + source dict). Render as `.searchResult`
-                // rows — same cell + tap-to-open routing as the spelling
-                // scope — so a tap opens that dict's article. Stays empty
-                // while indexing is incomplete (activeSession is nil then),
-                // in which case `updateEmptyState` shows "coming soon".
-                if !displayedWords.isEmpty {
-                    newSections.append(SectionData(
-                        type: .searchResults,
-                        rows: displayedWords.map { .searchResult($0) }
-                    ))
-                }
+            newSections = visibleSections(of: found).map { section in
+                SectionData(id: section.id, title: section.title, rows: section.rows.map { .found($0) })
             }
         }
 
         sections = newSections
         tableView.reloadData()
         updateEmptyState()
+    }
+
+    /// The sections to show while there is a query: those of `found`, the
+    /// sections last read from the session, that have rows.
+    ///
+    /// The article scope can be without a session after indexing has
+    /// finished: the list then still holds what another scope found. It
+    /// shows the first section of that as search results.
+    private func visibleSections(of found: [QuerySection]) -> [QuerySection] {
+        guard currentScope == .article, activeSession == nil else { return found.filter { !$0.rows.isEmpty } }
+        guard let rows = found.first?.rows, !rows.isEmpty else { return [] }
+        return [.searchResults(rows.map(WordDisplayItem.init(row:)))]
     }
 
     // MARK: - Reactive Binding
@@ -685,9 +602,7 @@ class WordListViewController: UIViewController {
     /// don't want a brief flicker of stale prior-session state in between.
     private func resubscribeToSearchSession() {
         searchCancellables.removeAll()
-        subscribeToSearchResults()
-        subscribeToLemmaResults()
-        subscribeToSuggestions()
+        subscribeToSections()
         subscribeToSearchSettled()
         subscribeToStatusMessage()
         snapshotActiveSessionState()
@@ -700,10 +615,8 @@ class WordListViewController: UIViewController {
     /// sinks will overwrite with the same values on the next tick.
     private func snapshotActiveSessionState() {
         guard let s = activeSession else { return }
-        displayedWords = s.results
-        lemmaWords     = s.lemmaResults
-        suggestedWords = s.suggestions
-        isSearchSettled = s.isSearchSettled
+        found = s.sections
+        isSettled = s.isSettled
         statusMessage   = s.statusMessage
         rebuildSections()
         updateEmptyState()
@@ -718,59 +631,48 @@ class WordListViewController: UIViewController {
             searchController.isActive = false
         }
         searchSession?.clearSearch()
-        displayedWords = []
-        lemmaWords = []
-        suggestedWords = []
-        isSearchSettled = true
+        dropFound()
+        isSettled = true
         displayState = .idle
         rebuildSections()
     }
 
-    private func subscribeToSearchResults() {
-        searchSession?.resultsPublisher
-            // .dropFirst() removed — experimentally, to see whether the
-            // initial @Published emission causes UI flicker / unwanted
-            // rebuilds. The original reason for the drop is not documented;
-            // we want the initial emit so that swapping sessions surfaces
-            // the new session's existing state. Re-evaluate after dogfood.
+    /// Each section the session sets is drawn in a main-queue turn of its
+    /// own, in the order the session set them.
+    private func subscribeToSections() {
+        searchSession?.sectionUpdates
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] results in
+            .sink { [weak self] section in
                 guard let self else { return }
-                self.displayedWords = results
+                self.take(section)
                 self.rebuildSections()
             }
             .store(in: &searchCancellables)
     }
 
-    private func subscribeToLemmaResults() {
-        searchSession?.lemmaResultsPublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] results in
-                guard let self else { return }
-                self.lemmaWords = results
-                self.rebuildSections()
-            }
-            .store(in: &searchCancellables)
+    /// Puts one section's new rows in its place. Before the session was
+    /// read there are no places yet, and its sections come in order.
+    private func take(_ section: QuerySection) {
+        if let index = found.firstIndex(where: { $0.id == section.id }) {
+            found[index] = section
+        } else {
+            found.append(section)
+        }
     }
 
-    private func subscribeToSuggestions() {
-        searchSession?.suggestionsPublisher
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] suggestions in
-                guard let self else { return }
-                self.suggestedWords = suggestions
-                self.rebuildSections()
-            }
-            .store(in: &searchCancellables)
+    private func dropFound() {
+        for index in found.indices {
+            found[index].rows = []
+        }
     }
 
     private func subscribeToSearchSettled() {
-        searchSession?.isSearchSettledPublisher
+        searchSession?.isSettledPublisher
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] settled in
                 guard let self else { return }
-                self.isSearchSettled = settled
+                self.isSettled = settled
                 // Only update overlay — no need to rebuild table data
                 self.updateEmptyState()
             }
@@ -945,10 +847,8 @@ class WordListViewController: UIViewController {
     /// before the coaching mark resolves spotlight frames.
     func syncFromSession() {
         guard let session = searchSession else { return }
-        displayedWords = session.results
-        lemmaWords = session.lemmaResults
-        suggestedWords = session.suggestions
-        isSearchSettled = session.isSearchSettled
+        found = session.sections
+        isSettled = session.isSettled
         updateDisplayState()
         rebuildSections()
     }
@@ -971,9 +871,9 @@ class WordListViewController: UIViewController {
         // sidebar while on the semantic scope, then flips back to spelling —
         // spelling session would still be pointed at the previous dict).
         // Keeping the two in lock-step is cheaper than chasing every edge.
-        spellingSession?.setContext(group: group)
-        semanticSession?.setContext(group: group)
-        articleSession?.setContext(group: group)
+        spellingSession?.setContext(.group(group))
+        semanticSession?.setContext(.group(group))
+        articleSession?.setContext(.group(group))
         resolvedContext = .group(group)
         loadHistory()  // Reload history filtered by new context
         updateTitleView()
@@ -984,9 +884,9 @@ class WordListViewController: UIViewController {
     }
 
     func loadWords(for dict: MDict) {
-        spellingSession?.setContext(dict: dict)
-        semanticSession?.setContext(dict: dict)
-        articleSession?.setContext(dict: dict)
+        spellingSession?.setContext(.dictionary(dict))
+        semanticSession?.setContext(.dictionary(dict))
+        articleSession?.setContext(.dictionary(dict))
         resolvedContext = .dictionary(dict)
         loadHistory()  // Reload history filtered by new context
         updateTitleView()
@@ -1124,8 +1024,8 @@ class WordListViewController: UIViewController {
                 )
                 emptyStateView.isHidden = false
                 tableView.isHidden = true
-            } else if displayedWords.isEmpty && lemmaWords.isEmpty && suggestedWords.isEmpty {
-                if !isSearchSettled {
+            } else if found.allSatisfy(\.rows.isEmpty) {
+                if !isSettled {
                     // Pipeline still running — show searching indicator with
                     // an animated spinner so the placeholder doesn't look frozen
                     // during the multi-second first semantic preload (or any
@@ -1277,18 +1177,7 @@ extension WordListViewController: UITableViewDataSource {
 
     func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         guard section < sections.count else { return nil }
-        switch sections[section].type {
-        case .clipboard:       return L10n.WordList.clipboardHeader
-        case .history(let t):  return t
-        case .searchResults:        return L10n.WordList.searchResultsHeader
-        case .relatedForms:         return L10n.WordList.relatedFormsHeader
-        // Distinct headers because in semantic scope BOTH sections may
-        // appear simultaneously (semantic candidates + Levenshtein-fuzzy
-        // fallback when the query looks like a typo). Sharing one
-        // "Suggestions" label was ambiguous to the user.
-        case .spellingSuggestions:  return L10n.WordList.spellingSuggestionsHeader
-        case .semanticSuggestions:  return L10n.WordList.semanticSuggestionsHeader
-        }
+        return sections[section].title
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -1339,53 +1228,15 @@ extension WordListViewController: UITableViewDataSource {
                 c.secondaryTextProperties.color = .secondaryLabel
             }
 
-        case .searchResult(let wordItem):
-            c.text = wordItem.word
-            if #available(iOS 18.0, *) {
-                c.image = UIImage(systemName: "richtext.page")
-            } else {
-                c.image = UIImage(systemName: "menucard")
-            }
+        case .found(let row):
+            c.text = row.title
+            c.image = UIImage(systemName: row.symbol)
             c.imageProperties.tintColor = .secondaryLabel
             // Show dictionary name as secondary text when displaying a group
             if case .group = resolvedContext {
-                c.secondaryText = wordItem.dictName
+                c.secondaryText = row.sourceTitle
                 c.secondaryTextProperties.color = .secondaryLabel
             }
-
-        case .relatedForm(let wordItem):
-            c.text = wordItem.word
-            if #available(iOS 18.0, *) {
-                c.image = UIImage(systemName: "richtext.page")
-            } else {
-                c.image = UIImage(systemName: "menucard")
-            }
-            c.imageProperties.tintColor = .secondaryLabel
-            // Show dictionary name as secondary text when displaying a group
-            if case .group = resolvedContext {
-                c.secondaryText = wordItem.dictName
-                c.secondaryTextProperties.color = .secondaryLabel
-            }
-
-        case .suggestion(let word):
-            c.text = word
-            if #available(iOS 18.0, *) {
-                c.image = UIImage(systemName: "questionmark.text.page")
-            } else {
-                c.image = UIImage(systemName: "lightbulb")
-            }
-            c.imageProperties.tintColor = .secondaryLabel
-
-        case .semanticCandidate(let word):
-            c.text = word
-            // Mirror the `.suggestion` icon: visually unified with spelling
-            // suggestions since they're presented as parallel ideas to the user.
-            if #available(iOS 18.0, *) {
-                c.image = UIImage(systemName: "questionmark.text.page")
-            } else {
-                c.image = UIImage(systemName: "lightbulb")
-            }
-            c.imageProperties.tintColor = .secondaryLabel
         }
 
         cell.contentConfiguration = c
@@ -1447,40 +1298,40 @@ extension WordListViewController: UITableViewDelegate {
             )
             onWordSelected?(wordItem)
 
-        case .searchResult(let wordItem):
-            onWordSelected?(wordItem)
-
-        case .relatedForm(let wordItem):
-            onWordSelected?(wordItem)
-
-        case .suggestion(let word):
-            injectSearchText(word)
-
-        case .semanticCandidate(let word):
-            // Tap behavior is context-aware:
-            //   - Single-dict context → open the article directly in that dict.
-            //     The candidate isn't tied to a specific dict (the service
-            //     produces a deduped word-only list), so we use the current
-            //     context's dict for navigation.
-            //   - Group context → atomically flip to spelling + seed the
-            //     spelling session with the chosen word. The semantic session
-            //     keeps its own (query, results) so flipping back to semantic
-            //     restores the exploration state without re-running the
-            //     compute. The spelling pipeline then surfaces the word's
-            //     per-dict results just like a normal lookup.
-            switch resolvedContext {
-            case .dictionary(let dict):
-                onWordSelected?(WordDisplayItem(
-                    word: word,
-                    dictId: dict.id,
-                    dictName: dict.preferredTitle
-                ))
-            case .group:
-                setScope(.spelling, query: word)
-            case .none:
-                // No context to route against — best-effort fallback.
-                injectSearchText(word)
+        case .found(let row):
+            let row = rowToSelect(row)
+            if let word = openedWord(of: row) {
+                onWordSelected?(word)
+            } else if let search = row.action.searched {
+                if search.scopeID == Self.spellingScopeID {
+                    setScope(.spelling, query: search.text)
+                } else {
+                    injectSearchText(search.text)
+                }
             }
+        }
+    }
+
+    /// The word a tap on the row opens whatever the context is.
+    private func openedWord(of row: QueryRow) -> WordDisplayItem? {
+        guard let opened = row.action.opened else { return nil }
+        return WordDisplayItem(word: opened.entry.key, dictId: opened.entry.sourceID, dictName: row.sourceTitle ?? "")
+    }
+
+    /// The row whose action a tap on `row` does. A word without a
+    /// dictionary that is sent to the spelling scope belongs there in a
+    /// group only: in a dictionary it opens there, and without a context it
+    /// goes into the field.
+    private func rowToSelect(_ row: QueryRow) -> QueryRow {
+        guard let search = row.action.searched, search.scopeID != nil else { return row }
+        switch resolvedContext {
+        case .dictionary(let dict):
+            return QueryRow(title: row.title, sourceTitle: dict.preferredTitle, symbol: row.symbol,
+                            action: .open(EntryReference(sourceID: dict.id, key: search.text), fragment: nil))
+        case .group:
+            return row
+        case .none:
+            return QueryRow(title: row.title, symbol: row.symbol, action: .search(search.text))
         }
     }
 
@@ -1488,11 +1339,12 @@ extension WordListViewController: UITableViewDelegate {
         guard indexPath.section < sections.count,
               indexPath.row < sections[indexPath.section].rows.count else { return nil }
 
-        // Context menu for search result, related form, and history rows
+        // Context menu for rows that open a word: found words and history
         let word: WordDisplayItem
         switch sections[indexPath.section].rows[indexPath.row] {
-        case .searchResult(let w): word = w
-        case .relatedForm(let w):  word = w
+        case .found(let row):
+            guard let opened = openedWord(of: row) else { return nil }
+            word = opened
         case .historyRecord(let record):
             word = WordDisplayItem(word: record.word, dictId: record.dictId, dictName: record.dictName)
         default: return nil
@@ -1642,16 +1494,13 @@ extension WordListViewController {
         if let overrideQuery {
             activeSession?.updateQuery(overrideQuery)
             // We just kicked off a re-search with the override. The snapshot
-            // inside resubscribeToSearchSession already populated displayed
-            // Words / lemmaWords / suggestedWords with the new active
-            // session's PRE-override results (or its cached results from a
+            // inside resubscribeToSearchSession already read the new active
+            // session's PRE-override sections (or its cached ones from a
             // prior unrelated query). Clear them so the pipeline's incoming
             // emissions for the override query land on a clean canvas
             // instead of flickering through stale rows.
-            displayedWords = []
-            lemmaWords = []
-            suggestedWords = []
-            isSearchSettled = false   // pipeline is in flight
+            dropFound()
+            isSettled = false   // pipeline is in flight
         }
 
         // View follows model: mirror the active session's current query into
@@ -1661,9 +1510,9 @@ extension WordListViewController {
 
         updateDisplayState()
         // snapshotActiveSessionState already ran inside resubscribeToSearch
-        // Session via setActiveSession, so displayedWords / lemmaWords /
-        // suggestedWords already reflect the new active session. We still
-        // rebuild sections here for the scope-dependent section layout.
+        // Session via setActiveSession, so `found` already reflects the new
+        // active session. We still rebuild sections here for the
+        // scope-dependent section layout.
         rebuildSections()
     }
 }
