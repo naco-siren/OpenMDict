@@ -17,7 +17,7 @@ import UIKit
 /// the list strongly, and it holds the list weakly.
 @MainActor
 final class QueryListEvents: NSObject {
-    weak var list: WordListViewController?
+    weak var list: QueryListViewController?
 }
 
 extension QueryListEvents: UITableViewDataSource {
