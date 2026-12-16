@@ -8,14 +8,13 @@
 //  - Active + query: search bar has text — shows search results (+ suggestions if few)
 //
 //  All search logic is in the lookup sessions, which give the list sections of rows.
-//  History data is fetched from LookupHistoryService.
+//  History comes from a QueryHistoryProvider over the lookup history.
 //
 
 import UIKit
 import Combine
 import OpenMDictKit
 import PadReaderCore
-import PadReaderData
 import PadReaderUI
 
 class WordListViewController: UIViewController {
@@ -37,13 +36,21 @@ class WordListViewController: UIViewController {
         /// history, which has no one section.
         var id: String?
         let title: String
-        let rows: [RowItem]
+        let rows: [ListRow]
     }
 
-    private enum RowItem {
-        case clipboardContent(String?)     // nil = clipboard empty → placeholder
-        case historyRecord(HistoryItem)
-        case found(QueryRow)
+    private enum RowKind {
+        case clipboardText
+        case pasteButton
+        case history
+        case found
+    }
+
+    private struct ListRow {
+        let kind: RowKind
+        let row: QueryRow
+        /// The history row it was made from, to remove it.
+        var record: EntryRow?
     }
 
     // MARK: - State
@@ -51,7 +58,26 @@ class WordListViewController: UIViewController {
     /// When true, search controller activation is not required for display state
     /// transitions. Used in tutorial mode where WordListVC is embedded as a child
     /// and UISearchController cannot be naturally activated.
-    var isTutorialMode = false
+    private let isTutorialMode: Bool
+
+    private let historyProvider: any QueryHistoryProvider
+
+    /// - Parameter isTutorialMode: Whether the Lookup Basics tutorial shows
+    ///   the list.
+    init(isTutorialMode: Bool = false) {
+        self.isTutorialMode = isTutorialMode
+        historyProvider = isTutorialMode
+            ? TutorialLookupHistory()
+            : StoreBackedHistoryListProvider(
+                history: LookupHistoryService.shared,
+                sources: DictMetadataService.shared
+            )
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
 
     /// The id of the clipboard's section, for `frame(ofSection:in:)`.
     static let clipboardSectionID = "clipboard"
@@ -170,8 +196,8 @@ class WordListViewController: UIViewController {
     /// isn't useful) and after the pipeline settles.
     private var statusMessage: String?
 
-    /// History records grouped by date
-    private var historyGroups: [HistorySection] = []
+    /// The history of the context, grouped by date
+    private var history: [DateGroup<EntryRow>] = []
 
     /// Clipboard text read once when search becomes active
     private var clipboardText: String?
@@ -533,52 +559,49 @@ class WordListViewController: UIViewController {
 
         switch displayState {
         case .idle:
-            // History only (date-grouped)
-            for group in historyGroups {
-                newSections.append(SectionData(
-                    title: group.title,
-                    rows: group.records.map { .historyRecord($0) }
-                ))
-            }
+            newSections = historySections
 
         case .activeEmpty:
-            // Clipboard
-            if isTutorialMode {
-                // Tutorial: always show clipboard with fake text
-                newSections.append(SectionData(
-                    id: Self.clipboardSectionID, title: L10n.WordList.clipboardHeader,
-                    rows: [.clipboardContent("ephemeral")]
-                ))
-            } else if #available(iOS 16.0, *) {
-                // Always show actionable placeholder (reads clipboard on tap)
-                newSections.append(SectionData(
-                    id: Self.clipboardSectionID, title: L10n.WordList.clipboardHeader,
-                    rows: [.clipboardContent(nil)]
-                ))
-            } else if let clipboardText {
-                // iOS 15: only show when clipboard has valid text
-                newSections.append(SectionData(
-                    id: Self.clipboardSectionID, title: L10n.WordList.clipboardHeader,
-                    rows: [.clipboardContent(clipboardText)]
-                ))
-            }
-            // History
-            for group in historyGroups {
-                newSections.append(SectionData(
-                    title: group.title,
-                    rows: group.records.map { .historyRecord($0) }
-                ))
-            }
+            newSections = (clipboardSection.map { [$0] } ?? []) + historySections
 
         case .activeWithQuery:
             newSections = visibleSections(of: found).map { section in
-                SectionData(id: section.id, title: section.title, rows: section.rows.map { .found($0) })
+                SectionData(id: section.id, title: section.title, rows: section.rows.map { ListRow(kind: .found, row: $0) })
             }
         }
 
         sections = newSections
         tableView.reloadData()
         updateEmptyState()
+    }
+
+    private var historySections: [SectionData] {
+        history.map { group in
+            SectionData(title: group.title, rows: group.items.map { record in
+                ListRow(kind: .history,
+                        row: QueryRow(title: record.title ?? record.entry.key, sourceTitle: record.sourceTitle,
+                                      symbol: "clock", action: .open(record.entry, fragment: nil)),
+                        record: record)
+            })
+        }
+    }
+
+    /// The clipboard row: its text where the list could read it, otherwise
+    /// a button that reads it, which is when the system asks the user.
+    private var clipboardSection: SectionData? {
+        let row: ListRow
+        if let text = isTutorialMode ? "ephemeral" : clipboardText {
+            let shown = text.count > 60 ? String(text.prefix(60)) + "\u{2026}" : text
+            row = ListRow(kind: .clipboardText,
+                          row: QueryRow(title: shown, symbol: "doc.on.clipboard", action: .search(text)))
+        } else if #available(iOS 16.0, *) {
+            row = ListRow(kind: .pasteButton,
+                          row: QueryRow(title: L10n.WordList.clipboardPasteFromClipboard, symbol: "doc.on.clipboard",
+                                        action: .search("")))
+        } else {
+            return nil
+        }
+        return SectionData(id: Self.clipboardSectionID, title: L10n.WordList.clipboardHeader, rows: [row])
     }
 
     /// The sections to show while there is a query: those of `found`, the
@@ -699,17 +722,9 @@ class WordListViewController: UIViewController {
     }
 
     private func subscribeToHistoryChanges() {
-        LookupHistoryService.shared.$revision
-            .dropFirst()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.loadHistory()
-            }
-            .store(in: &cancellables)
-
-        // React to dictionary metadata changes (e.g., dict renamed locally or on another device)
-        DictMetadataService.shared.$revision
-            .dropFirst()
+        // A change may be reported before it can be read, so the rows are
+        // read a turn later.
+        historyProvider.changes
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.loadHistory()
@@ -728,94 +743,32 @@ class WordListViewController: UIViewController {
 
     // MARK: - History Data
 
-    /// Lookup context tuple derived from the stable `resolvedContext`.
-    /// Exactly one of the two values is non-nil (or the whole tuple is nil
-    /// for `.none`).
+    /// The context's scope; nil without one, which stands for the whole
+    /// history.
     ///
     /// Reads `resolvedContext`, NOT `searchSession?.currentContext`: on the
     /// `.article` scope the active session is nil, so the session-based read
-    /// would collapse to `.none` and make history fall back to the unfiltered
-    /// all-dictionaries list. `resolvedContext` stays correct across every
-    /// scope.
-    private var lookupContext: (dictId: String?, groupId: String?)? {
+    /// would collapse to `.none` and show the unfiltered history.
+    /// `resolvedContext` stays correct across every scope.
+    private var lookupScope: LookupScope? {
         switch resolvedContext {
-        case .group(let group):
-            return (nil, group.id)
-        case .dictionary(let dict):
-            return (dict.id, nil)
-        case .none:
-            return nil
+        case .group(let group): return .collection(group.id)
+        case .dictionary(let dict): return .source(dict.id)
+        case .none: return nil
         }
     }
 
     private func loadHistory() {
-        if isTutorialMode {
-            loadTutorialHistory()
-            return
-        }
-        let ctx = lookupContext
-        let rawGroups = LookupHistoryService.shared.groupedHistory(
-            lookupContextDictId: ctx?.dictId, lookupContextGroupId: ctx?.groupId
+        // A dictionary that is not on this device has nothing to open here;
+        // its rows show in the whole history only.
+        history = DateBucket.groupByDate(
+            historyProvider.entries(openedIn: lookupScope).filter(\.isSourceAvailable),
+            date: { $0.date },
+            title: { $0.openMDictTitle },
+            undatedTitle: nil,
+            now: Date(),
+            calendar: Calendar.current
         )
-        // Resolve dictName from DictMetadataService (authoritative).
-        // Filter out records whose dictionary is not locally available — these
-        // are synced from another device but the dict hasn't been downloaded yet.
-        // They remain visible in the dedicated LookupHistoryListViewController
-        // (with "dictionary unavailable" styling) but should not clutter the
-        // group/dict WordListVC which only shows actionable history.
-        let groups: [HistorySection] = rawGroups.compactMap { section in
-            let filtered = section.records.compactMap { item -> HistoryItem? in
-                guard let metadata = DictMetadataService.shared.find(dictId: item.dictId) else {
-                    return nil  // dict not available locally — skip
-                }
-                return HistoryItem(
-                    objectID: item.objectID,
-                    word: item.word,
-                    dictId: item.dictId,
-                    dictName: metadata.displayName,
-                    isDictAvailable: true,
-                    lastLookedUpAt: item.lastLookedUpAt
-                )
-            }
-            guard !filtered.isEmpty else { return nil }  // drop empty sections
-            return HistorySection(title: section.title, records: filtered)
-        }
-
-        historyGroups = groups
-        rebuildSections()
-    }
-
-    private func loadTutorialHistory() {
-        let sampleAId = "__tutorial_sample_a__"
-        let sampleBId = "__tutorial_sample_b__"
-        let sampleCId = "__tutorial_sample_c__"
-        let sampleDId = "__tutorial_sample_d__"
-        let wordnetId = "__tutorial_wordnet__"
-
-        let today = Date()
-        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: today)!
-
-        historyGroups = [
-            HistorySection(title: L10n.HistorySection.today, records: [
-                HistoryItem(objectID: nil, word: "never", dictId: sampleAId,
-                            dictName: "Sample Dictionary A", isDictAvailable: true,
-                            lastLookedUpAt: today),
-                HistoryItem(objectID: nil, word: "gonna", dictId: sampleBId,
-                            dictName: "Sample Dictionary B", isDictAvailable: true,
-                            lastLookedUpAt: today),
-            ]),
-            HistorySection(title: L10n.HistorySection.yesterday, records: [
-                HistoryItem(objectID: nil, word: "make", dictId: sampleCId,
-                            dictName: "Sample Dictionary C", isDictAvailable: true,
-                            lastLookedUpAt: yesterday),
-                HistoryItem(objectID: nil, word: "you", dictId: sampleDId,
-                            dictName: "Sample Dictionary D", isDictAvailable: true,
-                            lastLookedUpAt: yesterday),
-                HistoryItem(objectID: nil, word: "cry", dictId: wordnetId,
-                            dictName: "WordNet", isDictAvailable: true,
-                            lastLookedUpAt: yesterday),
-            ]),
-        ]
         rebuildSections()
     }
 
@@ -981,7 +934,7 @@ class WordListViewController: UIViewController {
                 )
                 emptyStateView.isHidden = false
                 tableView.isHidden = true
-            } else if historyGroups.isEmpty {
+            } else if history.isEmpty {
                 // Context selected but no history in this source
                 configureEmptyState(
                     icon: "clock",
@@ -1184,58 +1137,30 @@ extension WordListViewController: UITableViewDataSource {
         let cell = tableView.dequeueReusableCell(withIdentifier: "Cell", for: indexPath)
         var c = cell.defaultContentConfiguration()
 
-        guard indexPath.section < sections.count,
-              indexPath.row < sections[indexPath.section].rows.count else {
+        guard let listRow = row(at: indexPath) else {
             cell.contentConfiguration = c
             return cell
         }
 
-        let row = sections[indexPath.section].rows[indexPath.row]
-
-        switch row {
-        case .clipboardContent(let text):
-            c.image = UIImage(systemName: "doc.on.clipboard")
-            if let text {
-                // iOS 15: show actual clipboard text + "Paste to search"
-                c.imageProperties.tintColor = .secondaryLabel
-                let truncated = text.count > 60
-                    ? String(text.prefix(60)) + "\u{2026}"
-                    : text
-                c.text = truncated
-                c.secondaryText = L10n.WordList.clipboardPasteToSearch
-                c.secondaryTextProperties.color = .secondaryLabel
-            } else if #available(iOS 16.0, *) {
-                // iOS 16+: actionable placeholder — tapping triggers paste alert
-                c.imageProperties.tintColor = .tintColor
-                c.text = L10n.WordList.clipboardPasteFromClipboard
-                c.textProperties.color = .tintColor
-            } else {
-                // iOS 15: empty clipboard — non-interactive placeholder
-                c.imageProperties.tintColor = .secondaryLabel
-                c.text = L10n.WordList.clipboardEmpty
-                c.textProperties.color = .tertiaryLabel
-            }
-
-        case .historyRecord(let record):
-            c.text = record.word
-            c.image = UIImage(systemName: "clock")
-            c.imageProperties.tintColor = .secondaryLabel
-            // Show dict name unless the context is a single dictionary
-            if case .dictionary = resolvedContext {
-                // Single-dict context: all records are from the same dict, skip dictName
-            } else {
-                c.secondaryText = record.dictName
-                c.secondaryTextProperties.color = .secondaryLabel
-            }
-
-        case .found(let row):
-            c.text = row.title
-            c.image = UIImage(systemName: row.symbol)
-            c.imageProperties.tintColor = .secondaryLabel
-            // Show dictionary name as secondary text when displaying a group
-            if case .group = resolvedContext {
+        let row = listRow.row
+        c.text = row.title
+        c.image = UIImage(systemName: row.symbol)
+        c.imageProperties.tintColor = .secondaryLabel
+        c.secondaryTextProperties.color = .secondaryLabel
+        switch listRow.kind {
+        case .clipboardText:
+            c.secondaryText = L10n.WordList.clipboardPasteToSearch
+        case .pasteButton:
+            c.imageProperties.tintColor = .tintColor
+            c.textProperties.color = .tintColor
+        case .history:
+            // In one dictionary every row would name the same one.
+            if lookupScope?.sourceID == nil {
                 c.secondaryText = row.sourceTitle
-                c.secondaryTextProperties.color = .secondaryLabel
+            }
+        case .found:
+            if lookupScope?.collectionID != nil {
+                c.secondaryText = row.sourceTitle
             }
         }
 
@@ -1246,23 +1171,21 @@ extension WordListViewController: UITableViewDataSource {
     // Swipe-to-delete (history mode only)
 
     func tableView(_ tableView: UITableView, canEditRowAt indexPath: IndexPath) -> Bool {
-        guard indexPath.section < sections.count,
-              indexPath.row < sections[indexPath.section].rows.count else { return false }
-        if case .historyRecord = sections[indexPath.section].rows[indexPath.row] {
-            return true
-        }
-        return false
+        row(at: indexPath)?.record != nil
     }
 
     func tableView(_ tableView: UITableView, commit editingStyle: UITableViewCell.EditingStyle, forRowAt indexPath: IndexPath) {
-        guard editingStyle == .delete,
-              indexPath.section < sections.count,
-              indexPath.row < sections[indexPath.section].rows.count else { return }
-        if case .historyRecord(let record) = sections[indexPath.section].rows[indexPath.row] {
-            guard let objectID = record.objectID else { return }
-            LookupHistoryService.shared.deleteRecord(objectID: objectID)
-            // loadHistory() will be triggered via $revision subscription
-        }
+        // The list follows when the provider reports the change.
+        guard editingStyle == .delete, let record = row(at: indexPath)?.record else { return }
+        historyProvider.remove(record)
+    }
+
+    /// The row at the place, or nil for one the table still knows from
+    /// before a change.
+    private func row(at indexPath: IndexPath) -> ListRow? {
+        guard indexPath.section < sections.count,
+              indexPath.row < sections[indexPath.section].rows.count else { return nil }
+        return sections[indexPath.section].rows[indexPath.row]
     }
 }
 
@@ -1272,42 +1195,24 @@ extension WordListViewController: UITableViewDelegate {
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
 
-        guard indexPath.section < sections.count,
-              indexPath.row < sections[indexPath.section].rows.count else { return }
+        guard let listRow = row(at: indexPath) else { return }
 
-        let row = sections[indexPath.section].rows[indexPath.row]
-
-        switch row {
-        case .clipboardContent(let text):
-            if let text {
+        if listRow.kind == .pasteButton {
+            // Reading the clipboard is what makes the system ask the user.
+            if let text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !text.isEmpty {
                 injectSearchText(text)
-            } else if #available(iOS 16.0, *) {
-                // Read clipboard on demand — triggers system paste alert
-                if let pastedText = UIPasteboard.general.string?
-                    .trimmingCharacters(in: .whitespacesAndNewlines),
-                   !pastedText.isEmpty {
-                    injectSearchText(pastedText)
-                }
             }
-
-        case .historyRecord(let record):
-            let wordItem = WordDisplayItem(
-                word: record.word,
-                dictId: record.dictId,
-                dictName: record.dictName
-            )
-            onWordSelected?(wordItem)
-
-        case .found(let row):
-            let row = rowToSelect(row)
-            if let word = openedWord(of: row) {
-                onWordSelected?(word)
-            } else if let search = row.action.searched {
-                if search.scopeID == Self.spellingScopeID {
-                    setScope(.spelling, query: search.text)
-                } else {
-                    injectSearchText(search.text)
-                }
+            return
+        }
+        let row = rowToSelect(listRow.row)
+        if let word = openedWord(of: row) {
+            onWordSelected?(word)
+        } else if let search = row.action.searched {
+            if search.scopeID == Self.spellingScopeID {
+                setScope(.spelling, query: search.text)
+            } else {
+                injectSearchText(search.text)
             }
         }
     }
@@ -1336,19 +1241,8 @@ extension WordListViewController: UITableViewDelegate {
     }
 
     func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
-        guard indexPath.section < sections.count,
-              indexPath.row < sections[indexPath.section].rows.count else { return nil }
-
         // Context menu for rows that open a word: found words and history
-        let word: WordDisplayItem
-        switch sections[indexPath.section].rows[indexPath.row] {
-        case .found(let row):
-            guard let opened = openedWord(of: row) else { return nil }
-            word = opened
-        case .historyRecord(let record):
-            word = WordDisplayItem(word: record.word, dictId: record.dictId, dictName: record.dictName)
-        default: return nil
-        }
+        guard let row = row(at: indexPath), let word = openedWord(of: row.row) else { return nil }
 
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             guard let self = self else { return nil }

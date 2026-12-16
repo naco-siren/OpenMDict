@@ -2,9 +2,10 @@
 //  EntryListProviders.swift
 //  PadReaderUI
 //
-//  Where the saved-entry list and the history list get their rows: the
-//  entries, the title to show for each, when each was saved or last
-//  opened, its source's name and whether that source is available.
+//  Where the saved-entry list, the history list and the query list get
+//  their rows: the entries, the title to show for each, when each was
+//  saved or last opened, its source's name and whether that source is
+//  available.
 //
 //  Why: the lists look the same for any content. Keys are opaque, so a
 //  row carries its title, and a list shows the key only when it has none.
@@ -80,4 +81,23 @@ public protocol HistoryListProvider {
     /// Removes the whole history. The list reads its rows again at once,
     /// and again when `changes` emits.
     func removeAll()
+}
+
+/// What was opened from one source or collection, for a query list to show
+/// while nothing is typed, and the changes to it.
+@MainActor
+public protocol QueryHistoryProvider {
+    /// As `HistoryListProvider.changes`.
+    var changes: AnyPublisher<Void, Never> { get }
+
+    /// What was opened from `scope`, most recent first. With nil, what was
+    /// opened from any scope: an entry opened from several has a row for
+    /// each. A row's date is when it was opened; a row without one is not
+    /// listed, nor is one whose source is not available.
+    func entries(openedIn scope: LookupScope?) -> [EntryRow]
+
+    /// Removes the record `row` stands for. A row read before its record
+    /// was stored (nil `recordID`) is left alone. The list reads its rows
+    /// again when `changes` emits.
+    func remove(_ row: EntryRow)
 }

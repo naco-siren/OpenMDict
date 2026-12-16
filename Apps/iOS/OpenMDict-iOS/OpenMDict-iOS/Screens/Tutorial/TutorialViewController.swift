@@ -387,8 +387,7 @@ final class TutorialViewController: UIViewController {
             let session = MockLookupSession()
             mockLookupSession = session
 
-            let wordListVC = WordListViewController()
-            wordListVC.isTutorialMode = true
+            let wordListVC = WordListViewController(isTutorialMode: true)
             wordListVC.searchSession = session
             // Disable selection callbacks — tutorial is view-only
             wordListVC.onWordSelected = { _ in }

@@ -10,14 +10,13 @@
 //  word is the entry key, a dictionary is the source, and the search context
 //  is the lookup scope. This file names that mapping, keeps the
 //  word/dictId spelling the rest of the app uses, and groups records by
-//  date for the word list's history and the quiz engine.
+//  date for the quiz engine.
 //
 //  `revision` (Combine @Published) changes after every mutation so the UI
 //  can react without NotificationCenter.
 //
 
 import Combine
-import CoreData
 import Foundation
 import PadReaderCore
 import PadReaderData
@@ -28,10 +27,8 @@ import PadReaderData
 /// At file scope so that Hashable conformance is nonisolated
 /// (required by DiffableDataSource under `-default-isolation=MainActor`).
 nonisolated struct HistoryItem: Sendable, Hashable, DateGroupable {
-    let objectID: NSManagedObjectID?
     let word: String
     let dictId: String
-    let dictName: String
     /// Whether the referenced dictionary exists on this device.
     /// `false` for records synced from another device whose dictionary hasn't been synced yet.
     let isDictAvailable: Bool
@@ -127,16 +124,6 @@ extension LookupHistoryStore {
 
     // MARK: - Read (Grouped by Date)
 
-    /// Fetch history records for a specific lookup context, grouped by date category.
-    ///
-    /// Context tuple: exactly one of `lookupContextDictId` / `lookupContextGroupId` should be non-nil.
-    func groupedHistory(lookupContextDictId: String?,
-                        lookupContextGroupId: String?) -> [HistorySection] {
-        groupRecordsByDate(records(
-            in: LookupScope(contextDictId: lookupContextDictId, contextGroupId: lookupContextGroupId)
-        ))
-    }
-
     /// Total lookup count for a (word, dictId) pair across all contexts.
     func totalLookupCount(word: String, dictId: String) -> Int {
         totalCount(for: EntryReference(sourceID: dictId, key: word))
@@ -148,25 +135,16 @@ extension LookupHistoryStore {
         groupRecordsByDate(latestRecordPerEntry())
     }
 
-    // MARK: - Delete
-
-    /// Delete a single record by its managed object ID.
-    func deleteRecord(objectID: NSManagedObjectID) {
-        delete(objectID: objectID)
-    }
-
     // MARK: - Date Grouping
 
     /// Convert records to HistoryItems and group by date using the shared helper.
-    /// Note: `dictName` and `isDictAvailable` are populated with defaults here.
-    /// The UI layer resolves the actual display name from `DictMetadataService`.
+    /// Whether a dictionary is on this device is not checked: `isDictAvailable`
+    /// is always true here.
     private func groupRecordsByDate(_ records: [LookupHistoryRecord]) -> [HistorySection] {
         let items = records.map { record in
             HistoryItem(
-                objectID: record.objectID,
                 word: record.entry.key,
                 dictId: record.entry.sourceID,
-                dictName: "",
                 isDictAvailable: true,
                 lastLookedUpAt: record.lastLookedUpAt
             )

@@ -2,13 +2,13 @@
 //  StoreBackedProviders.swift
 //  PadReaderUI
 //
-//  The saved-entry and history lists over the framework's stores: saved
-//  entries from a BookmarkStore, when and how often entries were opened
-//  from a LookupHistoryStore, and each source's name and presence from a
-//  SourceMetadataStore.
+//  The saved-entry and history lists, and a query list's history, over the
+//  framework's stores: saved entries from a BookmarkStore, when and how
+//  often entries were opened from a LookupHistoryStore, and each source's
+//  name and presence from a SourceMetadataStore.
 //
 //  Why: an app that keeps what its user saves and opens in these stores
-//  gets both lists without writing a provider. It passes its own stores
+//  gets these lists without writing a provider. It passes its own stores
 //  in; the providers keep nothing between calls, so several lists can read
 //  the same stores. A saved entry shows the title its bookmark was stored
 //  with, when the schema keeps one that is not empty and differs from the
@@ -104,9 +104,10 @@ public final class StoreBackedSavedEntryListProvider: SavedEntryListProvider {
     }
 }
 
-/// A history list over a history store and a source store.
+/// A history list, and a query list's history, over a history store and a
+/// source store.
 @MainActor
-public final class StoreBackedHistoryListProvider: HistoryListProvider {
+public final class StoreBackedHistoryListProvider: HistoryListProvider, QueryHistoryProvider {
 
     private let history: LookupHistoryStore
     private let sources: SourceMetadataStore
@@ -131,7 +132,17 @@ public final class StoreBackedHistoryListProvider: HistoryListProvider {
     /// Each entry's most recent record, whatever its scope, newest first,
     /// with no title. A record not written yet has no record id.
     public func historyEntries() -> [EntryRow] {
-        history.latestRecordPerEntry().map { record in
+        rows(of: history.latestRecordPerEntry())
+    }
+
+    /// The records of `scope`, newest first, with no title; every record
+    /// when it is nil.
+    public func entries(openedIn scope: LookupScope?) -> [EntryRow] {
+        rows(of: history.records(in: scope))
+    }
+
+    private func rows(of records: [LookupHistoryRecord]) -> [EntryRow] {
+        records.map { record in
             let source = sources.metadata(for: record.entry.sourceID)
             return EntryRow(
                 entry: record.entry,

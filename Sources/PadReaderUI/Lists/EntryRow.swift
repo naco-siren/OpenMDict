@@ -29,8 +29,9 @@ public struct EntryRow: Hashable, Sendable {
     public let date: Date?
     /// The name of the entry's source; empty when the provider knows none.
     public let sourceTitle: String
-    /// Whether the entry's source is available. A list dims the rows of
-    /// sources that are not, and still passes taps on them on.
+    /// Whether the entry's source is available. The saved-entry and history
+    /// lists dim the rows of sources that are not, and still pass taps on
+    /// them on; a query list leaves such rows out.
     public let isSourceAvailable: Bool
     /// What the provider needs to remove the stored record the row stands
     /// for; nil when there is none yet. Only the provider that made the

@@ -356,6 +356,32 @@ struct StoreBackedProvidersTests {
         await stores.settle()
     }
 
+    @Test("A query list reads every record of one scope, newest first, and all of them without a scope")
+    func scopedHistoryRows() async throws {
+        let stores = try makeStores()
+        try insertSource(Domain.letters, into: stores)
+        let shelf = LookupScope.collection(Domain.everything.id), box = LookupScope.source(Domain.letters.id)
+        stores.history.record(Self.letterA, scope: shelf, at: Self.at(100))
+        stores.history.record(Self.ledgerA, scope: shelf, at: Self.at(200))
+        stores.history.record(Self.letterA, scope: box, at: Self.at(300))
+        await stores.settle()
+        let provider: any QueryHistoryProvider = stores.historyList
+
+        let rows = provider.entries(openedIn: shelf)
+        #expect(rows.map(\.entry) == [Self.ledgerA, Self.letterA])
+        #expect(rows.map(\.date) == [Self.at(200), Self.at(100)])
+        #expect(rows.map(\.title) == [nil, nil])
+        #expect(rows.map(\.isSourceAvailable) == [false, true])
+        #expect(rows.last?.sourceTitle == Domain.letters.title)
+        #expect(provider.entries(openedIn: box).map(\.date) == [Self.at(300)])
+        #expect(provider.entries(openedIn: nil).map(\.date) == [Self.at(300), Self.at(200), Self.at(100)])
+
+        provider.remove(try #require(rows.last))
+        await stores.settle()
+        #expect(provider.entries(openedIn: shelf).map(\.entry) == [Self.ledgerA])
+        #expect(provider.entries(openedIn: box).map(\.entry) == [Self.letterA])
+    }
+
     @Test("Removing the whole history empties the list at once")
     func historyRemoveAll() async throws {
         let stores = try makeStores()

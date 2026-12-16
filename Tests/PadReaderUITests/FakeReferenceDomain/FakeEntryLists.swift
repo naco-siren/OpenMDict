@@ -92,9 +92,13 @@ final class FakeSavedEntries: SavedEntryListProvider {
 
 /// A reading log held in memory. Notes every call a list makes.
 @MainActor
-final class FakeHistory: HistoryListProvider {
+final class FakeHistory: HistoryListProvider, QueryHistoryProvider {
 
     var rows: [EntryRow]
+    /// The rows of one shelf or box, in place of `rows`.
+    var scopedRows: [LookupScope: [EntryRow]] = [:]
+    /// The scopes a query list asked for, in order.
+    private(set) var scopesRead: [LookupScope?] = []
 
     private(set) var historyEntriesCalls = 0
     private(set) var removed: [EntryRow] = []
@@ -118,6 +122,11 @@ final class FakeHistory: HistoryListProvider {
     func historyEntries() -> [EntryRow] {
         historyEntriesCalls += 1
         return rows
+    }
+
+    func entries(openedIn scope: LookupScope?) -> [EntryRow] {
+        scopesRead.append(scope)
+        return scope.flatMap { scopedRows[$0] } ?? rows
     }
 
     /// Drops the first row read from the same record as `row`; a row with
