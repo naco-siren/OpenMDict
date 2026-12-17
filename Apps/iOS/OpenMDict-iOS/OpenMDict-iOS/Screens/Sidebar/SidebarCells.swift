@@ -11,20 +11,7 @@
 
 import UIKit
 import OpenMDictKit
-
-// MARK: - iCloud Section Status
-
-/// iCloud sync health for section headers and group cells.
-enum ICloudSectionStatus {
-    /// All healthy — `checkmark.icloud` (secondaryLabel)
-    case healthy
-    /// One or more dicts are still syncing — `arrow.trianglehead.clockwise.icloud` (secondaryLabel)
-    case syncing
-    /// Temporary issue (network, account temporarily unavailable) — `bolt.horizontal.icloud` (orange)
-    case temporaryIssue
-    /// Serious issue (no account, restricted) or child dicts have errors — `exclamationmark.icloud` (red)
-    case error
-}
+import PadReaderCore
 
 // MARK: - State Provider Protocol
 
@@ -46,19 +33,19 @@ protocol SidebarStateProvider: AnyObject {
     // MARK: - iCloud Sync Status
 
     /// Returns the CloudKit sync status for a dictionary, or nil if cloud sync is disabled.
-    func cloudSyncStatus(forDictId dictId: String) -> CloudSyncStatus?
+    func cloudSyncStatus(forDictId dictId: String) -> SourceSyncState?
 
     /// Returns the section-level iCloud status, or nil if cloud sync is disabled.
     /// Considers both CKAccountStatus and child dict statuses.
-    func iCloudSectionStatus() -> ICloudSectionStatus?
+    func iCloudSectionStatus() -> SyncHealth?
 
     /// Returns the group-level iCloud status, or nil if cloud sync is disabled.
     /// Shows warning if any dict in the group has error/tooLarge.
-    func iCloudGroupStatus(forGroupId groupId: String) -> ICloudSectionStatus?
+    func iCloudGroupStatus(forGroupId groupId: String) -> SyncHealth?
 
     /// Returns the aggregated iCloud status across all user groups, or nil if disabled.
     /// Used by the "My Groups" section header.
-    func iCloudMyGroupsSectionStatus() -> ICloudSectionStatus?
+    func iCloudMyGroupsSectionStatus() -> SyncHealth?
 
     /// Called when sync status button is tapped on a dictionary cell
     func didTapSyncStatus(forDictId dictId: String)
@@ -188,16 +175,16 @@ final class DefaultGroupCell: UICollectionViewListCell {
     }
 
     /// Returns (SF Symbol name, tint color) for a given iCloud section status.
-    static func syncIconAndColor(for status: ICloudSectionStatus) -> (String, UIColor) {
+    static func syncIconAndColor(for status: SyncHealth) -> (String, UIColor) {
         switch status {
         case .healthy:      return ("checkmark.icloud", .secondaryLabel)
         case .syncing:      return ("arrow.trianglehead.clockwise.icloud", .secondaryLabel)
-        case .temporaryIssue: return ("bolt.horizontal.icloud", .systemOrange)
-        case .error:        return ("exclamationmark.icloud", .systemRed)
+        case .interrupted: return ("bolt.horizontal.icloud", .systemOrange)
+        case .failed:       return ("exclamationmark.icloud", .systemRed)
         }
     }
 
-    static func createSectionSyncButton(status: ICloudSectionStatus, target: Any, action: Selector) -> UIButton {
+    static func createSectionSyncButton(status: SyncHealth, target: Any, action: Selector) -> UIButton {
         let button = UIButton(type: .system)
         let (iconName, tintColor) = syncIconAndColor(for: status)
         button.setImage(UIImage(systemName: iconName), for: .normal)
@@ -337,7 +324,7 @@ final class DefaultGroupDictCell: UICollectionViewListCell {
         let isParentActive = stateProvider?.activeGroupId == groupId
         let isHighlightedBySelection = stateProvider?.activeDict?.id == dict.id
         
-        let loadState = dict.state
+        let phase = SourcePhase(dict.state)
         
         // In edit mode: NEVER show selection highlight (blue background)
         // In lookup mode: show highlight if selected or if this dict is the active one
@@ -358,7 +345,7 @@ final class DefaultGroupDictCell: UICollectionViewListCell {
         var cellAccessories: [UICellAccessory] = []
         
         // Handle loading states first
-        switch loadState {
+        switch phase {
         case .unloaded, .loading:
             // Gray text, spinner accessory
             content.image = UIImage(systemName: "book.closed.fill")
@@ -367,7 +354,7 @@ final class DefaultGroupDictCell: UICollectionViewListCell {
             
             bg.backgroundColor = .clear
             
-            if loadState == .loading {
+            if phase == .loading {
                 // Show spinner
                 let spinnerConfig = UICellAccessory.CustomViewConfiguration(
                     customView: {
@@ -380,7 +367,7 @@ final class DefaultGroupDictCell: UICollectionViewListCell {
                 cellAccessories.append(.customView(configuration: spinnerConfig))
             }
             
-        case .error:
+        case .failed:
             // Error state - show warning icon
             content.image = UIImage(systemName: "exclamationmark.triangle.fill")
             content.imageProperties.tintColor = .systemRed
@@ -388,7 +375,7 @@ final class DefaultGroupDictCell: UICollectionViewListCell {
             
             bg.backgroundColor = .clear
             
-        case .metadataLoaded:
+        case .described:
             // Metadata loaded state - not yet available for lookup or management
             
             if shouldHighlight {
@@ -414,7 +401,7 @@ final class DefaultGroupDictCell: UICollectionViewListCell {
                 bg.backgroundColor = .clear
             }
             
-        case .loaded:
+        case .ready:
             // Normal loaded state
             
             if shouldHighlight {
@@ -444,7 +431,7 @@ final class DefaultGroupDictCell: UICollectionViewListCell {
         backgroundConfiguration = bg
         
         // Add sync status + info button in edit mode (for loaded dictionaries)
-        if isEditing && (loadState == .metadataLoaded || loadState == .loaded) {
+        if isEditing && (phase == .described || phase == .ready) {
             // Per-dict cloud sync status button
             if let syncStatus = stateProvider?.cloudSyncStatus(forDictId: dict.id) {
                 let syncButton = createSyncStatusButton(for: dict.id, status: syncStatus)
@@ -467,7 +454,7 @@ final class DefaultGroupDictCell: UICollectionViewListCell {
         contentConfiguration = content
     }
 
-    private func createSyncStatusButton(for dictId: String, status: CloudSyncStatus) -> UIButton {
+    private func createSyncStatusButton(for dictId: String, status: SourceSyncState) -> UIButton {
         let button = UIButton(type: .system)
         let iconName: String
         let tintColor: UIColor
@@ -481,7 +468,7 @@ final class DefaultGroupDictCell: UICollectionViewListCell {
         case .tooLarge:
             iconName = "xmark.icloud"
             tintColor = .systemOrange
-        case .error:
+        case .failed:
             iconName = "exclamationmark.icloud"
             tintColor = .systemRed
         }
@@ -533,7 +520,7 @@ final class UserGroupDictCell: UICollectionViewListCell {
         let isEditing = stateProvider?.isEditingMode ?? false
         
         let isParentActive = stateProvider?.activeGroupId == groupId
-        let loadState = dict.state
+        let phase = SourcePhase(dict.state)
         
         // Only show selection highlight when NOT in edit mode
         let isSelected = isLookupMode && !isEditing && (state.isSelected || state.isHighlighted)
@@ -548,14 +535,14 @@ final class UserGroupDictCell: UICollectionViewListCell {
         var cellAccessories: [UICellAccessory] = []
         
         // Handle loading states first
-        switch loadState {
+        switch phase {
         case .unloaded, .loading:
             // Gray text, spinner accessory
             content.image = UIImage(systemName: "book.closed")
             content.textProperties.color = .secondaryLabel
             content.imageProperties.tintColor = .secondaryLabel
             
-            if loadState == .loading {
+            if phase == .loading {
                 let spinnerConfig = UICellAccessory.CustomViewConfiguration(
                     customView: {
                         let spinner = UIActivityIndicatorView(style: .medium)
@@ -567,12 +554,12 @@ final class UserGroupDictCell: UICollectionViewListCell {
                 cellAccessories.append(.customView(configuration: spinnerConfig))
             }
             
-        case .error:
+        case .failed:
             content.image = UIImage(systemName: "exclamationmark.triangle")
             content.textProperties.color = .systemRed
             content.imageProperties.tintColor = .systemRed
             
-        case .metadataLoaded:
+        case .described:
             // Metadata loaded state - not yet available for lookup or management
             if isSelected || isRelatedDictSelected {
                 content.image = UIImage(systemName: "book")
@@ -592,7 +579,7 @@ final class UserGroupDictCell: UICollectionViewListCell {
                 content.textProperties.color = .secondaryLabel
             }
             
-        case .loaded:
+        case .ready:
             // Normal loaded state
             if isSelected || isRelatedDictSelected {
                 content.image = UIImage(systemName: "book")

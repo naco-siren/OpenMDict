@@ -15,6 +15,7 @@
 import CloudKit
 import Combine
 import OpenMDictKit
+import PadReaderCore
 import UIKit
 
 class DictionaryListViewController: UIViewController, SidebarStateProvider {
@@ -119,109 +120,59 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
 
     // MARK: - iCloud Sync Status (SidebarStateProvider)
 
-    func cloudSyncStatus(forDictId dictId: String) -> CloudSyncStatus? {
+    func cloudSyncStatus(forDictId dictId: String) -> SourceSyncState? {
         guard !isTutorialMode else { return nil }
         guard SyncModeService.shared.isCloudSyncEnabled else { return nil }
         guard let metadata = metadataProvider.find(dictId: dictId) else { return nil }
-        // If the dict is currently downloading files from CloudKit, show as pending
-        // (in-memory flag — not written to CoreData to avoid CloudKit export ping-pong).
-        if metadataProvider.downloadingDictIds.contains(dictId) {
-            return .pending
-        }
-        let status = CloudSyncStatus(rawValue: metadata.cloudSyncStatus) ?? .pending
-        // Synced in iCloud but not loaded on this device yet (queued for
-        // download after a fresh install or a mirroring reset): the files are
-        // on their way, so show it as syncing rather than "ready".
-        if status == .synced && dictionaryProvider.dict(id: dictId) == nil {
-            return .pending
-        }
-        return status
+        // Downloading is an in-memory flag, not written to CoreData to avoid
+        // CloudKit export ping-pong. Synced in iCloud but not loaded on this
+        // device yet means queued for download, after a fresh install or a
+        // mirroring reset.
+        return .shown(
+            recorded: SourceSyncState(recorded: metadata.cloudSyncStatus),
+            isTransferring: metadataProvider.downloadingDictIds.contains(dictId),
+            isInLibrary: dictionaryProvider.dict(id: dictId) != nil
+        )
     }
 
-    func iCloudSectionStatus() -> ICloudSectionStatus? {
+    func iCloudSectionStatus() -> SyncHealth? {
         guard !isTutorialMode else { return nil }
         guard SyncModeService.shared.isCloudSyncEnabled else { return nil }
         guard let accountStatus = cachedAccountStatus else { return nil }
 
-        // Start with account-level baseline.
-        // Priority: error > temporaryIssue > syncing > healthy
-        // More severe dict-level issues can escalate the baseline.
-        var worst: ICloudSectionStatus
-        switch accountStatus {
-        case .noAccount, .restricted:
-            return .error
-        case .temporarilyUnavailable, .couldNotDetermine:
-            worst = .temporaryIssue
-        case .available:
-            worst = .healthy
-        @unknown default:
-            worst = .temporaryIssue
-        }
-
-        // Check child dict statuses — may escalate to .error
-        let allMetadata = metadataProvider.loadAll()
         let downloading = metadataProvider.downloadingDictIds
-        for metadata in allMetadata {
-            let s = CloudSyncStatus(rawValue: metadata.cloudSyncStatus)
-            if s == .error || s == .tooLarge { return .error }
-            if (s == .pending || downloading.contains(metadata.dictId)) && worst == .healthy {
-                worst = .syncing
-            }
-        }
-        return worst
+        return .ofAllSources(metadataProvider.loadAll().lazy.map {
+            SyncHealth(recorded: SourceSyncState(recorded: $0.cloudSyncStatus),
+                       isTransferring: downloading.contains($0.dictId))
+        }, account: SyncHealth(account: accountStatus))
     }
 
-    func iCloudGroupStatus(forGroupId groupId: String) -> ICloudSectionStatus? {
+    /// The account does not count here: a group says how its own
+    /// dictionaries stand.
+    func iCloudGroupStatus(forGroupId groupId: String) -> SyncHealth? {
         guard !isTutorialMode else { return nil }
         guard SyncModeService.shared.isCloudSyncEnabled else { return nil }
-
-        // Check child dicts in this group.
-        // Priority: error/tooLarge > pending/downloading (syncing) > healthy
         guard let group = dictionaryProvider.group(id: groupId) else { return .healthy }
+
         let downloading = metadataProvider.downloadingDictIds
-        var hasPending = false
-        for dict in group.items {
-            guard let metadata = metadataProvider.find(dictId: dict.id) else { continue }
-            let s = CloudSyncStatus(rawValue: metadata.cloudSyncStatus)
-            if s == .error || s == .tooLarge { return .error }
-            if s == .pending || downloading.contains(dict.id) { hasPending = true }
-        }
-        return hasPending ? .syncing : .healthy
+        return .ofCollection(group.items.lazy.compactMap { dict in
+            self.metadataProvider.find(dictId: dict.id).map {
+                SyncHealth(recorded: SourceSyncState(recorded: $0.cloudSyncStatus),
+                           isTransferring: downloading.contains(dict.id))
+            }
+        })
     }
 
-    func iCloudMyGroupsSectionStatus() -> ICloudSectionStatus? {
+    /// Without an account status the groups alone decide, unlike in
+    /// `iCloudSectionStatus`.
+    func iCloudMyGroupsSectionStatus() -> SyncHealth? {
         guard !isTutorialMode else { return nil }
         guard SyncModeService.shared.isCloudSyncEnabled else { return nil }
 
-        // Start with account-level baseline.
-        // Priority: error > temporaryIssue > syncing > healthy
-        var worst: ICloudSectionStatus = .healthy
-        if let accountStatus = cachedAccountStatus {
-            switch accountStatus {
-            case .noAccount, .restricted:
-                return .error
-            case .temporarilyUnavailable, .couldNotDetermine:
-                worst = .temporaryIssue
-            case .available:
-                break
-            @unknown default:
-                worst = .temporaryIssue
-            }
-        }
-
-        // Aggregate per-group statuses — may escalate the baseline.
-        let userGroups = dictionaryProvider.groups.dropFirst() // skip default group
-        for group in userGroups {
-            guard let groupStatus = iCloudGroupStatus(forGroupId: group.id) else { continue }
-            switch groupStatus {
-            case .error:       return .error
-            case .syncing:
-                if worst == .healthy { worst = .syncing }
-            case .temporaryIssue, .healthy:
-                break
-            }
-        }
-        return worst
+        // The default group comes first.
+        return .ofUserCollections(dictionaryProvider.groups.dropFirst().lazy.compactMap {
+            self.iCloudGroupStatus(forGroupId: $0.id)
+        }, account: cachedAccountStatus.map(SyncHealth.init(account:)))
     }
 
     func didTapSyncStatus(forDictId dictId: String) {
@@ -243,7 +194,7 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
             title = L10n.SyncStatus.cannotSyncTitle
             let sizeString = Self.formattedSize(kb: metadata?.totalSizeKB ?? 0)
             message = L10n.SyncStatus.cannotSyncTooLargeMessage(name: dictName, size: sizeString)
-        case .error:
+        case .failed:
             title = L10n.SyncStatus.syncErrorTitle
             message = L10n.SyncStatus.syncErrorMessage(name: dictName)
         }
@@ -263,7 +214,7 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
         case .syncing:
             title = L10n.SyncStatus.iCloudSyncingTitle
             message = L10n.SyncStatus.iCloudSyncingMessage
-        case .temporaryIssue, .error:
+        case .interrupted, .failed:
             title = L10n.SyncStatus.iCloudIssueTitle
             message = L10n.SyncStatus.iCloudIssueMessage
         }
@@ -286,7 +237,7 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
         case .syncing:
             title = L10n.SyncStatus.iCloudSyncingTitle
             message = L10n.SyncStatus.iCloudSyncingMessage
-        case .temporaryIssue, .error:
+        case .interrupted, .failed:
             title = L10n.SyncStatus.iCloudIssueTitle
             message = L10n.SyncStatus.iCloudIssueMessage
         }
@@ -309,7 +260,7 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
         case .syncing:
             title = L10n.SyncStatus.iCloudSyncingTitle
             message = L10n.SyncStatus.iCloudSyncingMessage
-        case .temporaryIssue, .error:
+        case .interrupted, .failed:
             title = L10n.SyncStatus.iCloudIssueTitle
             message = L10n.SyncStatus.iCloudIssueMessage
         }
