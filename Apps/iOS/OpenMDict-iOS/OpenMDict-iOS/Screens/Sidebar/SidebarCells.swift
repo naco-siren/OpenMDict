@@ -10,7 +10,6 @@
 //
 
 import UIKit
-import OpenMDictKit
 import PadReaderCore
 import PadReaderUI
 
@@ -31,22 +30,16 @@ protocol SidebarStateProvider: AnyObject {
     /// Called when info button is tapped on a group cell
     func didTapInfoButton(forGroupId groupId: String)
 
-    // MARK: - iCloud Sync Status
+    // MARK: - Library, read each time a cell updates
 
-    /// Returns the CloudKit sync status for a dictionary, or nil if cloud sync is disabled.
-    func cloudSyncStatus(forDictId dictId: String) -> SourceSyncState?
+    func collection(_ id: String) -> SourceCollection?
+    func source(_ id: String) -> SidebarSource?
 
-    /// Returns the section-level iCloud status, or nil if cloud sync is disabled.
-    /// Considers both CKAccountStatus and child dict statuses.
-    func iCloudSectionStatus() -> SyncHealth?
+    // MARK: - iCloud Sync Status, nil if cloud sync is disabled
 
-    /// Returns the group-level iCloud status, or nil if cloud sync is disabled.
-    /// Shows warning if any dict in the group has error/tooLarge.
-    func iCloudGroupStatus(forGroupId groupId: String) -> SyncHealth?
-
-    /// Returns the aggregated iCloud status across all user groups, or nil if disabled.
-    /// Used by the "My Groups" section header.
-    func iCloudMyGroupsSectionStatus() -> SyncHealth?
+    func syncState(ofSource id: String) -> SourceSyncState?
+    func syncHealth(ofCollection id: String) -> SyncHealth?
+    func syncHealth(of section: LibrarySidebarSection) -> SyncHealth?
 
     /// Called when sync status button is tapped on a dictionary cell
     func didTapSyncStatus(forDictId dictId: String)
@@ -61,16 +54,26 @@ protocol SidebarStateProvider: AnyObject {
     func didTapGroupSyncStatus(forGroupId groupId: String)
 }
 
+/// A cell for a group or dictionary.
+protocol SidebarLibraryCell: UICollectionViewCell {
+    /// Whether the library still has what the cell shows. The cell keeps
+    /// its last look when it does not.
+    var isInLibrary: Bool { get }
+}
+
 // MARK: - Default Group Cell (All Dictionaries)
 
 /// Cell for the "All Dictionaries" group.
 /// - Always shows filled icon (books.vertical.fill)
 /// - Blue background + white text when selected (only in lookup mode, not editing)
 /// - Edit mode: info button for viewing group info
-final class DefaultGroupCell: UICollectionViewListCell {
+final class DefaultGroupCell: UICollectionViewListCell, SidebarLibraryCell {
 
-    var group: MDicts?
+    /// As last read.
+    var group: SourceCollection?
     weak var stateProvider: SidebarStateProvider?
+
+    var isInLibrary: Bool { group.flatMap { stateProvider?.collection($0.id) } != nil }
 
     // MARK: - Persistent trailing buttons
     //
@@ -120,7 +123,9 @@ final class DefaultGroupCell: UICollectionViewListCell {
 
     override func updateConfiguration(using state: UICellConfigurationState) {
         super.updateConfiguration(using: state)
-        guard let group = group else { return }
+        guard var group else { return }
+        group = stateProvider?.collection(group.id) ?? group
+        self.group = group
 
         let isLookupMode = stateProvider?.appMode == .lookup
         let isEditing = stateProvider?.isEditingMode ?? false
@@ -155,7 +160,7 @@ final class DefaultGroupCell: UICollectionViewListCell {
                 trailingStack.isHidden = false
 
                 // Update sync button icon/color
-                if let status = stateProvider?.iCloudSectionStatus() {
+                if let status = stateProvider?.syncHealth(of: .sources) {
                     syncButton.isHidden = false
                     let (iconName, tintColor) = Self.syncIconAndColor(for: status)
                     syncButton.setImage(UIImage(systemName: iconName), for: .normal)
@@ -209,14 +214,19 @@ final class DefaultGroupCell: UICollectionViewListCell {
 /// Cell for user-created dictionary groups.
 /// - Shows outlined icon normally, filled when this group is active
 /// - Blue background + white text when selected (only in lookup mode, not editing)
-final class UserGroupCell: UICollectionViewListCell {
+final class UserGroupCell: UICollectionViewListCell, SidebarLibraryCell {
     
-    var group: MDicts?
+    /// As last read.
+    var group: SourceCollection?
     weak var stateProvider: SidebarStateProvider?
+
+    var isInLibrary: Bool { group.flatMap { stateProvider?.collection($0.id) } != nil }
     
     override func updateConfiguration(using state: UICellConfigurationState) {
         super.updateConfiguration(using: state)
-        guard let group = group else { return }
+        guard var group else { return }
+        group = stateProvider?.collection(group.id) ?? group
+        self.group = group
         
         // Check if this group is the active one (for icon state)
         let isLookupMode = stateProvider?.appMode == .lookup
@@ -252,7 +262,7 @@ final class UserGroupCell: UICollectionViewListCell {
             // Sync status + info button in edit mode
             if isEditing {
                 // Group-level sync status (considers child dict issues)
-                if let status = stateProvider?.iCloudGroupStatus(forGroupId: group.id) {
+                if let status = stateProvider?.syncHealth(ofCollection: group.id) {
                     let syncButton = DefaultGroupCell.createSectionSyncButton(
                         status: status, target: self, action: #selector(groupSyncTapped)
                     )
@@ -309,23 +319,29 @@ final class UserGroupCell: UICollectionViewListCell {
 /// - Loading state: spinner accessory, gray text
 /// - Error state: exclamationmark.triangle icon
 /// - Edit mode: info button accessory, NO selection highlight
-final class DefaultGroupDictCell: UICollectionViewListCell {
+final class DefaultGroupDictCell: UICollectionViewListCell, SidebarLibraryCell {
     
-    var dict: MDict?
+    var dictId: String?
+    /// As last read.
+    var source: SidebarSource?
     var groupId: String?
     weak var stateProvider: SidebarStateProvider?
+
+    var isInLibrary: Bool { dictId.flatMap { stateProvider?.source($0) } != nil }
     
     override func updateConfiguration(using state: UICellConfigurationState) {
         super.updateConfiguration(using: state)
-        guard let dict = dict, let groupId = groupId else { return }
+        guard let dictId, let groupId, var source else { return }
+        source = stateProvider?.source(dictId) ?? source
+        self.source = source
         
         let isLookupMode = stateProvider?.appMode == .lookup
         let isEditing = stateProvider?.isEditingMode ?? false
         
         let isParentActive = stateProvider?.activeGroupId == groupId
-        let isHighlightedBySelection = stateProvider?.activeDict?.id == dict.id
+        let isHighlightedBySelection = stateProvider?.activeDict?.id == dictId
         
-        let phase = SourcePhase(dict.state)
+        let phase = source.phase
         
         // In edit mode: NEVER show selection highlight (blue background)
         // In lookup mode: show highlight if selected or if this dict is the active one
@@ -337,7 +353,7 @@ final class DefaultGroupDictCell: UICollectionViewListCell {
             }
         
         var content = UIListContentConfiguration.sidebarCell()
-        content.text = dict.preferredTitle
+        content.text = source.title
         
         var bg = UIBackgroundConfiguration.listSidebarCell()
         bg.backgroundColorTransformer = nil
@@ -434,8 +450,8 @@ final class DefaultGroupDictCell: UICollectionViewListCell {
         // Add sync status + info button in edit mode (for loaded dictionaries)
         if isEditing && (phase == .described || phase == .ready) {
             // Per-dict cloud sync status button
-            if let syncStatus = stateProvider?.cloudSyncStatus(forDictId: dict.id) {
-                let syncButton = createSyncStatusButton(for: dict.id, status: syncStatus)
+            if let syncStatus = stateProvider?.syncState(ofSource: dictId) {
+                let syncButton = createSyncStatusButton(for: dictId, status: syncStatus)
                 let syncConfig = UICellAccessory.CustomViewConfiguration(
                     customView: syncButton,
                     placement: .trailing(displayed: .always)
@@ -443,7 +459,7 @@ final class DefaultGroupDictCell: UICollectionViewListCell {
                 cellAccessories.append(.customView(configuration: syncConfig))
             }
 
-            let infoButton = createInfoButton(for: dict.id)
+            let infoButton = createInfoButton(for: dictId)
             let infoConfig = UICellAccessory.CustomViewConfiguration(
                 customView: infoButton,
                 placement: .trailing(displayed: .always)
@@ -507,28 +523,34 @@ final class DefaultGroupDictCell: UICollectionViewListCell {
 /// - Light selection style (system default, not deep blue) - only in lookup mode
 /// - Loading state: spinner accessory, gray text
 /// - Error state: exclamationmark.triangle icon
-final class UserGroupDictCell: UICollectionViewListCell {
+final class UserGroupDictCell: UICollectionViewListCell, SidebarLibraryCell {
     
-    var dict: MDict?
+    var dictId: String?
+    /// As last read.
+    var source: SidebarSource?
     var groupId: String?
     weak var stateProvider: SidebarStateProvider?
+
+    var isInLibrary: Bool { dictId.flatMap { stateProvider?.source($0) } != nil }
     
     override func updateConfiguration(using state: UICellConfigurationState) {
         super.updateConfiguration(using: state)
-        guard let dict = dict else { return }
+        guard let dictId, var source else { return }
+        source = stateProvider?.source(dictId) ?? source
+        self.source = source
         
         let isLookupMode = stateProvider?.appMode == .lookup
         let isEditing = stateProvider?.isEditingMode ?? false
         
         let isParentActive = stateProvider?.activeGroupId == groupId
-        let phase = SourcePhase(dict.state)
+        let phase = source.phase
         
         // Only show selection highlight when NOT in edit mode
         let isSelected = isLookupMode && !isEditing && (state.isSelected || state.isHighlighted)
-        let isRelatedDictSelected = isLookupMode && !isEditing && (stateProvider?.activeDict?.id == dict.id)
+        let isRelatedDictSelected = isLookupMode && !isEditing && (stateProvider?.activeDict?.id == dictId)
 
         var content = UIListContentConfiguration.sidebarCell()
-        content.text = dict.preferredTitle
+        content.text = source.title
         
         var bg = UIBackgroundConfiguration.listSidebarCell()
         bg.backgroundColorTransformer = nil
@@ -632,7 +654,7 @@ final class SidebarHeaderCell: UICollectionViewListCell {
 
         // iCloud status icon in edit mode (only for "My Groups" header)
         let isEditing = stateProvider?.isEditingMode ?? false
-        if isEditing && showsSyncStatus, let status = stateProvider?.iCloudMyGroupsSectionStatus() {
+        if isEditing && showsSyncStatus, let status = stateProvider?.syncHealth(of: .collections) {
             let button = DefaultGroupCell.createSectionSyncButton(
                 status: status, target: self, action: #selector(syncStatusTapped)
             )

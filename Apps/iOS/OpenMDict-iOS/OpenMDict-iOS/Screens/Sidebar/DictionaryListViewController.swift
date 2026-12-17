@@ -12,7 +12,6 @@
 //  4. No reloadItems/reconfigureItems needed - cells update themselves
 //
 
-import CloudKit
 import Combine
 import OpenMDictKit
 import PadReaderCore
@@ -46,11 +45,19 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
 
     // MARK: - Data Providers
 
+    private let library = OpenMDictSidebarLibrary()
+
     /// Dictionary/group data source. Defaults to production singleton.
-    var dictionaryProvider: DictionaryDataProvider = DictionaryService.shared
+    var dictionaryProvider: any DictionaryDataProvider {
+        get { library.dictionaries }
+        set { library.dictionaries = newValue }
+    }
 
     /// Dictionary metadata source. Defaults to production singleton.
-    var metadataProvider: DictMetadataProvider = DictMetadataService.shared
+    var metadataProvider: any DictMetadataProvider {
+        get { library.metadata }
+        set { library.metadata = newValue }
+    }
 
     // MARK: - Compact Sidebar Mode
 
@@ -76,7 +83,9 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
 
     /// When true, relaxes guards that require `.loaded` state, hides iCloud status,
     /// and respects tutorial-specific collapse/expand state.
-    var isTutorialMode = false
+    var isTutorialMode = false {
+        didSet { library.hidesSync = isTutorialMode }
+    }
 
     /// When true, the "All Dictionaries" section is collapsed. Tutorial only.
     var tutorialDefaultGroupCollapsed = false
@@ -89,7 +98,7 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
     /// Expand the "All Dictionaries" section with animation. Tutorial only.
     func expandDefaultGroup(animated: Bool = true) {
         tutorialDefaultGroupCollapsed = false
-        guard let defaultGroup = dictionaryProvider.groups.first(where: { $0.isDefault }) else { return }
+        guard let defaultGroup = groups.first(where: { $0.isDefault }) else { return }
         let item = SidebarItem.group(id: defaultGroup.id, isDefault: true)
         var snapshot = dataSource.snapshot(for: .sources)
         snapshot.expand([item])
@@ -99,8 +108,7 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
     /// Handle info button tap from cell
     func didTapInfoButton(forDictId dictId: String) {
         // Guard: only allow info action for fully loaded dictionaries
-        guard let dict = dictionaryProvider.dict(id: dictId),
-              dict.state == .loaded else {
+        guard source(dictId)?.phase == .ready else {
             print("⚠️ Info action ignored: dictionary \(dictId.prefix(8))... not fully loaded")
             return
         }
@@ -119,67 +127,33 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
         onGroupInfoSelected?(groupId)
     }
 
-    // MARK: - iCloud Sync Status (SidebarStateProvider)
+    // MARK: - Library (SidebarStateProvider)
 
-    func cloudSyncStatus(forDictId dictId: String) -> SourceSyncState? {
-        guard !isTutorialMode else { return nil }
-        guard SyncModeService.shared.isCloudSyncEnabled else { return nil }
-        guard let metadata = metadataProvider.find(dictId: dictId) else { return nil }
-        // Downloading is an in-memory flag, not written to CoreData to avoid
-        // CloudKit export ping-pong. Synced in iCloud but not loaded on this
-        // device yet means queued for download, after a fresh install or a
-        // mirroring reset.
-        return .shown(
-            recorded: SourceSyncState(recorded: metadata.cloudSyncStatus),
-            isTransferring: metadataProvider.downloadingDictIds.contains(dictId),
-            isInLibrary: dictionaryProvider.dict(id: dictId) != nil
-        )
+    func collection(_ id: String) -> SourceCollection? {
+        groups.first { $0.id == id }
     }
 
-    func iCloudSectionStatus() -> SyncHealth? {
-        guard !isTutorialMode else { return nil }
-        guard SyncModeService.shared.isCloudSyncEnabled else { return nil }
-        guard let accountStatus = cachedAccountStatus else { return nil }
-
-        let downloading = metadataProvider.downloadingDictIds
-        return .ofAllSources(metadataProvider.loadAll().lazy.map {
-            SyncHealth(recorded: SourceSyncState(recorded: $0.cloudSyncStatus),
-                       isTransferring: downloading.contains($0.dictId))
-        }, account: SyncHealth(account: accountStatus))
+    func source(_ id: String) -> SidebarSource? {
+        library.source(id)
     }
 
-    /// The account does not count here: a group says how its own
-    /// dictionaries stand.
-    func iCloudGroupStatus(forGroupId groupId: String) -> SyncHealth? {
-        guard !isTutorialMode else { return nil }
-        guard SyncModeService.shared.isCloudSyncEnabled else { return nil }
-        guard let group = dictionaryProvider.group(id: groupId) else { return .healthy }
-
-        let downloading = metadataProvider.downloadingDictIds
-        return .ofCollection(group.items.lazy.compactMap { dict in
-            self.metadataProvider.find(dictId: dict.id).map {
-                SyncHealth(recorded: SourceSyncState(recorded: $0.cloudSyncStatus),
-                           isTransferring: downloading.contains(dict.id))
-            }
-        })
+    func syncState(ofSource id: String) -> SourceSyncState? {
+        library.syncState(ofSource: id)
     }
 
-    /// Without an account status the groups alone decide, unlike in
-    /// `iCloudSectionStatus`.
-    func iCloudMyGroupsSectionStatus() -> SyncHealth? {
-        guard !isTutorialMode else { return nil }
-        guard SyncModeService.shared.isCloudSyncEnabled else { return nil }
-
-        // The default group comes first.
-        return .ofUserCollections(dictionaryProvider.groups.dropFirst().lazy.compactMap {
-            self.iCloudGroupStatus(forGroupId: $0.id)
-        }, account: cachedAccountStatus.map(SyncHealth.init(account:)))
+    func syncHealth(ofCollection id: String) -> SyncHealth? {
+        library.syncHealth(ofCollection: id)
     }
+
+    func syncHealth(of section: LibrarySidebarSection) -> SyncHealth? {
+        library.syncHealth(of: section)
+    }
+
+    // MARK: - iCloud Sync Alerts (SidebarStateProvider)
 
     func didTapSyncStatus(forDictId dictId: String) {
-        guard let status = cloudSyncStatus(forDictId: dictId) else { return }
-        let dict = dictionaryProvider.dict(id: dictId)
-        let dictName = dict?.preferredTitle ?? dictId.prefix(16).description
+        guard let status = syncState(ofSource: dictId) else { return }
+        let dictName = source(dictId)?.title ?? dictId.prefix(16).description
         let metadata = metadataProvider.find(dictId: dictId)
 
         let title: String
@@ -205,7 +179,7 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
     }
 
     func didTapSectionSyncStatus() {
-        guard let status = iCloudSectionStatus() else { return }
+        guard let status = syncHealth(of: .sources) else { return }
         let title: String
         let message: String
         switch status {
@@ -225,13 +199,13 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
     }
 
     func didTapMyGroupsSyncStatus() {
-        guard let status = iCloudMyGroupsSectionStatus() else { return }
+        guard let status = syncHealth(of: .collections) else { return }
         let title: String
         let message: String
         switch status {
         case .healthy:
             title = L10n.SyncStatus.iCloudHealthyTitle
-            let userGroups = dictionaryProvider.groups.filter { !$0.isDefault }
+            let userGroups = groups.filter { !$0.isDefault }
             message = userGroups.isEmpty
                 ? L10n.SyncStatus.iCloudNoGroupsMessage
                 : L10n.SyncStatus.iCloudGroupsHealthyMessage
@@ -248,9 +222,8 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
     }
 
     func didTapGroupSyncStatus(forGroupId groupId: String) {
-        let group = dictionaryProvider.group(id: groupId)
-        let groupName = group?.name ?? groupId.prefix(16).description
-        let status = iCloudGroupStatus(forGroupId: groupId) ?? .healthy
+        let groupName = collection(groupId)?.name ?? groupId.prefix(16).description
+        let status = syncHealth(ofCollection: groupId) ?? .healthy
 
         let title: String
         let message: String
@@ -281,28 +254,12 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
 
     // MARK: - Data
     
-    private var groups: [MDicts] { dictionaryProvider.groups }
+    private var groups: [SourceCollection] { library.collections }
     private var dataSource: UICollectionViewDiffableDataSource<Section, SidebarItem>!
     
     // MARK: - Subscriptions
     
-    private var listChangeCancellable: AnyCancellable?
-    private var groupsChangeCancellable: AnyCancellable?
-    /// Subscriptions to individual MDict.$state (re-created when list changes)
-    private var dictStateCancellables = Set<AnyCancellable>()
-    /// Subscriptions to each MDicts.$items (re-created when groups change)
-    private var groupItemsCancellables = Set<AnyCancellable>()
-    /// Subscription to dictionary display name changes (remote renames)
-    private var displayNameCancellable: AnyCancellable?
-    /// Subscription to DictMetadataService revision (cloudSyncStatus changes)
-    private var metadataRevisionCancellable: AnyCancellable?
-
-    /// Cached CKAccountStatus for iCloud health indicator on section headers.
-    /// Defaults to `.available` (optimistic) so the first cell render already
-    /// shows an iCloud icon; `refreshCKAccountStatus()` corrects it async.
-    private var cachedAccountStatus: CKAccountStatus? = {
-        SyncModeService.shared.isCloudSyncEnabled ? .available : nil
-    }()
+    private var libraryCancellable: AnyCancellable?
 
     private typealias Section = LibrarySidebarSection
 
@@ -411,63 +368,35 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
     // MARK: - State Subscriptions
 
     private func setupSubscriptions() {
-        // 1. Subscribe to dictionary list changes (import/delete)
-        listChangeCancellable = dictionaryProvider.allDictionariesPublisher
-            .dropFirst()  // Skip initial value
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.handleDictionaryListChanged()
+        libraryCancellable = library.changes
+            .sink { [weak self] change in
+                self?.libraryDidChange(change)
             }
 
-        // 2. Subscribe to group changes (groups added/removed/reordered/renamed via iCloud)
-        //    reloadGroupsFromCoreData() replaces the groups array with new MDicts
-        //    instances.  applySubscriptionSnapshot() handles structural changes
-        //    (add/remove), but when only a name changed the snapshot signature is
-        //    identical → refreshGroupAndDictCells() re-binds the live references.
-        groupsChangeCancellable = dictionaryProvider.groupsPublisher
-            .dropFirst()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.subscribeToAllGroupItems()
-                self?.applySubscriptionSnapshot()
-                self?.refreshGroupAndDictCells()
-            }
-
-        // 3. Subscribe to each dictionary's load state
-        subscribeToAllDictionaryStates()
-        
-        // 4. Subscribe to each group's items (dictionaries added/removed within a group)
-        subscribeToAllGroupItems()
-
-        // 5. Subscribe to display name changes (group renames, remote dict renames)
-        displayNameCancellable = dictionaryProvider.displayNameRevisionPublisher
-            .dropFirst()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.refreshGroupAndDictCells()
-            }
-
-        // 6. Subscribe to metadata revision (cloudSyncStatus changes after upload/download)
-        metadataRevisionCancellable = metadataProvider.revisionPublisher
-            .dropFirst()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.invalidateVisibleCellConfigurations()
-            }
-
-        // 7. Refresh CKAccountStatus — always register the observer so
-        //    it fires even when cloud sync is enabled *after* initial setup
-        //    (e.g. user picks iCloud during the setup flow, CoreData reloads
-        //    with CloudKit=true, but this VC was created when it was false).
-        refreshCKAccountStatus()
         NotificationCenter.default.addObserver(
             self, selector: #selector(handleDidBecomeActive),
             name: UIScene.didActivateNotification, object: nil
         )
     }
 
+    private func libraryDidChange(_ change: LibrarySidebarChange) {
+        if change.contains(.outline) {
+            applySubscriptionSnapshot()
+        }
+        if change.contains(.names) {
+            // When only a name changed the snapshot signature is identical,
+            // so the rows are redrawn explicitly.
+            refreshGroupAndDictCells()
+        }
+        if change.contains(.status) {
+            invalidateVisibleCellConfigurations()
+        }
+    }
+
     @objc private func handleDidBecomeActive() {
-        refreshCKAccountStatus()
+        // Always asked, so that the icons appear when cloud sync is enabled
+        // after this view controller was created (setup flow).
+        library.refreshAccountStatus()
         // M14 POC: the AI Coach sidebar row is gated by a Settings.bundle
         // toggle the user flips outside the app. When they come back,
         // rebuild the snapshot so the row appears/disappears immediately
@@ -478,71 +407,6 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
         applySubscriptionSnapshot()
     }
 
-    /// Async-check CKAccountStatus and cache the result.
-    /// Safe to call even when cloud sync is disabled — bails out early.
-    private func refreshCKAccountStatus() {
-        guard SyncModeService.shared.isCloudSyncEnabled else {
-            // Cloud sync was turned off (or never on).  Nil out cached status
-            // so iCloud icons disappear.
-            if cachedAccountStatus != nil {
-                cachedAccountStatus = nil
-                invalidateVisibleCellConfigurations()
-            }
-            return
-        }
-        Task {
-            let container = CKContainer(identifier: AppIdentifiers.cloudKitContainerID)
-            let status = try? await container.accountStatus()
-            self.cachedAccountStatus = status ?? .couldNotDetermine
-            self.invalidateVisibleCellConfigurations()
-        }
-    }
-
-    /// Handle dictionary list changes (import/delete)
-    private func handleDictionaryListChanged() {
-        // Re-subscribe to new list of dictionaries
-        subscribeToAllDictionaryStates()
-        // Refresh CK account status — covers the case where cloud sync was
-        // enabled mid-session (setup flow: CoreData reloads with CloudKit=true)
-        refreshCKAccountStatus()
-        // Schedule coalesced snapshot (may overlap with $groups / $items fires)
-        applySubscriptionSnapshot()
-    }
-
-    /// Subscribe to all dictionaries' load state changes to update cell UI
-    private func subscribeToAllDictionaryStates() {
-        // Clear old subscriptions
-        dictStateCancellables.removeAll()
-
-        // Subscribe to each dictionary's $state
-    
-        for dict in dictionaryProvider.allDictionaries {
-            dict.$state
-                .dropFirst()
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in
-                    self?.invalidateVisibleCellConfigurations()
-                }
-                .store(in: &dictStateCancellables)
-        }
-    }
-    
-    /// Subscribe to each group's $items changes (dictionaries added/removed within a group)
-    /// Re-created when the groups array itself changes
-    private func subscribeToAllGroupItems() {
-        groupItemsCancellables.removeAll()
-
-        for group in dictionaryProvider.groups {
-            group.$items
-                .dropFirst()
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in
-                    self?.applySubscriptionSnapshot()
-                }
-                .store(in: &groupItemsCancellables)
-        }
-    }
-    
     // MARK: - Data Source Configuration
     
     func setActiveGroup(_ group: MDicts) {
@@ -565,7 +429,7 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
 
         // Find the group containing this dictionary and select the cell
         for group in groups {
-            if group.items.contains(where: { $0.id == dict.id }) {
+            if group.sourceIDs.contains(dict.id) {
                 if let indexPath = dataSource.indexPath(for: .dictionary(id: dict.id, groupId: group.id)) {
                     collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
                     invalidateVisibleCellConfigurations()
@@ -580,7 +444,7 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
         // Default Group Cell (All Dictionaries)
         let defaultGroupReg = UICollectionView.CellRegistration<DefaultGroupCell, String> {
             [weak self] cell, indexPath, groupId in
-            guard let group = self?.groups.first(where: { $0.id == groupId }) else { return }
+            guard let group = self?.collection(groupId) else { return }
             cell.group = group
             cell.stateProvider = self
         }
@@ -588,7 +452,7 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
         // User Group Cell
         let userGroupReg = UICollectionView.CellRegistration<UserGroupCell, String> {
             [weak self] cell, indexPath, groupId in
-            guard let group = self?.groups.first(where: { $0.id == groupId }) else { return }
+            guard let group = self?.collection(groupId) else { return }
             cell.group = group
             cell.stateProvider = self
         }
@@ -597,8 +461,9 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
         let defaultDictReg = UICollectionView.CellRegistration<DefaultGroupDictCell, (String, String)> {
             [weak self] cell, indexPath, tuple in
             let (dictId, groupId) = tuple
-            guard let dict = self?.dictionaryProvider.dict(id: dictId) else { return }
-            cell.dict = dict
+            guard let source = self?.source(dictId) else { return }
+            cell.dictId = dictId
+            cell.source = source
             cell.groupId = groupId
             cell.stateProvider = self
         }
@@ -607,8 +472,9 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
         let userDictReg = UICollectionView.CellRegistration<UserGroupDictCell, (String, String)> {
             [weak self] cell, indexPath, tuple in
             let (dictId, groupId) = tuple
-            guard let dict = self?.dictionaryProvider.dict(id: dictId) else { return }
-            cell.dict = dict
+            guard let source = self?.source(dictId) else { return }
+            cell.dictId = dictId
+            cell.source = source
             cell.groupId = groupId
             cell.stateProvider = self
         }
@@ -655,7 +521,7 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
                     )
                 
             case .dictionary(let dictId, let groupId):
-                let group = self.dictionaryProvider.group(id: groupId)
+                let group = self.collection(groupId)
                 let isDefault = group?.isDefault ?? false
                 return isDefault
                     ? collectionView.dequeueConfiguredReusableCell(
@@ -702,13 +568,13 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
         let destinations = OpenMDictDestination.forSidebar
 
         var defaultItems: [SidebarItem] = [.group(id: defaultGroup.id, isDefault: true)]
-        defaultItems += defaultGroup.items.map { .dictionary(id: $0.id, groupId: defaultGroup.id) }
-        if isEditing || defaultGroup.items.isEmpty { defaultItems += inlineItems(destinations, in: .sources) }
+        defaultItems += defaultGroup.sourceIDs.map { .dictionary(id: $0, groupId: defaultGroup.id) }
+        if isEditing || defaultGroup.sourceIDs.isEmpty { defaultItems += inlineItems(destinations, in: .sources) }
 
         var userItems: [SidebarItem] = [.header(L10n.Sidebar.myGroups, isBold: false)]
         for group in userGroups {
             userItems.append(.group(id: group.id, isDefault: false))
-            userItems += group.items.map { .dictionary(id: $0.id, groupId: group.id) }
+            userItems += group.sourceIDs.map { .dictionary(id: $0, groupId: group.id) }
         }
         if isEditing || userGroups.isEmpty { userItems += inlineItems(destinations, in: .collections) }
 
@@ -739,10 +605,10 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
         defaultSnapshot.append([defaultGroupItem])
         
         // Dictionary children
-        var defaultChildren = defaultGroup.items.map { SidebarItem.dictionary(id: $0.id, groupId: defaultGroup.id) }
+        var defaultChildren = defaultGroup.sourceIDs.map { SidebarItem.dictionary(id: $0, groupId: defaultGroup.id) }
         
         // Add "Import Dictionary" at the end (visible in Edit mode or when no dicts exist)
-        if isEditing || defaultGroup.items.isEmpty {
+        if isEditing || defaultGroup.sourceIDs.isEmpty {
             defaultChildren += inlineItems(destinations, in: .sources)
         }
         
@@ -759,7 +625,7 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
         for group in userGroups {
             let groupItem = SidebarItem.group(id: group.id, isDefault: false)
             userSnapshot.append([groupItem], to: userHeader)
-            let children = group.items.map { SidebarItem.dictionary(id: $0.id, groupId: group.id) }
+            let children = group.sourceIDs.map { SidebarItem.dictionary(id: $0, groupId: group.id) }
             userSnapshot.append(children, to: groupItem)
             userSnapshot.expand([groupItem])
         }
@@ -805,35 +671,17 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
         }
     }
 
-    /// Refresh group and dictionary cells by re-binding their data references.
+    /// Redraw the group and dictionary cells at once.
     ///
     /// `setNeedsUpdateConfiguration()` alone is not reliable for outline-
     /// disclosure parent cells (UIKit may skip `updateConfiguration` when
-    /// the cell configuration state hasn't changed).  Work around this by
-    /// re-assigning the live `MDicts`/`MDict` reference on each visible cell,
-    /// then calling `updateConfiguration(using:)` directly.
+    /// the cell configuration state hasn't changed), so this calls
+    /// `updateConfiguration(using:)` directly. Cells read their group or
+    /// dictionary there.
     private func refreshGroupAndDictCells() {
         for cell in collectionView.visibleCells {
-            if let groupCell = cell as? UserGroupCell,
-               let group = groupCell.group,
-               let fresh = dictionaryProvider.group(id: group.id) {
-                groupCell.group = fresh
-                groupCell.updateConfiguration(using: groupCell.configurationState)
-            } else if let groupCell = cell as? DefaultGroupCell,
-                      let group = groupCell.group,
-                      let fresh = dictionaryProvider.group(id: group.id) {
-                groupCell.group = fresh
-                groupCell.updateConfiguration(using: groupCell.configurationState)
-            } else if let dictCell = cell as? DefaultGroupDictCell,
-                      let dict = dictCell.dict,
-                      let fresh = dictionaryProvider.dict(id: dict.id) {
-                dictCell.dict = fresh
-                dictCell.updateConfiguration(using: dictCell.configurationState)
-            } else if let dictCell = cell as? UserGroupDictCell,
-                      let dict = dictCell.dict,
-                      let fresh = dictionaryProvider.dict(id: dict.id) {
-                dictCell.dict = fresh
-                dictCell.updateConfiguration(using: dictCell.configurationState)
+            if let cell = cell as? SidebarLibraryCell, cell.isInLibrary {
+                cell.updateConfiguration(using: cell.configurationState)
             } else {
                 cell.setNeedsUpdateConfiguration()
             }
@@ -968,7 +816,7 @@ extension DictionaryListViewController: UICollectionViewDelegate {
             // Note: unloaded dicts are already blocked by shouldSelectItemAt
             
             // Update state - track if selection was via mirror
-            let group = dictionaryProvider.group(id: groupId)
+            let group = collection(groupId)
             let isMirror = !(group?.isDefault ?? true)
             activeGroupId = nil
             activeDict = (dict.id, isMirror)
@@ -1089,8 +937,7 @@ extension DictionaryListViewController: UICollectionViewDelegate {
             
         case .dictionary(let dictId, let groupId):
             // Context menu on dictionaries in default group: Edit Info
-            let group = dictionaryProvider.group(id: groupId)
-            guard group?.isDefault == true else { return nil }
+            guard collection(groupId)?.isDefault == true else { return nil }
             
             return UIContextMenuConfiguration(actionProvider: { [weak self] _ in
                 let editAction = UIAction(
@@ -1124,15 +971,14 @@ extension DictionaryListViewController: UICollectionViewDelegate {
         
         userGroupIds.swapAt(index, targetIndex)
         
-        dictionaryProvider.reorderUserGroups(newOrder: userGroupIds)
+        library.reorderCollections(userGroupIds)
         applySnapshot(animated: true)
     }
     
     // MARK: - Group Deletion
     
     private func confirmDeleteGroup(id: String) {
-        let group = dictionaryProvider.group(id: id)
-        let groupName = group?.name ?? "this group"
+        let groupName = collection(id)?.name ?? "this group"
         
         let alert = UIAlertController(
             title: L10n.Sidebar.deleteGroup,
@@ -1147,7 +993,7 @@ extension DictionaryListViewController: UICollectionViewDelegate {
     }
     
     private func performDeleteGroup(id: String) {
-        dictionaryProvider.deleteGroup(id: id)
+        library.deleteCollection(id)
         applySnapshot(animated: true)
     }
 }
