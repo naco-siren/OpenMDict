@@ -271,3 +271,38 @@ extension SyncHealth {
         }
     }
 }
+
+extension LibrarySidebarStrings {
+    static var openMDict: LibrarySidebarStrings {
+        LibrarySidebarStrings(
+            title: "OpenMDict",
+            backButton: L10n.Sidebar.dictionaries,
+            collectionsHeader: L10n.Sidebar.myGroups,
+            destinationsHeader: L10n.Sidebar.management,
+            editInfo: L10n.Sidebar.editInfo,
+            viewInfo: L10n.Sidebar.viewInfo,
+            moveUp: L10n.Sidebar.moveUp,
+            moveDown: L10n.Sidebar.moveDown,
+            deleteCollection: L10n.Sidebar.deleteGroup,
+            deleteCollectionMessage: { L10n.GroupInfo.deleteGroupMessage(name: $0 ?? "this group") },
+            cancel: L10n.cancel,
+            delete: L10n.delete
+        )
+    }
+}
+
+extension LibrarySidebarSymbols {
+    /// Dictionaries are books: filled ones in All Dictionaries, outlined
+    /// ones in the groups that list them once more.
+    static var openMDict: LibrarySidebarSymbols {
+        LibrarySidebarSymbols(
+            defaultCollection: "books.vertical.fill",
+            collection: "folder",
+            selectedCollection: "folder.fill",
+            source: "book.closed.fill",
+            openSource: "book.fill",
+            member: "book.closed",
+            openMember: "book"
+        )
+    }
+}

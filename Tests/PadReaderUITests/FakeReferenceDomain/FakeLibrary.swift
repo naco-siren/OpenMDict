@@ -17,4 +17,16 @@ extension FakeReferenceDomain {
         id: "carpenter", title: "Build a shelf", symbol: "hammer", staysSelected: true, inlineSection: .collections)
 
     static let destinations = [flags, hours, delivery, carpenter]
+
+    /// The archive's sidebar wording. Every string differs from the English
+    /// defaults, so a test sees which ones the sidebar used.
+    static let sidebarStrings = LibrarySidebarStrings(
+        title: "Archive", backButton: "Shelves", collectionsHeader: "Own shelves", destinationsHeader: "Reading room",
+        editInfo: "Relabel", viewInfo: "Read label", moveUp: "Shelve higher", moveDown: "Shelve lower",
+        deleteCollection: "Dismantle shelf", deleteCollectionMessage: { "\($0 ?? "a lost shelf") comes down" },
+        cancel: "Leave it", delete: "Dismantle")
+
+    static let sidebarSymbols = LibrarySidebarSymbols(
+        defaultCollection: "building.columns", collection: "tray", selectedCollection: "tray.fill",
+        source: "archivebox", openSource: "archivebox.fill", member: "doc", openMember: "doc.fill")
 }

@@ -2,14 +2,13 @@
 //  DictionaryListViewController.swift
 //  OpenMDict-iOS
 //
-//  Sidebar with outline groups using custom cell subclasses.
-//  Uses updateConfiguration(using:) pattern from WWDC 2020 "Modern cell configuration".
+//  The library as an outline: All Dictionaries, the groups the user made
+//  with their dictionaries, and the management actions. One row is selected,
+//  which says what the columns beside the sidebar show.
 //
-//  Key patterns:
-//  1. Custom UICollectionViewListCell subclasses override updateConfiguration(using:)
-//  2. Cells query state via SidebarStateProvider protocol (weak reference to VC)
-//  3. State changes trigger setNeedsUpdateConfiguration() on visible cells
-//  4. No reloadItems/reconfigureItems needed - cells update themselves
+//  While it is edited, rows offer their details and the state of their
+//  iCloud sync, and the actions that add to the library show next to what
+//  they add to.
 //
 
 import Combine
@@ -18,30 +17,31 @@ import PadReaderCore
 import PadReaderUI
 import UIKit
 
-class DictionaryListViewController: UIViewController, SidebarStateProvider {
-    
+class DictionaryListViewController: UIViewController {
+
     // MARK: - Callbacks
-    
+
     var onGroupSelected: ((MDicts) -> Void)?
     var onDictionarySelected: ((MDict) -> Void)?
     var onImportDictionarySelected: (() -> Void)?
-    var onDictionaryInfoSelected: ((String) -> Void)?  // dictId
-    var onGroupInfoSelected: ((String) -> Void)?       // groupId
+    /// Receives the dictionary's id.
+    var onDictionaryInfoSelected: ((String) -> Void)?
+    /// Receives the group's id.
+    var onGroupInfoSelected: ((String) -> Void)?
     var onAddGroupSelected: (() -> Void)?
     var onBookmarksSelected: (() -> Void)?
     var onLookupHistorySelected: (() -> Void)?
     var onManagePresetsSelected: (() -> Void)?
     var onNewUserGuideSelected: (() -> Void)?
     var onChangeAppIconSelected: (() -> Void)?
-    /// M15: "Article Search Indexing" tapped (row only shown on iOS 26+).
+    /// "Article Search Indexing" tapped (row only shown on iOS 26+).
     var onArticleIndexSelected: (() -> Void)?
     var onTroubleshootSelected: (() -> Void)?
     var onAICoachSelected: (() -> Void)?
-    /// DEBUG-only: M15 Phase 3.0.5 article-embedding POC entry. Wired by
-    /// MainSplitViewController only under `#if DEBUG`; in release builds
-    /// the management section never includes the `.articleEmbedPOC` row,
-    /// so this callback is unreachable.
+    /// The article-embedding throughput test, offered in DEBUG builds only.
     var onArticleEmbedPOCSelected: (() -> Void)?
+    /// Called when editing begins or ends, before the rows change.
+    var onEditingChanged: ((Bool) -> Void)?
 
     // MARK: - Data Providers
 
@@ -59,30 +59,14 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
         set { library.metadata = newValue }
     }
 
-    // MARK: - Compact Sidebar Mode
+    // MARK: - State
 
-    /// When `true`, the sidebar is configured for compact tab bar mode:
-    /// - Collection view top is pinned to safe area (fixes nav bar overlap in child VC context)
-    /// - Management section is hidden (covered by the Management tab)
-    /// Must be set **before** the view loads.
-    var isCompactSidebarMode = false
-
-    // MARK: - SidebarStateProvider
-
-    /// Whether the sidebar is in edit mode
-    var isEditingMode: Bool { isEditing }
-
-    /// Current app mode (updated by MainSplitViewController)
+    /// Current app mode (updated by MainSplitViewController). What is
+    /// selected here shows in the other columns in lookup mode only.
     var appMode: AppMode = .lookup
-    
-    /// Currently active group (when a group is selected)
-    private(set) var activeGroupId: String? = nil
-    
-    /// Currently active dictionary and whether it was selected via a mirror
-    private(set) var activeDict: (id: String, mirrored: Bool)? = nil
 
-    /// When true, relaxes guards that require `.loaded` state, hides iCloud status,
-    /// and respects tutorial-specific collapse/expand state.
+    /// When true, hides iCloud status and respects the tutorial-specific
+    /// collapse/expand state.
     var isTutorialMode = false {
         didSet { library.hidesSync = isTutorialMode }
     }
@@ -95,230 +79,88 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
     /// Groups tutorial: false (show "Favorites" group).
     var tutorialMyGroupsCollapsed = true
 
-    /// Expand the "All Dictionaries" section with animation. Tutorial only.
-    func expandDefaultGroup(animated: Bool = true) {
-        tutorialDefaultGroupCollapsed = false
-        guard let defaultGroup = groups.first(where: { $0.isDefault }) else { return }
-        let item = LibrarySidebarItem.collection(defaultGroup.id, in: .sources)
-        var snapshot = dataSource.snapshot(for: .sources)
-        snapshot.expand([item])
-        dataSource.apply(snapshot, to: .sources, animatingDifferences: animated)
+    // MARK: - What the sidebar lists
+
+    /// Each id once.
+    var destinations: [SidebarDestination] { OpenMDictDestination.forSidebar }
+
+    var collapsedSections: Set<LibrarySidebarSection> {
+        guard isTutorialMode else { return [] }
+        var collapsed: Set<LibrarySidebarSection> = []
+        if tutorialDefaultGroupCollapsed { collapsed.insert(.sources) }
+        if tutorialMyGroupsCollapsed { collapsed.insert(.collections) }
+        return collapsed
     }
 
-    /// Handle info button tap from cell
-    func didTapInfoButton(forDictId dictId: String) {
-        // Guard: only allow info action for fully loaded dictionaries
-        guard source(dictId)?.phase == .ready else {
-            print("⚠️ Info action ignored: dictionary \(dictId.prefix(8))... not fully loaded")
-            return
+    /// The user can have signed in to or out of iCloud meanwhile, and cloud
+    /// sync can have been enabled after this view controller was created
+    /// (setup flow).
+    func sceneDidActivate() {
+        library.refreshAccountStatus()
+        debugLog("🪄 sidebar didBecomeActive → \(AICoach.diagnosticSummary)")
+    }
+
+    /// Says on the console why a tap on a dictionary does nothing.
+    func unavailableSourceTapped(_ id: String, details: Bool) {
+        if details {
+            print("⚠️ Info action ignored: dictionary \(id.prefix(8))... not fully loaded")
+        } else if let dict = dictionaryProvider.dict(id: id) {
+            let message = dict.state == .loading ? L10n.loading : L10n.Sidebar.dictionaryNotLoaded
+            print("⚠️ \(message): \(dict.metadata?.title ?? dict.id)")
         }
-        
-        // Exit edit mode first
-        setEditing(false, animated: true)
-        // Then notify to show dictionary info
-        onDictionaryInfoSelected?(dictId)
-    }
-    
-    /// Handle info button tap from group cell
-    func didTapInfoButton(forGroupId groupId: String) {
-        // Exit edit mode first
-        setEditing(false, animated: true)
-        // Then notify to show group info
-        onGroupInfoSelected?(groupId)
     }
 
-    // MARK: - Library (SidebarStateProvider)
+    // MARK: - Contents
 
-    func collection(_ id: String) -> SourceCollection? {
-        groups.first { $0.id == id }
-    }
+    var dataSource: any LibrarySidebarDataSource { library }
+    let strings = LibrarySidebarStrings.openMDict
+    let symbols = LibrarySidebarSymbols.openMDict
 
-    func source(_ id: String) -> SidebarSource? {
-        library.source(id)
-    }
+    /// Whether the sidebar belongs to a compact layout that slides it over
+    /// its tabs and lists the destinations in one of them: the section of
+    /// destinations is left out, and the list starts below the navigation
+    /// bar. Set before the view loads.
+    var isCompactSidebarMode = false
 
-    func syncState(ofSource id: String) -> SourceSyncState? {
-        library.syncState(ofSource: id)
-    }
+    /// Whether the columns beside the sidebar show what is selected in it,
+    /// so that the selected collection or source is highlighted. After a
+    /// change call `setNeedsUpdateAllCells()`.
+    var isBrowsing: Bool { appMode == .lookup }
 
-    func syncHealth(ofCollection id: String) -> SyncHealth? {
-        library.syncHealth(ofCollection: id)
-    }
+    /// The selected collection.
+    private(set) var activeCollectionID: String?
+    /// The selected source. Its rows in other collections are highlighted,
+    /// too.
+    private(set) var activeSourceID: String?
 
-    func syncHealth(of section: LibrarySidebarSection) -> SyncHealth? {
-        library.syncHealth(of: section)
-    }
+    /// The outline the rows were last listed from.
+    private var outline: LibrarySidebarOutline?
+    /// The destinations as last read, by id.
+    private(set) var shownDestinations: [String: SidebarDestination] = [:]
 
-    // MARK: - iCloud Sync Alerts (SidebarStateProvider)
+    private var changesSubscription: AnyCancellable?
+    private(set) var rows: UICollectionViewDiffableDataSource<LibrarySidebarSection, LibrarySidebarItem>!
 
-    func didTapSyncStatus(forDictId dictId: String) {
-        guard let status = syncState(ofSource: dictId) else { return }
-        let dictName = source(dictId)?.title ?? dictId.prefix(16).description
-        let metadata = metadataProvider.find(dictId: dictId)
-
-        let title: String
-        let message: String
-        switch status {
-        case .synced:
-            title = L10n.SyncStatus.syncedTitle
-            message = L10n.SyncStatus.syncedDictMessage(name: dictName)
-        case .pending:
-            title = L10n.SyncStatus.syncingTitle
-            message = L10n.SyncStatus.syncingMessage(name: dictName)
-        case .tooLarge:
-            title = L10n.SyncStatus.cannotSyncTitle
-            let sizeString = Self.formattedSize(kb: metadata?.totalSizeKB ?? 0)
-            message = L10n.SyncStatus.cannotSyncTooLargeMessage(name: dictName, size: sizeString)
-        case .failed:
-            title = L10n.SyncStatus.syncErrorTitle
-            message = L10n.SyncStatus.syncErrorMessage(name: dictName)
-        }
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: L10n.ok, style: .default))
-        present(alert, animated: true)
-    }
-
-    func didTapSectionSyncStatus() {
-        guard let status = syncHealth(of: .sources) else { return }
-        let title: String
-        let message: String
-        switch status {
-        case .healthy:
-            title = L10n.SyncStatus.iCloudHealthyTitle
-            message = L10n.SyncStatus.iCloudHealthyMessage
-        case .syncing:
-            title = L10n.SyncStatus.iCloudSyncingTitle
-            message = L10n.SyncStatus.iCloudSyncingMessage
-        case .interrupted, .failed:
-            title = L10n.SyncStatus.iCloudIssueTitle
-            message = L10n.SyncStatus.iCloudIssueMessage
-        }
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: L10n.ok, style: .default))
-        present(alert, animated: true)
-    }
-
-    func didTapMyGroupsSyncStatus() {
-        guard let status = syncHealth(of: .collections) else { return }
-        let title: String
-        let message: String
-        switch status {
-        case .healthy:
-            title = L10n.SyncStatus.iCloudHealthyTitle
-            let userGroups = groups.filter { !$0.isDefault }
-            message = userGroups.isEmpty
-                ? L10n.SyncStatus.iCloudNoGroupsMessage
-                : L10n.SyncStatus.iCloudGroupsHealthyMessage
-        case .syncing:
-            title = L10n.SyncStatus.iCloudSyncingTitle
-            message = L10n.SyncStatus.iCloudSyncingMessage
-        case .interrupted, .failed:
-            title = L10n.SyncStatus.iCloudIssueTitle
-            message = L10n.SyncStatus.iCloudIssueMessage
-        }
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: L10n.ok, style: .default))
-        present(alert, animated: true)
-    }
-
-    func didTapGroupSyncStatus(forGroupId groupId: String) {
-        let groupName = collection(groupId)?.name ?? groupId.prefix(16).description
-        let status = syncHealth(ofCollection: groupId) ?? .healthy
-
-        let title: String
-        let message: String
-        switch status {
-        case .healthy:
-            title = L10n.SyncStatus.syncedTitle
-            message = L10n.SyncStatus.syncedGroupMessage(name: groupName)
-        case .syncing:
-            title = L10n.SyncStatus.iCloudSyncingTitle
-            message = L10n.SyncStatus.iCloudSyncingMessage
-        case .interrupted, .failed:
-            title = L10n.SyncStatus.iCloudIssueTitle
-            message = L10n.SyncStatus.iCloudIssueMessage
-        }
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: L10n.ok, style: .default))
-        present(alert, animated: true)
-    }
-
-    /// Format KB size into a human-readable string (e.g. "323.76 MB")
-    private static func formattedSize(kb: Int64) -> String {
-        let bytes = Double(kb) * 1024
-        let formatter = ByteCountFormatter()
-        formatter.allowedUnits = [.useKB, .useMB, .useGB]
-        formatter.countStyle = .file
-        return formatter.string(fromByteCount: Int64(bytes))
-    }
-
-    // MARK: - Data
-    
-    private var groups: [SourceCollection] { library.collections }
-    private var dataSource: UICollectionViewDiffableDataSource<Section, LibrarySidebarItem>!
-    
-    // MARK: - Subscriptions
-    
-    private var libraryCancellable: AnyCancellable?
-
-    private typealias Section = LibrarySidebarSection
-
-    /// The management section's rows as last shown, by id.
-    private var shownDestinations: [String: SidebarDestination] = [:]
-
-    // MARK: - UI
-    
-    private lazy var collectionView: UICollectionView = {
-        var config = UICollectionLayoutListConfiguration(appearance: .sidebar)
-        config.headerMode = .none
-        
-        // Trailing swipe: delete user groups
-        config.trailingSwipeActionsConfigurationProvider = { [weak self] indexPath in
-            guard let self,
-                  let item = self.dataSource?.itemIdentifier(for: indexPath),
-                  item.kind == .collection, item.section == .collections else {
-                return nil
-            }
-            let id = item.id
-            
-            let deleteAction = UIContextualAction(style: .destructive, title: L10n.delete) { [weak self] _, _, completion in
-                self?.confirmDeleteGroup(id: id)
-                completion(true)
-            }
-            deleteAction.image = UIImage(systemName: "trash")
-            return UISwipeActionsConfiguration(actions: [deleteAction])
-        }
-        
-        let layout = UICollectionViewCompositionalLayout.list(using: config)
-        
-        let cv = UICollectionView(frame: .zero, collectionViewLayout: layout)
-        cv.translatesAutoresizingMaskIntoConstraints = false
-        cv.delegate = self
-        return cv
-    }()
-    
     // MARK: - Lifecycle
-    
+
+    /// Lists the library, follows its changes, and selects the collection
+    /// set before the view was loaded.
     override func viewDidLoad() {
         super.viewDidLoad()
-        
+
         navigationItem.backButtonDisplayMode = .minimal
-        navigationItem.backButtonTitle = L10n.Sidebar.dictionaries
-        
-        title = "OpenMDict"
+        navigationItem.backButtonTitle = strings.backButton
+
+        title = strings.title
         navigationController?.navigationBar.prefersLargeTitles = true
         navigationItem.largeTitleDisplayMode = .always
-        
-        // Edit button (system editButtonItem handles Edit/Done toggle)
+
         navigationItem.rightBarButtonItem = editButtonItem
-        
-        // In compact sidebar mode the nav controller is a manually-added child VC
-        // of the tab bar controller (via addChild), NOT one of its managed tabs.
-        // UITabBarController only propagates safe area to its own viewControllers,
-        // so the nav bar height never reaches this VC's safeAreaInsets.
-        // Setting edgesForExtendedLayout = [] tells the UINavigationController to
-        // place this VC's view BELOW the nav bar instead of behind it — this changes
-        // the view frame directly and doesn't rely on safe area propagation.
+
+        // A tab bar controller gives its safe area to its own tabs only. A
+        // sidebar whose navigation controller it merely shows therefore
+        // never learns the height of the navigation bar. Without extended
+        // edges the navigation controller places the view below the bar.
         if isCompactSidebarMode {
             edgesForExtendedLayout = []
         }
@@ -331,270 +173,188 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
             collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
-        
-        configureDataSource()
-        applySnapshot(animated: false)
-        setupSubscriptions()
-        
-        // Apply any pending selection (set before view was loaded)
-        applyPendingSelection()
-    }
-    
-    /// Apply pending selection after snapshot is ready
-    private func applyPendingSelection() {
-        if let groupId = activeGroupId {
-            // Find the group to determine if it's default
-            let isDefault = groups.first(where: { $0.id == groupId })?.isDefault ?? false
-            if let indexPath = dataSource.indexPath(for: .collection(groupId, in: isDefault ? .sources : .collections)) {
-                collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
-                invalidateVisibleCellConfigurations()
-            }
-        } else if let dictInfo = activeDict {
-            // TODO: Handle pending dictionary selection if needed
-            _ = dictInfo
+
+        configureRows()
+        listRows(animated: false)
+
+        changesSubscription = dataSource.changes.sink { [weak self] change in
+            self?.libraryDidChange(change)
+        }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleSceneActivation),
+            name: UIScene.didActivateNotification,
+            object: nil
+        )
+
+        if let activeCollectionID {
+            showSelection(ofCollection: activeCollectionID)
         }
     }
-    
-    /// Called when editing mode changes (tutorial uses this to detect Edit button tap).
-    var onEditingChanged: ((Bool) -> Void)?
 
     override func setEditing(_ editing: Bool, animated: Bool) {
         super.setEditing(editing, animated: animated)
         onEditingChanged?(editing)
-        applySnapshot(animated: animated)
-        invalidateVisibleCellConfigurations()
+        listRows(animated: animated)
+        setNeedsUpdateAllCells()
     }
-    
-    // MARK: - State Subscriptions
 
-    private func setupSubscriptions() {
-        libraryCancellable = library.changes
-            .sink { [weak self] change in
-                self?.libraryDidChange(change)
-            }
-
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(handleDidBecomeActive),
-            name: UIScene.didActivateNotification, object: nil
-        )
-    }
+    // MARK: - Changes
 
     private func libraryDidChange(_ change: LibrarySidebarChange) {
         if change.contains(.outline) {
-            applySubscriptionSnapshot()
+            refreshOutline()
         }
         if change.contains(.names) {
-            // When only a name changed the outline is identical, so the
-            // rows are redrawn explicitly.
-            refreshGroupAndDictCells()
+            updateLibraryCells()
         }
         if change.contains(.status) {
-            invalidateVisibleCellConfigurations()
+            setNeedsUpdateAllCells()
         }
     }
 
-    @objc private func handleDidBecomeActive() {
-        // Always asked, so that the icons appear when cloud sync is enabled
-        // after this view controller was created (setup flow).
-        library.refreshAccountStatus()
-        // M14 POC: the AI Coach sidebar row is gated by a Settings.bundle
-        // toggle the user flips outside the app. When they come back,
-        // rebuild the snapshot so the row appears/disappears immediately
-        // — `applySubscriptionSnapshot()` is cheap when the outline is
-        // unchanged (the last one short-circuits the apply), so this is
-        // safe to call unconditionally.
-        debugLog("🪄 sidebar didBecomeActive → \(AICoach.diagnosticSummary)")
-        applySubscriptionSnapshot()
+    /// Whether a destination is offered can depend on something the user
+    /// changed outside the app, such as a switch in Settings, so the rows
+    /// are listed again if they differ.
+    @objc private func handleSceneActivation() {
+        sceneDidActivate()
+        refreshOutline()
     }
 
-    // MARK: - Data Source Configuration
-    
-    func setActiveGroup(_ group: MDicts) {
-        activeGroupId = group.id
-        activeDict = nil
-        
-        // Select corresponding cell if collectionView has already been loaded
-        if isViewLoaded,
-           let indexPath = dataSource.indexPath(for: .collection(group.id, in: group.isDefault ? .sources : .collections)) {
-            collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
-            invalidateVisibleCellConfigurations()
-        }
-    }
-    
-    func setActiveDictionary(_ dict: MDict) {
-        activeGroupId = nil
-        activeDict = (dict.id, false)
+    // MARK: - Library
 
-        guard isViewLoaded else { return }
-
-        // Find the group containing this dictionary and select the cell
-        for group in groups {
-            if group.sourceIDs.contains(dict.id) {
-                let section: Section = group.isDefault ? .sources : .collections
-                if let indexPath = dataSource.indexPath(for: .source(dict.id, of: group.id, in: section)) {
-                    collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
-                    invalidateVisibleCellConfigurations()
-                    return
-                }
-            }
-        }
+    func collection(_ id: String) -> SourceCollection? {
+        dataSource.collections.first { $0.id == id }
     }
-    
-    private func configureDataSource() {
-        
-        // Default Group Cell (All Dictionaries)
-        let defaultGroupReg = UICollectionView.CellRegistration<DefaultGroupCell, String> {
-            [weak self] cell, indexPath, groupId in
-            guard let group = self?.collection(groupId) else { return }
-            cell.group = group
-            cell.stateProvider = self
+
+    func source(_ id: String) -> SidebarSource? {
+        dataSource.source(id)
+    }
+
+    // MARK: - Views
+
+    private lazy var collectionView: UICollectionView = {
+        var configuration = UICollectionLayoutListConfiguration(appearance: .sidebar)
+        configuration.headerMode = .none
+        configuration.trailingSwipeActionsConfigurationProvider = { [weak self] indexPath in
+            self?.swipeActions(at: indexPath)
         }
-        
-        // User Group Cell
-        let userGroupReg = UICollectionView.CellRegistration<UserGroupCell, String> {
-            [weak self] cell, indexPath, groupId in
-            guard let group = self?.collection(groupId) else { return }
-            cell.group = group
-            cell.stateProvider = self
+        let layout = UICollectionViewCompositionalLayout.list(using: configuration)
+
+        let collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        collectionView.translatesAutoresizingMaskIntoConstraints = false
+        collectionView.delegate = self
+        return collectionView
+    }()
+
+    private func configureRows() {
+        let defaultCollectionCell = UICollectionView.CellRegistration<DefaultCollectionCell, LibrarySidebarItem> {
+            [weak self] cell, _, item in
+            guard let self, let collection = collection(item.id) else { return }
+            cell.collection = collection
+            cell.show(item, in: self)
         }
-        
-        // Default Group Dictionary Cell
-        let defaultDictReg = UICollectionView.CellRegistration<DefaultGroupDictCell, (String, String)> {
-            [weak self] cell, indexPath, tuple in
-            let (dictId, groupId) = tuple
-            guard let source = self?.source(dictId) else { return }
-            cell.dictId = dictId
+        let userCollectionCell = UICollectionView.CellRegistration<UserCollectionCell, LibrarySidebarItem> {
+            [weak self] cell, _, item in
+            guard let self, let collection = collection(item.id) else { return }
+            cell.collection = collection
+            cell.show(item, in: self)
+        }
+        let sourceCell = UICollectionView.CellRegistration<SourceCell, LibrarySidebarItem> {
+            [weak self] cell, _, item in
+            guard let self, let source = source(item.id) else { return }
             cell.source = source
-            cell.groupId = groupId
-            cell.stateProvider = self
+            cell.show(item, in: self)
         }
-
-        // User Group Dictionary Cell (Mirror)
-        let userDictReg = UICollectionView.CellRegistration<UserGroupDictCell, (String, String)> {
-            [weak self] cell, indexPath, tuple in
-            let (dictId, groupId) = tuple
-            guard let source = self?.source(dictId) else { return }
-            cell.dictId = dictId
+        let memberCell = UICollectionView.CellRegistration<MemberCell, LibrarySidebarItem> {
+            [weak self] cell, _, item in
+            guard let self, let source = source(item.id) else { return }
             cell.source = source
-            cell.groupId = groupId
-            cell.stateProvider = self
+            cell.show(item, in: self)
         }
-        
-        // Section Header Cell
-        let headerReg = UICollectionView.CellRegistration<SidebarHeaderCell, (String, Bool, Bool)> {
-            [weak self] cell, indexPath, tuple in
-            let (title, isBold, showsSyncStatus) = tuple
-            cell.title = title
-            cell.isBold = isBold
-            cell.showsSyncStatus = showsSyncStatus
-            cell.stateProvider = self
+        let headerCell = UICollectionView.CellRegistration<SidebarHeaderCell, LibrarySidebarItem> {
+            [weak self] cell, _, item in
+            guard let self else { return }
+            cell.title = item.section == .collections ? strings.collectionsHeader : strings.destinationsHeader
+            cell.show(item, in: self)
         }
-        
-        // Destination Cell
-        let destinationReg = UICollectionView.CellRegistration<SidebarDestinationCell, LibrarySidebarItem> {
-            [weak self] cell, indexPath, item in
-            guard let destination = self?.shownDestinations[item.id] else { return }
+        let destinationCell = UICollectionView.CellRegistration<DestinationCell, LibrarySidebarItem> {
+            [weak self] cell, _, item in
+            guard let self, let destination = shownDestinations[item.id] else { return }
             cell.destination = destination
-            cell.isInline = item.isInlineDestination
-            cell.stateProvider = self
+            cell.show(item, in: self)
         }
-        
-        // Create data source with cell provider
-        dataSource = UICollectionViewDiffableDataSource<Section, LibrarySidebarItem>(collectionView: collectionView) {
+
+        rows = UICollectionViewDiffableDataSource(collectionView: collectionView) {
             collectionView, indexPath, item in
-            
             switch item.kind {
             case .header:
-                // "My Groups" header shows iCloud sync status; "Management" does not.
-                let isGroups = item.section == .collections
-                let title = isGroups ? L10n.Sidebar.myGroups : L10n.Sidebar.management
-                return collectionView.dequeueConfiguredReusableCell(
-                    using: headerReg, for: indexPath, item: (title, false, isGroups)
-                )
-                
+                return collectionView.dequeueConfiguredReusableCell(using: headerCell, for: indexPath, item: item)
             case .collection:
                 return item.section == .sources
-                    ? collectionView.dequeueConfiguredReusableCell(
-                        using: defaultGroupReg, for: indexPath, item: item.id
-                    )
-                    : collectionView.dequeueConfiguredReusableCell(
-                        using: userGroupReg, for: indexPath, item: item.id
-                    )
-                
+                    ? collectionView.dequeueConfiguredReusableCell(using: defaultCollectionCell, for: indexPath, item: item)
+                    : collectionView.dequeueConfiguredReusableCell(using: userCollectionCell, for: indexPath, item: item)
             case .source:
-                // The rows of the default group are in the first section.
-                let groupId = item.collectionID ?? ""
                 return item.section == .sources
-                    ? collectionView.dequeueConfiguredReusableCell(
-                        using: defaultDictReg, for: indexPath, item: (item.id, groupId)
-                    )
-                    : collectionView.dequeueConfiguredReusableCell(
-                        using: userDictReg, for: indexPath, item: (item.id, groupId)
-                    )
-                
+                    ? collectionView.dequeueConfiguredReusableCell(using: sourceCell, for: indexPath, item: item)
+                    : collectionView.dequeueConfiguredReusableCell(using: memberCell, for: indexPath, item: item)
             case .destination:
-                return collectionView.dequeueConfiguredReusableCell(
-                    using: destinationReg, for: indexPath, item: item
-                )
+                return collectionView.dequeueConfiguredReusableCell(using: destinationCell, for: indexPath, item: item)
             }
         }
     }
-    
-    // MARK: - Snapshot
 
-    /// The outline the rows were last listed from. Applying an identical
-    /// section snapshot to an outline parent (DefaultGroupCell) causes
-    /// UIKit to reset its accessories, which makes the iCloud button
-    /// disappear, so equal rows are not applied again.
-    private var outline: LibrarySidebarOutline?
+    // MARK: - Outline
 
-    /// Handle subscription-driven updates.
-    /// If the rows haven't changed, just invalidate visible cell
-    /// configurations (cheap, preserves accessories). Only list them again
-    /// when they differ (import/delete/reorder).
-    private func applySubscriptionSnapshot() {
-        if makeOutline() == outline {
-            // Rows unchanged — only cell content (sync status, display name) changed.
-            invalidateVisibleCellConfigurations()
-            return
-        }
-        applySnapshot(animated: false)
+    /// Lists the rows again, with every section unfolded but those in
+    /// `collapsedSections`. Does nothing before the view loads.
+    func reloadData() {
+        listRows(animated: true)
     }
 
-    /// The rows for the groups and destinations now; nil without a default
-    /// group.
-    private func makeOutline() -> LibrarySidebarOutline? {
+    /// Lists the rows again when they are not the ones shown, and else only
+    /// redraws them: UIKit resets the accessories of a row with a
+    /// disclosure control when it is given the same rows again.
+    private func refreshOutline() {
+        let destinations = destinations
+        if makeOutline(destinations) == outline {
+            shownDestinations = Dictionary(uniqueKeysWithValues: destinations.map { ($0.id, $0) })
+            setNeedsUpdateAllCells()
+        } else {
+            listRows(animated: false)
+        }
+    }
+
+    private func makeOutline(_ destinations: [SidebarDestination]) -> LibrarySidebarOutline? {
         LibrarySidebarOutline(
-            collections: groups,
-            destinations: OpenMDictDestination.forSidebar,
+            collections: dataSource.collections,
+            destinations: destinations,
             isEditing: isEditing,
-            // The management section is hidden in compact sidebar mode,
-            // because all management actions live in the Management tab.
             showsDestinations: !isCompactSidebarMode
         )
     }
 
-    /// Without a default group the rows stay as they are.
-    func applySnapshot(animated: Bool) {
-        guard let outline = makeOutline() else { return }
+    /// Without a default collection the rows stay as they are.
+    private func listRows(animated: Bool) {
+        guard isViewLoaded else { return }
+        let destinations = destinations
+        guard let outline = makeOutline(destinations) else { return }
         self.outline = outline
-        shownDestinations = Dictionary(uniqueKeysWithValues: OpenMDictDestination.forSidebar.map { ($0.id, $0) })
+        shownDestinations = Dictionary(uniqueKeysWithValues: destinations.map { ($0.id, $0) })
 
-        for section in Section.allCases {
-            // A section without rows, such as the management section in
-            // compact sidebar mode, is applied empty.
+        for section in LibrarySidebarSection.allCases {
             var snapshot = NSDiffableDataSourceSectionSnapshot<LibrarySidebarItem>()
             if let root = outline.root(of: section) {
                 append(root, to: nil, in: &snapshot)
-                if !isTutorialCollapsed(section) {
+                if !collapsedSections.contains(section) {
                     snapshot.expand([root.item])
                 }
             }
-            dataSource.apply(snapshot, to: section, animatingDifferences: animated)
+            rows.apply(snapshot, to: section, animatingDifferences: animated)
         }
     }
 
-    /// Adds `row` and the rows below it; a group is unfolded.
+    /// Adds `row` and the rows below it, those unfolded.
     private func append(_ row: LibrarySidebarOutline.Row, to parent: LibrarySidebarItem?,
                         in snapshot: inout NSDiffableDataSourceSectionSnapshot<LibrarySidebarItem>) {
         snapshot.append([row.item], to: parent)
@@ -606,208 +366,230 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
         }
     }
 
-    private func isTutorialCollapsed(_ section: Section) -> Bool {
-        switch section {
-        case .sources: isTutorialMode && tutorialDefaultGroupCollapsed
-        case .collections: isTutorialMode && tutorialMyGroupsCollapsed
-        case .destinations: false
-        }
+    /// Unfolds `section` without listing its rows again. Does nothing
+    /// before the view loads.
+    func expand(_ section: LibrarySidebarSection, animated: Bool) {
+        guard isViewLoaded else { return }
+        var snapshot = rows.snapshot(for: section)
+        guard let root = snapshot.rootItems.first else { return }
+        snapshot.expand([root])
+        rows.apply(snapshot, to: section, animatingDifferences: animated)
     }
-    
-    // MARK: - State Update
-    
-    /// Invalidate all visible cells to trigger updateConfiguration(using:).
-    /// This is the Apple-recommended approach instead of reloadItems/reconfigureItems.
-    /// Each cell will re-query state from the provider and update itself.
-    private func invalidateVisibleCellConfigurations() {
+
+    // MARK: - Redrawing
+
+    /// Tells every row on screen that what it shows may have changed. Each
+    /// reads it again when it updates.
+    func setNeedsUpdateAllCells() {
         for cell in collectionView.visibleCells {
             cell.setNeedsUpdateConfiguration()
         }
     }
 
-    /// Redraw the group and dictionary cells at once.
-    ///
-    /// `setNeedsUpdateConfiguration()` alone is not reliable for outline-
-    /// disclosure parent cells (UIKit may skip `updateConfiguration` when
-    /// the cell configuration state hasn't changed), so this calls
-    /// `updateConfiguration(using:)` directly. Cells read their group or
-    /// dictionary there.
-    private func refreshGroupAndDictCells() {
+    /// Redraws the rows of sources and collections at once. UIKit may leave
+    /// out a row with a disclosure control that only needs an update when
+    /// its selection and highlight have not changed.
+    private func updateLibraryCells() {
         for cell in collectionView.visibleCells {
-            if let cell = cell as? SidebarLibraryCell, cell.isInLibrary {
+            if let cell = cell as? LibrarySidebarCell, cell.isInLibrary {
                 cell.updateConfiguration(using: cell.configurationState)
             } else {
                 cell.setNeedsUpdateConfiguration()
             }
         }
     }
-    
-    /// Programmatically select the Bookmarks sidebar item (called by keyboard shortcut)
-    func selectBookmarksItem() { select(.bookmarks) }
 
-    /// Programmatically select the Lookup History sidebar item (called by keyboard shortcut)
-    func selectLookupHistoryItem() { select(.lookupHistory) }
-
-    /// Programmatically select the management "Add New Group" sidebar item
-    func selectMgmtAddGroupItem() { select(.addGroup) }
-
-    /// Programmatically select the management "Import Dictionary" sidebar item
-    func selectMgmtImportItem() { select(.importDictionary) }
-
-    private func select(_ destination: OpenMDictDestination) {
-        guard isViewLoaded,
-              let indexPath = dataSource.indexPath(for: .destination(destination.rawValue, in: .destinations)) else { return }
-        // Deselect all other items
-        for selectedIndexPath in collectionView.indexPathsForSelectedItems ?? [] {
-            if selectedIndexPath != indexPath {
-                collectionView.deselectItem(at: selectedIndexPath, animated: false)
-            }
+    /// The frames in `view` of the rows on screen that match.
+    func frames(in view: UIView, where matches: (LibrarySidebarItem) -> Bool) -> [CGRect] {
+        collectionView.visibleCells.compactMap { cell in
+            guard let item = (cell as? LibrarySidebarCell)?.item, matches(item) else { return nil }
+            return cell.convert(cell.bounds, to: view)
         }
-        collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
-        activeGroupId = nil
-        activeDict = nil
-        invalidateVisibleCellConfigurations()
     }
 
-    /// Deselect management-related items (called when switching back to lookup mode)
-    func deselectManagementItems() {
-        let items: [(OpenMDictDestination, Section)] = [
-            (.importDictionary, .sources), (.importDictionary, .destinations), (.addGroup, .destinations),
-        ]
-        for (destination, section) in items {
-            let item = LibrarySidebarItem.destination(destination.rawValue, in: section)
-            if let indexPath = dataSource.indexPath(for: item) {
+    // MARK: - Selecting from outside
+
+    /// Selects the collection `id` without calling back. Before the view
+    /// loads the selection is kept until then.
+    func setActiveCollection(_ id: String) {
+        activeCollectionID = id
+        activeSourceID = nil
+        if isViewLoaded {
+            showSelection(ofCollection: id)
+        }
+    }
+
+    private func showSelection(ofCollection id: String) {
+        // The default collection is in the first section, the others in the
+        // second; an id is in one of them.
+        guard let indexPath = rows.indexPath(for: .collection(id, in: .sources))
+                ?? rows.indexPath(for: .collection(id, in: .collections)) else { return }
+        collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
+        setNeedsUpdateAllCells()
+    }
+
+    /// Selects the source `id` without calling back, in the first
+    /// collection that is unfolded and has it. Before the view loads, or
+    /// when no such row shows, its rows are highlighted only.
+    func setActiveSource(_ id: String) {
+        activeCollectionID = nil
+        activeSourceID = id
+        guard isViewLoaded else { return }
+
+        for collection in dataSource.collections where collection.sourceIDs.contains(id) {
+            let section: LibrarySidebarSection = collection.isDefault ? .sources : .collections
+            if let indexPath = rows.indexPath(for: .source(id, of: collection.id, in: section)) {
+                collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
+                setNeedsUpdateAllCells()
+                return
+            }
+        }
+    }
+
+    /// Selects the destination `id` in the section of destinations, in
+    /// place of everything else, without calling back. Does nothing while
+    /// its row does not show.
+    func selectDestination(_ id: String) {
+        guard isViewLoaded, let indexPath = rows.indexPath(for: .destination(id, in: .destinations)) else { return }
+        deselectRows(except: indexPath, animated: false)
+        collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
+        clearActive()
+        setNeedsUpdateAllCells()
+    }
+
+    /// Takes the selection off `items`, where they show.
+    func deselect(_ items: [LibrarySidebarItem]) {
+        guard isViewLoaded else { return }
+        for item in items {
+            if let indexPath = rows.indexPath(for: item) {
                 collectionView.deselectItem(at: indexPath, animated: true)
             }
         }
     }
-    
-    /// Reload sidebar data (called after import/delete)
-    func reloadData() {
-        // Not loaded in the compact layout (iPhone): nothing to refresh.
-        guard isViewLoaded, dataSource != nil else { return }
-        applySnapshot(animated: true)
-    }
-    
-    /// Trigger all visible cells to update their configuration (e.g., when app mode changes)
-    func setNeedsUpdateAllCells() {
-        for cell in collectionView.visibleCells {
-            cell.setNeedsUpdateConfiguration()
+
+    private func deselectRows(except indexPath: IndexPath, animated: Bool) {
+        for selected in collectionView.indexPathsForSelectedItems ?? [] where selected != indexPath {
+            collectionView.deselectItem(at: selected, animated: animated)
         }
     }
-}
 
-// MARK: - UICollectionViewDelegate
-
-extension DictionaryListViewController: UICollectionViewDelegate {
-
-    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
-        // Ensure cells pick up current state (editing, selection, sync status)
-        // when scrolling into view — invalidateVisibleCellConfigurations()
-        // only updates cells already on screen.
-        cell.setNeedsUpdateConfiguration()
+    private func clearActive() {
+        activeCollectionID = nil
+        activeSourceID = nil
     }
 
-    func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
-        guard let item = dataSource.itemIdentifier(for: indexPath) else { return false }
-        
+    func setActiveGroup(_ group: MDicts) {
+        setActiveCollection(group.id)
+    }
+
+    func setActiveDictionary(_ dict: MDict) {
+        setActiveSource(dict.id)
+    }
+
+    /// Programmatically select the Bookmarks sidebar item (called by keyboard shortcut)
+    func selectBookmarksItem() { selectDestination(OpenMDictDestination.bookmarks.rawValue) }
+
+    /// Programmatically select the Lookup History sidebar item (called by keyboard shortcut)
+    func selectLookupHistoryItem() { selectDestination(OpenMDictDestination.lookupHistory.rawValue) }
+
+    /// Programmatically select the management "Add New Group" sidebar item
+    func selectMgmtAddGroupItem() { selectDestination(OpenMDictDestination.addGroup.rawValue) }
+
+    /// Programmatically select the management "Import Dictionary" sidebar item
+    func selectMgmtImportItem() { selectDestination(OpenMDictDestination.importDictionary.rawValue) }
+
+    /// Deselect management-related items (called when switching back to lookup mode)
+    func deselectManagementItems() {
+        deselect([
+            .destination(OpenMDictDestination.importDictionary.rawValue, in: .sources),
+            .destination(OpenMDictDestination.importDictionary.rawValue, in: .destinations),
+            .destination(OpenMDictDestination.addGroup.rawValue, in: .destinations),
+        ])
+    }
+
+    /// Expand the "All Dictionaries" section with animation. Tutorial only.
+    func expandDefaultGroup(animated: Bool = true) {
+        tutorialDefaultGroupCollapsed = false
+        expand(.sources, animated: animated)
+    }
+
+    // MARK: - Taps
+
+    /// Headings are never selected. While the sidebar is edited only the
+    /// destinations below the rows of other sections are, which are there
+    /// for that. A source has to be ready.
+    func canSelectRow(at indexPath: IndexPath) -> Bool {
+        guard let item = rows.itemIdentifier(for: indexPath) else { return false }
         switch item.kind {
-        case .header:
-            // Headers should not be selectable
-            return false
-            
-        case .collection:
-            // In edit mode, groups are not selectable (only drag reorder allowed)
-            // Exit edit mode is only via Done button or navigating to a management action
-            if isEditing {
-                return false
-            }
-            return true
-            
+        case .header: return false
+        case .collection: return !isEditing
         case .source:
-            // In edit mode, dictionaries are not selectable
-            // (info button tap is handled separately, not via selection)
-            if isEditing {
-                return false
+            guard !isEditing, let source = source(item.id) else { return false }
+            if source.phase != .ready {
+                unavailableSourceTapped(item.id, details: false)
             }
-            
-            // Only allow selecting loaded dictionaries
-            guard let dict = dictionaryProvider.dict(id: item.id) else { return false }
-            if dict.state != .loaded {
-                let message = dict.state == .loading ? L10n.loading : L10n.Sidebar.dictionaryNotLoaded
-                print("⚠️ \(message): \(dict.metadata?.title ?? dict.id)")
-                return false
-            }
-            return true
-            
-        case .destination:
-            // The management section is disabled in edit mode; the actions
-            // inside the other sections are there for it.
-            return item.isInlineDestination || !isEditing
+            return source.phase == .ready
+        case .destination: return !isEditing || item.isInlineDestination
         }
     }
-    
-    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        guard let item = dataSource.itemIdentifier(for: indexPath) else { return }
-        
+
+    func selectRow(at indexPath: IndexPath) {
+        guard let item = rows.itemIdentifier(for: indexPath) else { return }
         switch item.kind {
         case .header:
-            // Should not reach here due to shouldSelectItemAt
             break
-            
+
         case .collection:
             guard let group = dictionaryProvider.group(id: item.id) else { return }
-            // Update state
-            activeGroupId = group.id
-            activeDict = nil
-            // Trigger cell updates
-            invalidateVisibleCellConfigurations()
-            // Notify delegate
+            activeCollectionID = item.id
+            activeSourceID = nil
+            setNeedsUpdateAllCells()
             onGroupSelected?(group)
-            
+
         case .source:
             guard let dict = dictionaryProvider.dict(id: item.id) else { return }
-            // Note: unloaded dicts are already blocked by shouldSelectItemAt
-            
-            // Update state - track if selection was via mirror
-            let group = item.collectionID.flatMap(collection)
-            let isMirror = !(group?.isDefault ?? true)
-            activeGroupId = nil
-            activeDict = (dict.id, isMirror)
-            // Trigger cell updates
-            invalidateVisibleCellConfigurations()
-            // Notify delegate
+            activeCollectionID = nil
+            activeSourceID = item.id
+            setNeedsUpdateAllCells()
             onDictionarySelected?(dict)
-            
+
         case .destination:
             guard let destination = shownDestinations[item.id] else { return }
             if item.isInlineDestination {
-                // An action inside another section: exit edit mode first
                 setEditing(false, animated: true)
             }
             if destination.staysSelected {
-                // Clear active state so other cells don't show as active
-                activeGroupId = nil
-                activeDict = nil
-
-                // Deselect all other items except this one
-                for selectedIndexPath in collectionView.indexPathsForSelectedItems ?? [] {
-                    if selectedIndexPath != indexPath {
-                        collectionView.deselectItem(at: selectedIndexPath, animated: true)
-                    }
-                }
-
-                // Trigger cell updates to remove active styling from other cells
-                invalidateVisibleCellConfigurations()
+                clearActive()
+                deselectRows(except: indexPath, animated: true)
+                setNeedsUpdateAllCells()
             }
             if item.isInlineDestination || !destination.staysSelected {
-                // An action, not a place the sidebar stays on
                 collectionView.deselectItem(at: indexPath, animated: true)
             }
             open(destination)
         }
     }
-    
+
+    /// The details of a source need its content, so nothing happens before
+    /// it is ready, although the button shows as soon as its description is
+    /// known. Editing ends before the app is told.
+    func infoButtonTapped(on item: LibrarySidebarItem) {
+        switch item.kind {
+        case .collection:
+            setEditing(false, animated: true)
+            onGroupInfoSelected?(item.id)
+        case .source:
+            guard source(item.id)?.phase == .ready else {
+                unavailableSourceTapped(item.id, details: true)
+                return
+            }
+            setEditing(false, animated: true)
+            onDictionaryInfoSelected?(item.id)
+        case .header, .destination:
+            break
+        }
+    }
+
     private func open(_ destination: SidebarDestination) {
         guard let place = OpenMDictDestination(rawValue: destination.id) else { return }
         switch place {
@@ -828,127 +610,207 @@ extension DictionaryListViewController: UICollectionViewDelegate {
             }
         }
     }
-    
-    // MARK: - Context Menu
-    
-    func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
-        guard let item = dataSource.itemIdentifier(for: indexPath) else { return nil }
-        let id = item.id
-        
+
+    // MARK: - Menus
+
+    /// A collection offers its details and, unless it is the default one,
+    /// its place and its removal. A source offers its details in the
+    /// default collection only. The actions are made when the menu opens.
+    func contextMenu(at indexPath: IndexPath) -> UIContextMenuConfiguration? {
+        guard let item = rows.itemIdentifier(for: indexPath) else { return nil }
         switch item.kind {
-        case .collection where item.section == .collections:
-            return UIContextMenuConfiguration(actionProvider: { [weak self] _ in
-                guard let self else { return UIMenu(children: []) }
-                
-                let editAction = UIAction(
-                    title: L10n.Sidebar.editInfo,
-                    image: UIImage(systemName: "info.circle")
-                ) { _ in
-                    self.onGroupInfoSelected?(id)
-                }
-                
-                // Move Up / Move Down
-                let userGroups = self.groups.filter { !$0.isDefault }
-                let currentIndex = userGroups.firstIndex(where: { $0.id == id })
-                
-                let moveUpAction = UIAction(
-                    title: L10n.Sidebar.moveUp,
-                    image: UIImage(systemName: "arrow.up"),
-                    attributes: currentIndex == 0 || currentIndex == nil ? .disabled : []
-                ) { _ in
-                    self.moveGroup(id: id, direction: .up)
-                }
-                
-                let moveDownAction = UIAction(
-                    title: L10n.Sidebar.moveDown,
-                    image: UIImage(systemName: "arrow.down"),
-                    attributes: currentIndex == (userGroups.count - 1) || currentIndex == nil ? .disabled : []
-                ) { _ in
-                    self.moveGroup(id: id, direction: .down)
-                }
-                
-                let deleteAction = UIAction(
-                    title: L10n.Sidebar.deleteGroup,
-                    image: UIImage(systemName: "trash"),
-                    attributes: .destructive
-                ) { _ in
-                    self.confirmDeleteGroup(id: id)
-                }
-                
-                let moveMenu = UIMenu(title: "", options: .displayInline, children: [moveUpAction, moveDownAction])
-                return UIMenu(children: [editAction, moveMenu, deleteAction])
-            })
-            
         case .collection:
-            return UIContextMenuConfiguration(actionProvider: { [weak self] _ in
-                let viewAction = UIAction(
-                    title: L10n.Sidebar.viewInfo,
-                    image: UIImage(systemName: "info.circle")
-                ) { _ in
-                    self?.onGroupInfoSelected?(id)
-                }
-                return UIMenu(children: [viewAction])
-            })
-            
+            break
         case .source:
-            // Context menu on dictionaries in default group: Edit Info
-            guard let groupId = item.collectionID, collection(groupId)?.isDefault == true else { return nil }
-            
-            return UIContextMenuConfiguration(actionProvider: { [weak self] _ in
-                let editAction = UIAction(
-                    title: L10n.Sidebar.editInfo,
-                    image: UIImage(systemName: "info.circle")
-                ) { _ in
-                    self?.onDictionaryInfoSelected?(id)
-                }
-                return UIMenu(children: [editAction])
-            })
-            
+            guard let collectionID = item.collectionID, collection(collectionID)?.isDefault == true else { return nil }
         case .header, .destination:
             return nil
         }
+        return UIContextMenuConfiguration(actionProvider: { [weak self] _ in
+            self?.menu(for: item)
+        })
     }
-    
-    // MARK: - Group Reorder
-    
-    private enum MoveDirection { case up, down }
-    
-    private func moveGroup(id: String, direction: MoveDirection) {
-        var userGroupIds = groups.filter { !$0.isDefault }.map { $0.id }
-        guard let index = userGroupIds.firstIndex(of: id) else { return }
-        
-        let targetIndex: Int
-        switch direction {
-        case .up:   targetIndex = index - 1
-        case .down: targetIndex = index + 1
+
+    func menu(for item: LibrarySidebarItem) -> UIMenu {
+        let isDefault = item.kind == .collection && item.section == .sources
+        let info = UIAction(
+            title: isDefault ? strings.viewInfo : strings.editInfo,
+            image: UIImage(systemName: "info.circle")
+        ) { [weak self] _ in
+            if item.kind == .collection {
+                self?.onGroupInfoSelected?(item.id)
+            } else {
+                self?.onDictionaryInfoSelected?(item.id)
+            }
         }
-        guard userGroupIds.indices.contains(targetIndex) else { return }
-        
-        userGroupIds.swapAt(index, targetIndex)
-        
-        library.reorderCollections(userGroupIds)
-        applySnapshot(animated: true)
+        guard item.kind == .collection, !isDefault else { return UIMenu(children: [info]) }
+
+        let ids = userCollectionIDs
+        let index = ids.firstIndex(of: item.id)
+        let moveUp = UIAction(
+            title: strings.moveUp,
+            image: UIImage(systemName: "arrow.up"),
+            attributes: index == nil || index == 0 ? .disabled : []
+        ) { [weak self] _ in
+            self?.moveCollection(item.id, by: -1)
+        }
+        let moveDown = UIAction(
+            title: strings.moveDown,
+            image: UIImage(systemName: "arrow.down"),
+            attributes: index == nil || index == ids.count - 1 ? .disabled : []
+        ) { [weak self] _ in
+            self?.moveCollection(item.id, by: 1)
+        }
+        let delete = UIAction(
+            title: strings.deleteCollection,
+            image: UIImage(systemName: "trash"),
+            attributes: .destructive
+        ) { [weak self] _ in
+            self?.confirmDeletion(of: item.id)
+        }
+        let move = UIMenu(title: "", options: .displayInline, children: [moveUp, moveDown])
+        return UIMenu(children: [info, move, delete])
     }
-    
-    // MARK: - Group Deletion
-    
-    private func confirmDeleteGroup(id: String) {
-        let groupName = collection(id)?.name ?? "this group"
-        
+
+    /// Deletes a collection the user made.
+    func swipeActions(at indexPath: IndexPath) -> UISwipeActionsConfiguration? {
+        guard let item = rows?.itemIdentifier(for: indexPath),
+              item.kind == .collection, item.section == .collections else { return nil }
+        let delete = UIContextualAction(style: .destructive, title: strings.delete) { [weak self] _, _, completion in
+            self?.confirmDeletion(of: item.id)
+            completion(true)
+        }
+        delete.image = UIImage(systemName: "trash")
+        return UISwipeActionsConfiguration(actions: [delete])
+    }
+
+    // MARK: - Editing collections
+
+    private var userCollectionIDs: [String] {
+        dataSource.collections.filter { !$0.isDefault }.map(\.id)
+    }
+
+    private func moveCollection(_ id: String, by offset: Int) {
+        var ids = userCollectionIDs
+        guard let index = ids.firstIndex(of: id), ids.indices.contains(index + offset) else { return }
+        ids.swapAt(index, index + offset)
+        dataSource.reorderCollections(ids)
+        listRows(animated: true)
+    }
+
+    private func confirmDeletion(of id: String) {
         let alert = UIAlertController(
-            title: L10n.Sidebar.deleteGroup,
-            message: L10n.GroupInfo.deleteGroupMessage(name: groupName),
+            title: strings.deleteCollection,
+            message: strings.deleteCollectionMessage(collection(id)?.name),
             preferredStyle: .alert
         )
-        alert.addAction(UIAlertAction(title: L10n.cancel, style: .cancel))
-        alert.addAction(UIAlertAction(title: L10n.delete, style: .destructive) { [weak self] _ in
-            self?.performDeleteGroup(id: id)
+        alert.addAction(UIAlertAction(title: strings.cancel, style: .cancel))
+        alert.addAction(UIAlertAction(title: strings.delete, style: .destructive) { [weak self] _ in
+            self?.dataSource.deleteCollection(id)
+            self?.listRows(animated: true)
         })
         present(alert, animated: true)
     }
-    
-    private func performDeleteGroup(id: String) {
-        library.deleteCollection(id)
-        applySnapshot(animated: true)
+
+    // MARK: - iCloud Sync Alerts
+
+    func syncStatusTapped(on item: LibrarySidebarItem) {
+        switch item.kind {
+        case .source: showSyncStatus(ofDictionary: item.id)
+        case .collection where item.section == .sources: showSyncStatusOfAllDictionaries()
+        case .collection: showSyncStatus(ofGroup: item.id)
+        case .header: showSyncStatusOfMyGroups()
+        case .destination: break
+        }
+    }
+
+    private func showSyncStatus(ofDictionary dictId: String) {
+        guard let status = library.syncState(ofSource: dictId) else { return }
+        let dictName = library.source(dictId)?.title ?? dictId.prefix(16).description
+
+        switch status {
+        case .synced:
+            showAlert(L10n.SyncStatus.syncedTitle, L10n.SyncStatus.syncedDictMessage(name: dictName))
+        case .pending:
+            showAlert(L10n.SyncStatus.syncingTitle, L10n.SyncStatus.syncingMessage(name: dictName))
+        case .tooLarge:
+            let sizeString = Self.formattedSize(kb: metadataProvider.find(dictId: dictId)?.totalSizeKB ?? 0)
+            showAlert(L10n.SyncStatus.cannotSyncTitle,
+                      L10n.SyncStatus.cannotSyncTooLargeMessage(name: dictName, size: sizeString))
+        case .failed:
+            showAlert(L10n.SyncStatus.syncErrorTitle, L10n.SyncStatus.syncErrorMessage(name: dictName))
+        }
+    }
+
+    private func showSyncStatusOfAllDictionaries() {
+        guard let status = library.syncHealth(of: .sources) else { return }
+        showAlert(for: status, healthy: (L10n.SyncStatus.iCloudHealthyTitle, L10n.SyncStatus.iCloudHealthyMessage))
+    }
+
+    private func showSyncStatusOfMyGroups() {
+        guard let status = library.syncHealth(of: .collections) else { return }
+        let hasGroups = library.collections.contains { !$0.isDefault }
+        showAlert(for: status, healthy: (
+            L10n.SyncStatus.iCloudHealthyTitle,
+            hasGroups ? L10n.SyncStatus.iCloudGroupsHealthyMessage : L10n.SyncStatus.iCloudNoGroupsMessage
+        ))
+    }
+
+    private func showSyncStatus(ofGroup groupId: String) {
+        let groupName = dictionaryProvider.group(id: groupId)?.name ?? groupId.prefix(16).description
+        let status = library.syncHealth(ofCollection: groupId) ?? .healthy
+        showAlert(for: status, healthy: (
+            L10n.SyncStatus.syncedTitle, L10n.SyncStatus.syncedGroupMessage(name: groupName)
+        ))
+    }
+
+    private func showAlert(for status: SyncHealth, healthy: (title: String, message: String)) {
+        switch status {
+        case .healthy:
+            showAlert(healthy.title, healthy.message)
+        case .syncing:
+            showAlert(L10n.SyncStatus.iCloudSyncingTitle, L10n.SyncStatus.iCloudSyncingMessage)
+        case .interrupted, .failed:
+            showAlert(L10n.SyncStatus.iCloudIssueTitle, L10n.SyncStatus.iCloudIssueMessage)
+        }
+    }
+
+    private func showAlert(_ title: String, _ message: String) {
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: L10n.ok, style: .default))
+        present(alert, animated: true)
+    }
+
+    /// Format KB size into a human-readable string (e.g. "323.76 MB")
+    private static func formattedSize(kb: Int64) -> String {
+        let bytes = Double(kb) * 1024
+        let formatter = ByteCountFormatter()
+        formatter.allowedUnits = [.useKB, .useMB, .useGB]
+        formatter.countStyle = .file
+        return formatter.string(fromByteCount: Int64(bytes))
+    }
+}
+
+// MARK: - UICollectionViewDelegate
+
+extension DictionaryListViewController: UICollectionViewDelegate {
+    /// A row made ahead of time may have missed a change: the sidebar tells
+    /// only the rows on screen to update.
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell,
+                        forItemAt indexPath: IndexPath) {
+        cell.setNeedsUpdateConfiguration()
+    }
+
+    func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
+        canSelectRow(at: indexPath)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        selectRow(at: indexPath)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemAt indexPath: IndexPath,
+                        point: CGPoint) -> UIContextMenuConfiguration? {
+        contextMenu(at: indexPath)
     }
 }

@@ -476,7 +476,7 @@ final class TutorialViewController: UIViewController {
                 if !isGuideCompact {
                     // Collapse My Groups, so management section's "Add New Group" is visible
                     embeddedSidebarVC?.tutorialMyGroupsCollapsed = true
-                    embeddedSidebarVC?.applySnapshot(animated: true)
+                    embeddedSidebarVC?.reloadData()
                 }
                 return false
             case 3:
@@ -484,7 +484,7 @@ final class TutorialViewController: UIViewController {
                     // Re-expand My Groups before highlighting Edit button,
                     // so the group is visible when user enters editing mode (step 4)
                     embeddedSidebarVC?.tutorialMyGroupsCollapsed = false
-                    embeddedSidebarVC?.applySnapshot(animated: true)
+                    embeddedSidebarVC?.reloadData()
                 }
                 return false
             case 5:
@@ -1314,15 +1314,10 @@ final class TutorialViewController: UIViewController {
                 return cell.convert(cell.bounds, to: view)
             } else {
                 // Regular: find "Import Dictionary" management action in the sidebar
-                guard let sidebarVC = embeddedSidebarVC,
-                      let cv = sidebarVC.view.subviews.compactMap({ $0 as? UICollectionView }).first else { return nil }
-                for cell in cv.visibleCells {
-                    if let destinationCell = cell as? SidebarDestinationCell, !destinationCell.isInline,
-                       destinationCell.destination?.id == OpenMDictDestination.importDictionary.rawValue {
-                        return cell.convert(cell.bounds, to: view)
-                    }
-                }
-                return nil
+                let row = LibrarySidebarItem.destination(
+                    OpenMDictDestination.importDictionary.rawValue, in: .destinations
+                )
+                return embeddedSidebarVC?.frames(in: view) { $0 == row }.first
             }
 
         case .sidebarEditButton:
@@ -1333,58 +1328,30 @@ final class TutorialViewController: UIViewController {
 
         case .sidebarDictInfoButton:
             // Highlight the first dict cell (WordNet) in edit mode — user taps its ℹ️ button
-            guard let sidebarVC = embeddedSidebarVC,
-                  let cv = sidebarVC.view.subviews.compactMap({ $0 as? UICollectionView }).first else { return nil }
-            // The first dict cell is a DefaultGroupDictCell
-            for cell in cv.visibleCells where cell is DefaultGroupDictCell {
-                return cell.convert(cell.bounds, to: view)
-            }
-            return nil
+            return embeddedSidebarVC?.frames(in: view) { $0.kind == .source && $0.section == .sources }.first
 
         case .sidebarUserGroup:
             // Find the first user group cell (non-default group)
-            guard let sidebarVC = embeddedSidebarVC,
-                  let cv = sidebarVC.view.subviews.compactMap({ $0 as? UICollectionView }).first else { return nil }
-            for cell in cv.visibleCells where cell is UserGroupCell {
-                return cell.convert(cell.bounds, to: view)
-            }
-            return nil
+            return embeddedSidebarVC?.frames(in: view) { $0.kind == .collection && $0.section == .collections }.first
 
         case .sidebarUserGroupContent:
             // Highlight the user group + its dict children (combined frame)
-            guard let sidebarVC = embeddedSidebarVC,
-                  let cv = sidebarVC.view.subviews.compactMap({ $0 as? UICollectionView }).first else { return nil }
-            var combinedFrame: CGRect?
-            for cell in cv.visibleCells {
-                if cell is UserGroupCell || cell is UserGroupDictCell {
-                    let frame = cell.convert(cell.bounds, to: view)
-                    combinedFrame = combinedFrame?.union(frame) ?? frame
-                }
-            }
-            return combinedFrame
+            let frames = embeddedSidebarVC?.frames(in: view) {
+                $0.section == .collections && ($0.kind == .collection || $0.kind == .source)
+            } ?? []
+            return frames.first.map { frames.dropFirst().reduce($0) { $0.union($1) } }
 
         case .sidebarAddGroup:
-            guard let sidebarVC = embeddedSidebarVC,
-                  let cv = sidebarVC.view.subviews.compactMap({ $0 as? UICollectionView }).first else { return nil }
             // Regular: "Add New Group" in the management section
             // Compact: "Add New Group" in the My Groups section
-            for cell in cv.visibleCells {
-                if let destinationCell = cell as? SidebarDestinationCell,
-                   destinationCell.isInline == isGuideCompact,
-                   destinationCell.destination?.id == OpenMDictDestination.addGroup.rawValue {
-                    return cell.convert(cell.bounds, to: view)
-                }
-            }
-            return nil
+            let row = LibrarySidebarItem.destination(
+                OpenMDictDestination.addGroup.rawValue, in: isGuideCompact ? .collections : .destinations
+            )
+            return embeddedSidebarVC?.frames(in: view) { $0 == row }.first
 
         case .sidebarUserGroupInfoButton:
             // Highlight the user group cell in editing mode (user taps its ℹ button)
-            guard let sidebarVC = embeddedSidebarVC,
-                  let cv = sidebarVC.view.subviews.compactMap({ $0 as? UICollectionView }).first else { return nil }
-            for cell in cv.visibleCells where cell is UserGroupCell {
-                return cell.convert(cell.bounds, to: view)
-            }
-            return nil
+            return embeddedSidebarVC?.frames(in: view) { $0.kind == .collection && $0.section == .collections }.first
 
         case .groupInfoSection:
             // Highlight the stats section (GROUP INFO header) — section index 2
