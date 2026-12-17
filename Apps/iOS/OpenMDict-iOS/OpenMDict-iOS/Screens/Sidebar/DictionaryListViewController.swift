@@ -99,7 +99,7 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
     func expandDefaultGroup(animated: Bool = true) {
         tutorialDefaultGroupCollapsed = false
         guard let defaultGroup = groups.first(where: { $0.isDefault }) else { return }
-        let item = SidebarItem.group(id: defaultGroup.id, isDefault: true)
+        let item = LibrarySidebarItem.collection(defaultGroup.id, in: .sources)
         var snapshot = dataSource.snapshot(for: .sources)
         snapshot.expand([item])
         dataSource.apply(snapshot, to: .sources, animatingDifferences: animated)
@@ -255,7 +255,7 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
     // MARK: - Data
     
     private var groups: [SourceCollection] { library.collections }
-    private var dataSource: UICollectionViewDiffableDataSource<Section, SidebarItem>!
+    private var dataSource: UICollectionViewDiffableDataSource<Section, LibrarySidebarItem>!
     
     // MARK: - Subscriptions
     
@@ -276,10 +276,10 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
         config.trailingSwipeActionsConfigurationProvider = { [weak self] indexPath in
             guard let self,
                   let item = self.dataSource?.itemIdentifier(for: indexPath),
-                  case .group(let id, let isDefault) = item,
-                  !isDefault else {
+                  item.kind == .collection, item.section == .collections else {
                 return nil
             }
+            let id = item.id
             
             let deleteAction = UIContextualAction(style: .destructive, title: L10n.delete) { [weak self] _, _, completion in
                 self?.confirmDeleteGroup(id: id)
@@ -345,7 +345,7 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
         if let groupId = activeGroupId {
             // Find the group to determine if it's default
             let isDefault = groups.first(where: { $0.id == groupId })?.isDefault ?? false
-            if let indexPath = dataSource.indexPath(for: .group(id: groupId, isDefault: isDefault)) {
+            if let indexPath = dataSource.indexPath(for: .collection(groupId, in: isDefault ? .sources : .collections)) {
                 collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
                 invalidateVisibleCellConfigurations()
             }
@@ -384,8 +384,8 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
             applySubscriptionSnapshot()
         }
         if change.contains(.names) {
-            // When only a name changed the snapshot signature is identical,
-            // so the rows are redrawn explicitly.
+            // When only a name changed the outline is identical, so the
+            // rows are redrawn explicitly.
             refreshGroupAndDictCells()
         }
         if change.contains(.status) {
@@ -400,9 +400,9 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
         // M14 POC: the AI Coach sidebar row is gated by a Settings.bundle
         // toggle the user flips outside the app. When they come back,
         // rebuild the snapshot so the row appears/disappears immediately
-        // — `applySubscriptionSnapshot()` is cheap when the signature is
-        // unchanged (cached `lastSnapshotSignature` short-circuits the
-        // outline apply), so this is safe to call unconditionally.
+        // — `applySubscriptionSnapshot()` is cheap when the outline is
+        // unchanged (the last one short-circuits the apply), so this is
+        // safe to call unconditionally.
         debugLog("🪄 sidebar didBecomeActive → \(AICoach.diagnosticSummary)")
         applySubscriptionSnapshot()
     }
@@ -415,7 +415,7 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
         
         // Select corresponding cell if collectionView has already been loaded
         if isViewLoaded,
-           let indexPath = dataSource.indexPath(for: .group(id: group.id, isDefault: group.isDefault)) {
+           let indexPath = dataSource.indexPath(for: .collection(group.id, in: group.isDefault ? .sources : .collections)) {
             collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
             invalidateVisibleCellConfigurations()
         }
@@ -430,7 +430,8 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
         // Find the group containing this dictionary and select the cell
         for group in groups {
             if group.sourceIDs.contains(dict.id) {
-                if let indexPath = dataSource.indexPath(for: .dictionary(id: dict.id, groupId: group.id)) {
+                let section: Section = group.isDefault ? .sources : .collections
+                if let indexPath = dataSource.indexPath(for: .source(dict.id, of: group.id, in: section)) {
                     collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
                     invalidateVisibleCellConfigurations()
                     return
@@ -490,45 +491,45 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
         }
         
         // Destination Cell
-        let destinationReg = UICollectionView.CellRegistration<SidebarDestinationCell, SidebarItem> {
+        let destinationReg = UICollectionView.CellRegistration<SidebarDestinationCell, LibrarySidebarItem> {
             [weak self] cell, indexPath, item in
-            guard case .destination(let id, let section) = item,
-                  let destination = self?.shownDestinations[id] else { return }
+            guard let destination = self?.shownDestinations[item.id] else { return }
             cell.destination = destination
-            cell.isInline = section != .destinations
+            cell.isInline = item.isInlineDestination
             cell.stateProvider = self
         }
         
         // Create data source with cell provider
-        dataSource = UICollectionViewDiffableDataSource<Section, SidebarItem>(collectionView: collectionView) {
+        dataSource = UICollectionViewDiffableDataSource<Section, LibrarySidebarItem>(collectionView: collectionView) {
             collectionView, indexPath, item in
             
-            switch item {
-            case .header(let title, let isBold):
+            switch item.kind {
+            case .header:
                 // "My Groups" header shows iCloud sync status; "Management" does not.
-                let showsSyncStatus = (title == L10n.Sidebar.myGroups)
+                let isGroups = item.section == .collections
+                let title = isGroups ? L10n.Sidebar.myGroups : L10n.Sidebar.management
                 return collectionView.dequeueConfiguredReusableCell(
-                    using: headerReg, for: indexPath, item: (title, isBold, showsSyncStatus)
+                    using: headerReg, for: indexPath, item: (title, false, isGroups)
                 )
                 
-            case .group(let id, let isDefault):
-                return isDefault
+            case .collection:
+                return item.section == .sources
                     ? collectionView.dequeueConfiguredReusableCell(
-                        using: defaultGroupReg, for: indexPath, item: id
+                        using: defaultGroupReg, for: indexPath, item: item.id
                     )
                     : collectionView.dequeueConfiguredReusableCell(
-                        using: userGroupReg, for: indexPath, item: id
+                        using: userGroupReg, for: indexPath, item: item.id
                     )
                 
-            case .dictionary(let dictId, let groupId):
-                let group = self.collection(groupId)
-                let isDefault = group?.isDefault ?? false
-                return isDefault
+            case .source:
+                // The rows of the default group are in the first section.
+                let groupId = item.collectionID ?? ""
+                return item.section == .sources
                     ? collectionView.dequeueConfiguredReusableCell(
-                        using: defaultDictReg, for: indexPath, item: (dictId, groupId)
+                        using: defaultDictReg, for: indexPath, item: (item.id, groupId)
                     )
                     : collectionView.dequeueConfiguredReusableCell(
-                        using: userDictReg, for: indexPath, item: (dictId, groupId)
+                        using: userDictReg, for: indexPath, item: (item.id, groupId)
                     )
                 
             case .destination:
@@ -541,123 +542,76 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
     
     // MARK: - Snapshot
 
-    /// Cached item identifiers from the last snapshot apply.
-    /// Used to skip redundant `dataSource.apply` calls — applying an identical
-    /// section snapshot to an outline parent (DefaultGroupCell) causes UIKit to
-    /// reset its accessories, which makes the iCloud button disappear.
-    private var lastSnapshotSignature: [Section: [SidebarItem]] = [:]
+    /// The outline the rows were last listed from. Applying an identical
+    /// section snapshot to an outline parent (DefaultGroupCell) causes
+    /// UIKit to reset its accessories, which makes the iCloud button
+    /// disappear, so equal rows are not applied again.
+    private var outline: LibrarySidebarOutline?
 
     /// Handle subscription-driven updates.
-    /// If the structural items haven't changed, just invalidate visible cell
-    /// configurations (cheap, preserves accessories). Only rebuild the full
-    /// snapshot when items actually differ (import/delete/reorder).
+    /// If the rows haven't changed, just invalidate visible cell
+    /// configurations (cheap, preserves accessories). Only list them again
+    /// when they differ (import/delete/reorder).
     private func applySubscriptionSnapshot() {
-        let signature = buildSnapshotSignature()
-        if signature == lastSnapshotSignature {
-            // Items unchanged — only cell content (sync status, display name) changed.
+        if makeOutline() == outline {
+            // Rows unchanged — only cell content (sync status, display name) changed.
             invalidateVisibleCellConfigurations()
             return
         }
         applySnapshot(animated: false)
     }
 
-    /// Build a lightweight signature of what the next snapshot would contain.
-    private func buildSnapshotSignature() -> [Section: [SidebarItem]] {
-        guard let defaultGroup = groups.first(where: { $0.isDefault }) else { return [:] }
-        let userGroups = groups.filter { !$0.isDefault }
-        let destinations = OpenMDictDestination.forSidebar
-
-        var defaultItems: [SidebarItem] = [.group(id: defaultGroup.id, isDefault: true)]
-        defaultItems += defaultGroup.sourceIDs.map { .dictionary(id: $0, groupId: defaultGroup.id) }
-        if isEditing || defaultGroup.sourceIDs.isEmpty { defaultItems += inlineItems(destinations, in: .sources) }
-
-        var userItems: [SidebarItem] = [.header(L10n.Sidebar.myGroups, isBold: false)]
-        for group in userGroups {
-            userItems.append(.group(id: group.id, isDefault: false))
-            userItems += group.sourceIDs.map { .dictionary(id: $0, groupId: group.id) }
-        }
-        if isEditing || userGroups.isEmpty { userItems += inlineItems(destinations, in: .collections) }
-
-        let mgmtItems: [SidebarItem] = isCompactSidebarMode ? [] :
-            [.header(L10n.Sidebar.management, isBold: false)]
-            + destinations.map { .destination(id: $0.id, section: .destinations) }
-
-        return [.sources: defaultItems, .collections: userItems, .destinations: mgmtItems]
+    /// The rows for the groups and destinations now; nil without a default
+    /// group.
+    private func makeOutline() -> LibrarySidebarOutline? {
+        LibrarySidebarOutline(
+            collections: groups,
+            destinations: OpenMDictDestination.forSidebar,
+            isEditing: isEditing,
+            // The management section is hidden in compact sidebar mode,
+            // because all management actions live in the Management tab.
+            showsDestinations: !isCompactSidebarMode
+        )
     }
 
-    /// The actions offered below the rows of `section`.
-    private func inlineItems(_ destinations: [SidebarDestination], in section: Section) -> [SidebarItem] {
-        destinations.filter { $0.inlineSection == section }.map { .destination(id: $0.id, section: section) }
-    }
-
+    /// Without a default group the rows stay as they are.
     func applySnapshot(animated: Bool) {
-        guard let defaultGroup = groups.first(where: { $0.isDefault }) else {
-            return
-        }
-        
-        let userGroups = groups.filter { !$0.isDefault }
-        let destinations = OpenMDictDestination.forSidebar
-        shownDestinations = Dictionary(uniqueKeysWithValues: destinations.map { ($0.id, $0) })
-        
-        // Section 0: Default Group (All Dictionaries) - no header wrapper
-        var defaultSnapshot = NSDiffableDataSourceSectionSnapshot<SidebarItem>()
-        let defaultGroupItem = SidebarItem.group(id: defaultGroup.id, isDefault: true)
-        defaultSnapshot.append([defaultGroupItem])
-        
-        // Dictionary children
-        var defaultChildren = defaultGroup.sourceIDs.map { SidebarItem.dictionary(id: $0, groupId: defaultGroup.id) }
-        
-        // Add "Import Dictionary" at the end (visible in Edit mode or when no dicts exist)
-        if isEditing || defaultGroup.sourceIDs.isEmpty {
-            defaultChildren += inlineItems(destinations, in: .sources)
-        }
-        
-        defaultSnapshot.append(defaultChildren, to: defaultGroupItem)
-        if !(isTutorialMode && tutorialDefaultGroupCollapsed) {
-            defaultSnapshot.expand([defaultGroupItem])
-        }
-        dataSource.apply(defaultSnapshot, to: .sources, animatingDifferences: animated)
-        
-        // Section 1: My Groups - with header
-        var userSnapshot = NSDiffableDataSourceSectionSnapshot<SidebarItem>()
-        let userHeader = SidebarItem.header(L10n.Sidebar.myGroups, isBold: false)
-        userSnapshot.append([userHeader])
-        for group in userGroups {
-            let groupItem = SidebarItem.group(id: group.id, isDefault: false)
-            userSnapshot.append([groupItem], to: userHeader)
-            let children = group.sourceIDs.map { SidebarItem.dictionary(id: $0, groupId: group.id) }
-            userSnapshot.append(children, to: groupItem)
-            userSnapshot.expand([groupItem])
-        }
-        // "Add new group" - visible in edit mode or when no user groups exist
-        if isEditing || userGroups.isEmpty {
-            userSnapshot.append(inlineItems(destinations, in: .collections), to: userHeader)
-        }
-        if !(isTutorialMode && tutorialMyGroupsCollapsed) {
-            userSnapshot.expand([userHeader])
-        }
-        dataSource.apply(userSnapshot, to: .collections, animatingDifferences: animated)
-        
-        // Section 2: Management - with header (hidden in compact sidebar mode
-        // because all management actions live in the dedicated Management tab).
-        if isCompactSidebarMode {
-            // Apply an empty section snapshot to clear any existing management items
-            let emptyMgmt = NSDiffableDataSourceSectionSnapshot<SidebarItem>()
-            dataSource.apply(emptyMgmt, to: .destinations, animatingDifferences: animated)
-        } else {
-            var mgmtSnapshot = NSDiffableDataSourceSectionSnapshot<SidebarItem>()
-            let mgmtHeader = SidebarItem.header(L10n.Sidebar.management, isBold: false)
-            mgmtSnapshot.append([mgmtHeader])
-            let mgmtChildren = destinations.map { SidebarItem.destination(id: $0.id, section: .destinations) }
-            mgmtSnapshot.append(mgmtChildren, to: mgmtHeader)
-            mgmtSnapshot.expand([mgmtHeader])
-            dataSource.apply(mgmtSnapshot, to: .destinations, animatingDifferences: animated)
-        }
+        guard let outline = makeOutline() else { return }
+        self.outline = outline
+        shownDestinations = Dictionary(uniqueKeysWithValues: OpenMDictDestination.forSidebar.map { ($0.id, $0) })
 
-        // Cache the signature so applySubscriptionSnapshot() can skip
-        // redundant applies that would cause UIKit to reset accessories
-        // on outline parent items (DefaultGroupCell iCloud button bug).
-        lastSnapshotSignature = buildSnapshotSignature()
+        for section in Section.allCases {
+            // A section without rows, such as the management section in
+            // compact sidebar mode, is applied empty.
+            var snapshot = NSDiffableDataSourceSectionSnapshot<LibrarySidebarItem>()
+            if let root = outline.root(of: section) {
+                append(root, to: nil, in: &snapshot)
+                if !isTutorialCollapsed(section) {
+                    snapshot.expand([root.item])
+                }
+            }
+            dataSource.apply(snapshot, to: section, animatingDifferences: animated)
+        }
+    }
+
+    /// Adds `row` and the rows below it; a group is unfolded.
+    private func append(_ row: LibrarySidebarOutline.Row, to parent: LibrarySidebarItem?,
+                        in snapshot: inout NSDiffableDataSourceSectionSnapshot<LibrarySidebarItem>) {
+        snapshot.append([row.item], to: parent)
+        for child in row.children {
+            append(child, to: row.item, in: &snapshot)
+        }
+        if parent != nil, row.item.kind == .collection {
+            snapshot.expand([row.item])
+        }
+    }
+
+    private func isTutorialCollapsed(_ section: Section) -> Bool {
+        switch section {
+        case .sources: isTutorialMode && tutorialDefaultGroupCollapsed
+        case .collections: isTutorialMode && tutorialMyGroupsCollapsed
+        case .destinations: false
+        }
     }
     
     // MARK: - State Update
@@ -702,7 +656,7 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
 
     private func select(_ destination: OpenMDictDestination) {
         guard isViewLoaded,
-              let indexPath = dataSource.indexPath(for: .destination(id: destination.rawValue, section: .destinations)) else { return }
+              let indexPath = dataSource.indexPath(for: .destination(destination.rawValue, in: .destinations)) else { return }
         // Deselect all other items
         for selectedIndexPath in collectionView.indexPathsForSelectedItems ?? [] {
             if selectedIndexPath != indexPath {
@@ -721,7 +675,7 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
             (.importDictionary, .sources), (.importDictionary, .destinations), (.addGroup, .destinations),
         ]
         for (destination, section) in items {
-            let item = SidebarItem.destination(id: destination.rawValue, section: section)
+            let item = LibrarySidebarItem.destination(destination.rawValue, in: section)
             if let indexPath = dataSource.indexPath(for: item) {
                 collectionView.deselectItem(at: indexPath, animated: true)
             }
@@ -757,12 +711,12 @@ extension DictionaryListViewController: UICollectionViewDelegate {
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
         guard let item = dataSource.itemIdentifier(for: indexPath) else { return false }
         
-        switch item {
+        switch item.kind {
         case .header:
             // Headers should not be selectable
             return false
             
-        case .group:
+        case .collection:
             // In edit mode, groups are not selectable (only drag reorder allowed)
             // Exit edit mode is only via Done button or navigating to a management action
             if isEditing {
@@ -770,7 +724,7 @@ extension DictionaryListViewController: UICollectionViewDelegate {
             }
             return true
             
-        case .dictionary(let dictId, _):
+        case .source:
             // In edit mode, dictionaries are not selectable
             // (info button tap is handled separately, not via selection)
             if isEditing {
@@ -778,7 +732,7 @@ extension DictionaryListViewController: UICollectionViewDelegate {
             }
             
             // Only allow selecting loaded dictionaries
-            guard let dict = dictionaryProvider.dict(id: dictId) else { return false }
+            guard let dict = dictionaryProvider.dict(id: item.id) else { return false }
             if dict.state != .loaded {
                 let message = dict.state == .loading ? L10n.loading : L10n.Sidebar.dictionaryNotLoaded
                 print("⚠️ \(message): \(dict.metadata?.title ?? dict.id)")
@@ -786,23 +740,23 @@ extension DictionaryListViewController: UICollectionViewDelegate {
             }
             return true
             
-        case .destination(_, let section):
+        case .destination:
             // The management section is disabled in edit mode; the actions
             // inside the other sections are there for it.
-            return section != .destinations || !isEditing
+            return item.isInlineDestination || !isEditing
         }
     }
     
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         guard let item = dataSource.itemIdentifier(for: indexPath) else { return }
         
-        switch item {
+        switch item.kind {
         case .header:
             // Should not reach here due to shouldSelectItemAt
             break
             
-        case .group(let id, _):
-            guard let group = dictionaryProvider.group(id: id) else { return }
+        case .collection:
+            guard let group = dictionaryProvider.group(id: item.id) else { return }
             // Update state
             activeGroupId = group.id
             activeDict = nil
@@ -811,12 +765,12 @@ extension DictionaryListViewController: UICollectionViewDelegate {
             // Notify delegate
             onGroupSelected?(group)
             
-        case .dictionary(let dictId, let groupId):
-            guard let dict = dictionaryProvider.dict(id: dictId) else { return }
+        case .source:
+            guard let dict = dictionaryProvider.dict(id: item.id) else { return }
             // Note: unloaded dicts are already blocked by shouldSelectItemAt
             
             // Update state - track if selection was via mirror
-            let group = collection(groupId)
+            let group = item.collectionID.flatMap(collection)
             let isMirror = !(group?.isDefault ?? true)
             activeGroupId = nil
             activeDict = (dict.id, isMirror)
@@ -825,9 +779,9 @@ extension DictionaryListViewController: UICollectionViewDelegate {
             // Notify delegate
             onDictionarySelected?(dict)
             
-        case .destination(let id, let section):
-            guard let destination = shownDestinations[id] else { return }
-            if section != .destinations {
+        case .destination:
+            guard let destination = shownDestinations[item.id] else { return }
+            if item.isInlineDestination {
                 // An action inside another section: exit edit mode first
                 setEditing(false, animated: true)
             }
@@ -846,7 +800,7 @@ extension DictionaryListViewController: UICollectionViewDelegate {
                 // Trigger cell updates to remove active styling from other cells
                 invalidateVisibleCellConfigurations()
             }
-            if section != .destinations || !destination.staysSelected {
+            if item.isInlineDestination || !destination.staysSelected {
                 // An action, not a place the sidebar stays on
                 collectionView.deselectItem(at: indexPath, animated: true)
             }
@@ -879,9 +833,10 @@ extension DictionaryListViewController: UICollectionViewDelegate {
     
     func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
         guard let item = dataSource.itemIdentifier(for: indexPath) else { return nil }
+        let id = item.id
         
-        switch item {
-        case .group(let id, let isDefault) where !isDefault:
+        switch item.kind {
+        case .collection where item.section == .collections:
             return UIContextMenuConfiguration(actionProvider: { [weak self] _ in
                 guard let self else { return UIMenu(children: []) }
                 
@@ -924,7 +879,7 @@ extension DictionaryListViewController: UICollectionViewDelegate {
                 return UIMenu(children: [editAction, moveMenu, deleteAction])
             })
             
-        case .group(let id, let isDefault) where isDefault:
+        case .collection:
             return UIContextMenuConfiguration(actionProvider: { [weak self] _ in
                 let viewAction = UIAction(
                     title: L10n.Sidebar.viewInfo,
@@ -935,21 +890,21 @@ extension DictionaryListViewController: UICollectionViewDelegate {
                 return UIMenu(children: [viewAction])
             })
             
-        case .dictionary(let dictId, let groupId):
+        case .source:
             // Context menu on dictionaries in default group: Edit Info
-            guard collection(groupId)?.isDefault == true else { return nil }
+            guard let groupId = item.collectionID, collection(groupId)?.isDefault == true else { return nil }
             
             return UIContextMenuConfiguration(actionProvider: { [weak self] _ in
                 let editAction = UIAction(
                     title: L10n.Sidebar.editInfo,
                     image: UIImage(systemName: "info.circle")
                 ) { _ in
-                    self?.onDictionaryInfoSelected?(dictId)
+                    self?.onDictionaryInfoSelected?(id)
                 }
                 return UIMenu(children: [editAction])
             })
             
-        default:
+        case .header, .destination:
             return nil
         }
     }
