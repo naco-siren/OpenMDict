@@ -18,9 +18,9 @@ class LibrarySidebarCell: UICollectionViewListCell {
 
     /// What the row stands for. Nil until the row is first used.
     private(set) var item: LibrarySidebarItem?
-    private(set) weak var sidebar: DictionaryListViewController?
+    private(set) weak var sidebar: LibrarySidebarViewController?
 
-    func show(_ item: LibrarySidebarItem, in sidebar: DictionaryListViewController) {
+    func show(_ item: LibrarySidebarItem, in sidebar: LibrarySidebarViewController) {
         self.item = item
         self.sidebar = sidebar
     }
@@ -231,7 +231,7 @@ class AnySourceCell: LibrarySidebarCell {
     var source: SidebarSource?
 
     /// Reads the source again.
-    fileprivate func readSource(from sidebar: DictionaryListViewController, id: String) -> SidebarSource? {
+    fileprivate func readSource(from sidebar: LibrarySidebarViewController, id: String) -> SidebarSource? {
         guard let source else { return nil }
         let latest = sidebar.source(id) ?? source
         self.source = latest
