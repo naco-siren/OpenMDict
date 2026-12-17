@@ -583,10 +583,9 @@ class CompactTabBarController: UITabBarController {
             presentAICoachPOC()
         }
 
-        // M15 Phase 3.0.5 article-embedding POC. DEBUG-only entry — see
-        // CompactManagementViewController's `#if DEBUG` snapshot guard
-        // (and DictionaryListViewController for the regular-layout
-        // counterpart). Release builds never reach this closure.
+        // The article-embedding throughput test. OpenMDictDestination
+        // offers it in DEBUG builds only, so release builds never reach
+        // this closure.
         sidebarVC.onArticleEmbedPOCSelected = { [weak self] in
             guard let self else { return }
             hideSidebar()

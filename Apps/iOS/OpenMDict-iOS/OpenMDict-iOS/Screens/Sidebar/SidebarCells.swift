@@ -12,6 +12,7 @@
 import UIKit
 import OpenMDictKit
 import PadReaderCore
+import PadReaderUI
 
 // MARK: - State Provider Protocol
 
@@ -650,79 +651,30 @@ final class SidebarHeaderCell: UICollectionViewListCell {
     }
 }
 
-// MARK: - Management Action Cell
+// MARK: - Destination Cell
 
-/// Cell for management actions (Import Dictionary, Settings).
-/// Disabled (grayed out) when sidebar is in edit mode.
-final class ManagementActionCell: UICollectionViewListCell {
+/// Cell for a destination: a row of the management section, disabled
+/// (grayed out) while the sidebar is in edit mode, or an action inside
+/// another section, which is there for edit mode.
+final class SidebarDestinationCell: UICollectionViewListCell {
     
-    var item: SidebarItem?
+    var destination: SidebarDestination?
+    /// Whether this is an action inside another section.
+    var isInline = false
     weak var stateProvider: SidebarStateProvider?
     
     override func updateConfiguration(using state: UICellConfigurationState) {
         super.updateConfiguration(using: state)
-        guard let item = item else { return }
+        guard let destination = destination else { return }
         
         let isActive = state.isSelected || state.isHighlighted
         let isEditing = stateProvider?.isEditingMode ?? false
-        
-        // Import Dictionary and Add Group (edit-mode versions) are always enabled.
-        // Management section items are disabled during edit mode.
-        let isDisabled = isEditing && item != .importDictionary && item != .addGroup
+        let isDisabled = isEditing && !isInline
         
         var content = UIListContentConfiguration.sidebarCell()
+        content.text = destination.title
+        content.image = UIImage(systemName: destination.symbol)
         var bg = UIBackgroundConfiguration.listSidebarCell()
-        
-        switch item {
-        case .importDictionary:
-            content.text = L10n.Sidebar.importDictionary
-            content.image = UIImage(systemName: "plus.circle")
-        case .addGroup:
-            content.text = L10n.Sidebar.addNewGroup
-            content.image = UIImage(systemName: "folder.badge.plus")
-        case .bookmarks:
-            content.text = L10n.Sidebar.bookmarks
-            content.image = UIImage(systemName: "bookmark")
-        case .lookupHistory:
-            content.text = L10n.Sidebar.lookupHistory
-            content.image = UIImage(systemName: "clock.arrow.circlepath")
-        case .mgmtAddGroup:
-            content.text = L10n.Sidebar.addNewGroup
-            content.image = UIImage(systemName: "folder.badge.plus")
-        case .mgmtImportDictionary:
-            content.text = L10n.Sidebar.importDictionary
-            content.image = UIImage(systemName: "plus.circle")
-        case .managePresets:
-            content.text = L10n.Sidebar.downloadPresets
-            content.image = UIImage(systemName: "icloud.and.arrow.down")
-        case .newUserGuide:
-            content.text = L10n.Tutorial.title
-            content.image = UIImage(systemName: "graduationcap")
-        case .changeAppIcon:
-            content.text = L10n.AppIcon.title
-            content.image = UIImage(systemName: "app.badge.checkmark")
-        case .iCloudTroubleshoot:
-            content.text = L10n.Troubleshoot.title
-            content.image = UIImage(systemName: "key.icloud")
-        case .aiCoach:
-            content.text = L10n.Sidebar.aiCoach
-            content.image = UIImage(systemName: "apple.intelligence")
-        case .articleEmbedPOC:
-            // No L10n — DEBUG-only entry, English-only diagnostic label.
-            content.text = "Article Embed POC"
-            content.image = UIImage(systemName: "waveform.path.ecg")
-        case .articleIndex:
-            content.text = L10n.ArticleIndex.title
-            // `mail.and.text.magnifyingglass` is iOS 17+, but this entry is
-            // only ever shown on iOS 26+ (the feature's deployment floor),
-            // so the availability gap is moot.
-            content.image = UIImage(systemName: "mail.and.text.magnifyingglass")
-        case .settings:
-            content.text = L10n.Sidebar.appSettings
-            content.image = UIImage(systemName: "gearshape")
-        default:
-            break
-        }
         
         // Apply styling based on state
         if isDisabled {
@@ -737,8 +689,6 @@ final class ManagementActionCell: UICollectionViewListCell {
             content.imageProperties.tintColor = .white
 
             bg.backgroundColor = .systemBlue
-        } else {
-            // Normal state
         }
         
         contentConfiguration = content

@@ -16,6 +16,7 @@ import CloudKit
 import Combine
 import OpenMDictKit
 import PadReaderCore
+import PadReaderUI
 import UIKit
 
 class DictionaryListViewController: UIViewController, SidebarStateProvider {
@@ -90,9 +91,9 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
         tutorialDefaultGroupCollapsed = false
         guard let defaultGroup = dictionaryProvider.groups.first(where: { $0.isDefault }) else { return }
         let item = SidebarItem.group(id: defaultGroup.id, isDefault: true)
-        var snapshot = dataSource.snapshot(for: .defaultGroup)
+        var snapshot = dataSource.snapshot(for: .sources)
         snapshot.expand([item])
-        dataSource.apply(snapshot, to: .defaultGroup, animatingDifferences: animated)
+        dataSource.apply(snapshot, to: .sources, animatingDifferences: animated)
     }
 
     /// Handle info button tap from cell
@@ -303,12 +304,11 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
         SyncModeService.shared.isCloudSyncEnabled ? .available : nil
     }()
 
-    private enum Section: Int, CaseIterable {
-        case defaultGroup
-        case userGroups
-        case management
-    }
-    
+    private typealias Section = LibrarySidebarSection
+
+    /// The management section's rows as last shown, by id.
+    private var shownDestinations: [String: SidebarDestination] = [:]
+
     // MARK: - UI
     
     private lazy var collectionView: UICollectionView = {
@@ -623,10 +623,13 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
             cell.stateProvider = self
         }
         
-        // Management Action Cell
-        let actionReg = UICollectionView.CellRegistration<ManagementActionCell, SidebarItem> {
+        // Destination Cell
+        let destinationReg = UICollectionView.CellRegistration<SidebarDestinationCell, SidebarItem> {
             [weak self] cell, indexPath, item in
-            cell.item = item
+            guard case .destination(let id, let section) = item,
+                  let destination = self?.shownDestinations[id] else { return }
+            cell.destination = destination
+            cell.isInline = section != .destinations
             cell.stateProvider = self
         }
         
@@ -662,12 +665,9 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
                         using: userDictReg, for: indexPath, item: (dictId, groupId)
                     )
                 
-            case .importDictionary, .addGroup, .bookmarks, .lookupHistory,
-                 .mgmtAddGroup, .mgmtImportDictionary, .managePresets,
-                 .newUserGuide, .changeAppIcon, .iCloudTroubleshoot, .aiCoach,
-                 .articleEmbedPOC, .articleIndex, .settings:
+            case .destination:
                 return collectionView.dequeueConfiguredReusableCell(
-                    using: actionReg, for: indexPath, item: item
+                    using: destinationReg, for: indexPath, item: item
                 )
             }
         }
@@ -699,46 +699,29 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
     private func buildSnapshotSignature() -> [Section: [SidebarItem]] {
         guard let defaultGroup = groups.first(where: { $0.isDefault }) else { return [:] }
         let userGroups = groups.filter { !$0.isDefault }
+        let destinations = OpenMDictDestination.forSidebar
 
         var defaultItems: [SidebarItem] = [.group(id: defaultGroup.id, isDefault: true)]
         defaultItems += defaultGroup.items.map { .dictionary(id: $0.id, groupId: defaultGroup.id) }
-        if isEditing || defaultGroup.items.isEmpty { defaultItems.append(.importDictionary) }
+        if isEditing || defaultGroup.items.isEmpty { defaultItems += inlineItems(destinations, in: .sources) }
 
         var userItems: [SidebarItem] = [.header(L10n.Sidebar.myGroups, isBold: false)]
         for group in userGroups {
             userItems.append(.group(id: group.id, isDefault: false))
             userItems += group.items.map { .dictionary(id: $0.id, groupId: group.id) }
         }
-        if isEditing || userGroups.isEmpty { userItems.append(.addGroup) }
+        if isEditing || userGroups.isEmpty { userItems += inlineItems(destinations, in: .collections) }
 
-        let mgmtItems: [SidebarItem]
-        if isCompactSidebarMode {
-            mgmtItems = []
-        } else {
-            var actions: [SidebarItem] = [
-                .header(L10n.Sidebar.management, isBold: false),
-            ]
-            // M14 POC: AI Coach sits at the top of the Management section
-            // when enabled — it's the most prominent new capability and we
-            // want users to find it first.
-            if AICoach.isVisible {
-                actions.append(.aiCoach)
-            }
-            actions.append(contentsOf: [
-                .bookmarks, .lookupHistory, .mgmtAddGroup, .mgmtImportDictionary, .managePresets,
-                .newUserGuide, .iCloudTroubleshoot, .changeAppIcon,
-            ])
-            // M15: article-content search indexing (iOS 26+ + feature available).
-            // MUST match applySnapshot()'s condition exactly, or the
-            // signature-diff skip-logic falsely no-ops and resets accessories.
-            if ArticleIndexCoordinator.shared.isAvailable {
-                actions.append(.articleIndex)
-            }
-            actions.append(.settings)
-            mgmtItems = actions
-        }
+        let mgmtItems: [SidebarItem] = isCompactSidebarMode ? [] :
+            [.header(L10n.Sidebar.management, isBold: false)]
+            + destinations.map { .destination(id: $0.id, section: .destinations) }
 
-        return [.defaultGroup: defaultItems, .userGroups: userItems, .management: mgmtItems]
+        return [.sources: defaultItems, .collections: userItems, .destinations: mgmtItems]
+    }
+
+    /// The actions offered below the rows of `section`.
+    private func inlineItems(_ destinations: [SidebarDestination], in section: Section) -> [SidebarItem] {
+        destinations.filter { $0.inlineSection == section }.map { .destination(id: $0.id, section: section) }
     }
 
     func applySnapshot(animated: Bool) {
@@ -747,6 +730,8 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
         }
         
         let userGroups = groups.filter { !$0.isDefault }
+        let destinations = OpenMDictDestination.forSidebar
+        shownDestinations = Dictionary(uniqueKeysWithValues: destinations.map { ($0.id, $0) })
         
         // Section 0: Default Group (All Dictionaries) - no header wrapper
         var defaultSnapshot = NSDiffableDataSourceSectionSnapshot<SidebarItem>()
@@ -758,14 +743,14 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
         
         // Add "Import Dictionary" at the end (visible in Edit mode or when no dicts exist)
         if isEditing || defaultGroup.items.isEmpty {
-            defaultChildren.append(.importDictionary)
+            defaultChildren += inlineItems(destinations, in: .sources)
         }
         
         defaultSnapshot.append(defaultChildren, to: defaultGroupItem)
         if !(isTutorialMode && tutorialDefaultGroupCollapsed) {
             defaultSnapshot.expand([defaultGroupItem])
         }
-        dataSource.apply(defaultSnapshot, to: .defaultGroup, animatingDifferences: animated)
+        dataSource.apply(defaultSnapshot, to: .sources, animatingDifferences: animated)
         
         // Section 1: My Groups - with header
         var userSnapshot = NSDiffableDataSourceSectionSnapshot<SidebarItem>()
@@ -780,46 +765,27 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
         }
         // "Add new group" - visible in edit mode or when no user groups exist
         if isEditing || userGroups.isEmpty {
-            userSnapshot.append([.addGroup], to: userHeader)
+            userSnapshot.append(inlineItems(destinations, in: .collections), to: userHeader)
         }
         if !(isTutorialMode && tutorialMyGroupsCollapsed) {
             userSnapshot.expand([userHeader])
         }
-        dataSource.apply(userSnapshot, to: .userGroups, animatingDifferences: animated)
+        dataSource.apply(userSnapshot, to: .collections, animatingDifferences: animated)
         
         // Section 2: Management - with header (hidden in compact sidebar mode
         // because all management actions live in the dedicated Management tab).
         if isCompactSidebarMode {
             // Apply an empty section snapshot to clear any existing management items
             let emptyMgmt = NSDiffableDataSourceSectionSnapshot<SidebarItem>()
-            dataSource.apply(emptyMgmt, to: .management, animatingDifferences: animated)
+            dataSource.apply(emptyMgmt, to: .destinations, animatingDifferences: animated)
         } else {
             var mgmtSnapshot = NSDiffableDataSourceSectionSnapshot<SidebarItem>()
             let mgmtHeader = SidebarItem.header(L10n.Sidebar.management, isBold: false)
             mgmtSnapshot.append([mgmtHeader])
-            var mgmtChildren: [SidebarItem] = []
-            // M14 POC: AI Coach at the top of the section when enabled.
-            if AICoach.isVisible {
-                mgmtChildren.append(.aiCoach)
-            }
-            mgmtChildren.append(contentsOf: [
-                .bookmarks, .lookupHistory, .mgmtAddGroup, .mgmtImportDictionary, .managePresets,
-                .newUserGuide, .iCloudTroubleshoot, .changeAppIcon,
-            ])
-            // M15: article-content search indexing (iOS 26+ + feature available).
-            // MUST match buildSnapshotSignature()'s condition exactly.
-            if ArticleIndexCoordinator.shared.isAvailable {
-                mgmtChildren.append(.articleIndex)
-            }
-            mgmtChildren.append(.settings)
-            // M15 Phase 3.0.5 article-embedding POC entry. DEBUG-only; never
-            // appears in Release builds. Tap routes to ArticleEmbedPOCViewController.
-            #if DEBUG
-            mgmtChildren.append(.articleEmbedPOC)
-            #endif
+            let mgmtChildren = destinations.map { SidebarItem.destination(id: $0.id, section: .destinations) }
             mgmtSnapshot.append(mgmtChildren, to: mgmtHeader)
             mgmtSnapshot.expand([mgmtHeader])
-            dataSource.apply(mgmtSnapshot, to: .management, animatingDifferences: animated)
+            dataSource.apply(mgmtSnapshot, to: .destinations, animatingDifferences: animated)
         }
 
         // Cache the signature so applySubscriptionSnapshot() can skip
@@ -875,56 +841,21 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
     }
     
     /// Programmatically select the Bookmarks sidebar item (called by keyboard shortcut)
-    func selectBookmarksItem() {
-        guard isViewLoaded,
-              let indexPath = dataSource.indexPath(for: .bookmarks) else { return }
-        // Deselect all other items
-        for selectedIndexPath in collectionView.indexPathsForSelectedItems ?? [] {
-            if selectedIndexPath != indexPath {
-                collectionView.deselectItem(at: selectedIndexPath, animated: false)
-            }
-        }
-        collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
-        activeGroupId = nil
-        activeDict = nil
-        invalidateVisibleCellConfigurations()
-    }
+    func selectBookmarksItem() { select(.bookmarks) }
 
     /// Programmatically select the Lookup History sidebar item (called by keyboard shortcut)
-    func selectLookupHistoryItem() {
-        guard isViewLoaded,
-              let indexPath = dataSource.indexPath(for: .lookupHistory) else { return }
-        // Deselect all other items
-        for selectedIndexPath in collectionView.indexPathsForSelectedItems ?? [] {
-            if selectedIndexPath != indexPath {
-                collectionView.deselectItem(at: selectedIndexPath, animated: false)
-            }
-        }
-        collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
-        activeGroupId = nil
-        activeDict = nil
-        invalidateVisibleCellConfigurations()
-    }
+    func selectLookupHistoryItem() { select(.lookupHistory) }
 
     /// Programmatically select the management "Add New Group" sidebar item
-    func selectMgmtAddGroupItem() {
-        guard isViewLoaded,
-              let indexPath = dataSource.indexPath(for: .mgmtAddGroup) else { return }
-        for selectedIndexPath in collectionView.indexPathsForSelectedItems ?? [] {
-            if selectedIndexPath != indexPath {
-                collectionView.deselectItem(at: selectedIndexPath, animated: false)
-            }
-        }
-        collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
-        activeGroupId = nil
-        activeDict = nil
-        invalidateVisibleCellConfigurations()
-    }
+    func selectMgmtAddGroupItem() { select(.addGroup) }
 
     /// Programmatically select the management "Import Dictionary" sidebar item
-    func selectMgmtImportItem() {
+    func selectMgmtImportItem() { select(.importDictionary) }
+
+    private func select(_ destination: OpenMDictDestination) {
         guard isViewLoaded,
-              let indexPath = dataSource.indexPath(for: .mgmtImportDictionary) else { return }
+              let indexPath = dataSource.indexPath(for: .destination(id: destination.rawValue, section: .destinations)) else { return }
+        // Deselect all other items
         for selectedIndexPath in collectionView.indexPathsForSelectedItems ?? [] {
             if selectedIndexPath != indexPath {
                 collectionView.deselectItem(at: selectedIndexPath, animated: false)
@@ -938,8 +869,11 @@ class DictionaryListViewController: UIViewController, SidebarStateProvider {
 
     /// Deselect management-related items (called when switching back to lookup mode)
     func deselectManagementItems() {
-        let items: [SidebarItem] = [.importDictionary, .mgmtImportDictionary, .mgmtAddGroup]
-        for item in items {
+        let items: [(OpenMDictDestination, Section)] = [
+            (.importDictionary, .sources), (.importDictionary, .destinations), (.addGroup, .destinations),
+        ]
+        for (destination, section) in items {
+            let item = SidebarItem.destination(id: destination.rawValue, section: section)
             if let indexPath = dataSource.indexPath(for: item) {
                 collectionView.deselectItem(at: indexPath, animated: true)
             }
@@ -1004,55 +938,10 @@ extension DictionaryListViewController: UICollectionViewDelegate {
             }
             return true
             
-        case .importDictionary:
-            // Import Dictionary: visible in edit mode or when no dicts exist
-            return true
-            
-        case .addGroup:
-            // Add new group is visible in edit mode or when no user groups, always selectable
-            return true
-            
-        case .bookmarks:
-            // Bookmarks disabled in edit mode
-            return !isEditing
-
-        case .lookupHistory:
-            // Lookup history disabled in edit mode
-            return !isEditing
-
-        case .mgmtAddGroup:
-            // Management section redundant "Add New Group" — disabled in edit mode
-            return !isEditing
-
-        case .mgmtImportDictionary:
-            // Management section redundant "Import Dictionary" — disabled in edit mode
-            return !isEditing
-
-        case .managePresets:
-            // Management actions are disabled in edit mode
-            return !isEditing
-
-        case .newUserGuide:
-            return !isEditing
-
-        case .changeAppIcon:
-            return !isEditing
-
-        case .iCloudTroubleshoot:
-            return !isEditing
-
-        case .aiCoach:
-            return !isEditing
-
-        case .articleEmbedPOC:
-            return !isEditing
-
-        case .articleIndex:
-            return !isEditing
-
-        case .settings:
-            // Management actions are disabled in edit mode
-            return !isEditing
+        case .destination(_, let section):
+            // The management section is disabled in edit mode; the actions
+            // inside the other sections are there for it.
+            return section != .destinations || !isEditing
         }
     }
     
@@ -1088,131 +977,50 @@ extension DictionaryListViewController: UICollectionViewDelegate {
             // Notify delegate
             onDictionarySelected?(dict)
             
-        case .importDictionary:
-            // Exit edit mode first
-            setEditing(false, animated: true)
-
-            // Clear active state so other cells don't show as active
-            activeGroupId = nil
-            activeDict = nil
-
-            // Deselect all other items except this one
-            for selectedIndexPath in collectionView.indexPathsForSelectedItems ?? [] {
-                if selectedIndexPath != indexPath {
-                    collectionView.deselectItem(at: selectedIndexPath, animated: true)
-                }
+        case .destination(let id, let section):
+            guard let destination = shownDestinations[id] else { return }
+            if section != .destinations {
+                // An action inside another section: exit edit mode first
+                setEditing(false, animated: true)
             }
+            if destination.staysSelected {
+                // Clear active state so other cells don't show as active
+                activeGroupId = nil
+                activeDict = nil
 
-            // Trigger cell updates to remove active styling from other cells
-            invalidateVisibleCellConfigurations()
-
-            // Deselect self (action cell, not a navigation destination)
-            collectionView.deselectItem(at: indexPath, animated: true)
-
-            // Notify delegate to switch to management mode
-            onImportDictionarySelected?()
-
-        case .addGroup:
-            // Exit edit mode first
-            setEditing(false, animated: true)
-
-            // Clear active state
-            activeGroupId = nil
-            activeDict = nil
-
-            // Deselect all other items except this one
-            for selectedIndexPath in collectionView.indexPathsForSelectedItems ?? [] {
-                if selectedIndexPath != indexPath {
-                    collectionView.deselectItem(at: selectedIndexPath, animated: true)
+                // Deselect all other items except this one
+                for selectedIndexPath in collectionView.indexPathsForSelectedItems ?? [] {
+                    if selectedIndexPath != indexPath {
+                        collectionView.deselectItem(at: selectedIndexPath, animated: true)
+                    }
                 }
+
+                // Trigger cell updates to remove active styling from other cells
+                invalidateVisibleCellConfigurations()
             }
-
-            invalidateVisibleCellConfigurations()
-
-            // Deselect self (action cell, not a navigation destination)
-            collectionView.deselectItem(at: indexPath, animated: true)
-
-            // Notify delegate to create and manage new group
-            onAddGroupSelected?()
-            
-        case .bookmarks:
-            // Navigation destination — keep selected, deselect others
-            activeGroupId = nil
-            activeDict = nil
-            for selectedIndexPath in collectionView.indexPathsForSelectedItems ?? [] {
-                if selectedIndexPath != indexPath {
-                    collectionView.deselectItem(at: selectedIndexPath, animated: true)
-                }
+            if section != .destinations || !destination.staysSelected {
+                // An action, not a place the sidebar stays on
+                collectionView.deselectItem(at: indexPath, animated: true)
             }
-            invalidateVisibleCellConfigurations()
-            onBookmarksSelected?()
-
-        case .lookupHistory:
-            // Navigation destination — keep selected, deselect others
-            activeGroupId = nil
-            activeDict = nil
-            for selectedIndexPath in collectionView.indexPathsForSelectedItems ?? [] {
-                if selectedIndexPath != indexPath {
-                    collectionView.deselectItem(at: selectedIndexPath, animated: true)
-                }
-            }
-            invalidateVisibleCellConfigurations()
-            onLookupHistorySelected?()
-
-        case .mgmtAddGroup:
-            // Management "Add New Group" — keep selected, deselect others
-            activeGroupId = nil
-            activeDict = nil
-            for selectedIndexPath in collectionView.indexPathsForSelectedItems ?? [] {
-                if selectedIndexPath != indexPath {
-                    collectionView.deselectItem(at: selectedIndexPath, animated: true)
-                }
-            }
-            invalidateVisibleCellConfigurations()
-            onAddGroupSelected?()
-
-        case .mgmtImportDictionary:
-            // Management "Import Dictionary" — keep selected, deselect others
-            activeGroupId = nil
-            activeDict = nil
-            for selectedIndexPath in collectionView.indexPathsForSelectedItems ?? [] {
-                if selectedIndexPath != indexPath {
-                    collectionView.deselectItem(at: selectedIndexPath, animated: true)
-                }
-            }
-            invalidateVisibleCellConfigurations()
-            onImportDictionarySelected?()
-
-        case .managePresets:
-            collectionView.deselectItem(at: indexPath, animated: true)
-            onManagePresetsSelected?()
-
-        case .newUserGuide:
-            collectionView.deselectItem(at: indexPath, animated: true)
-            onNewUserGuideSelected?()
-
-        case .changeAppIcon:
-            collectionView.deselectItem(at: indexPath, animated: true)
-            onChangeAppIconSelected?()
-
-        case .articleIndex:
-            collectionView.deselectItem(at: indexPath, animated: true)
-            onArticleIndexSelected?()
-
-        case .iCloudTroubleshoot:
-            collectionView.deselectItem(at: indexPath, animated: true)
-            onTroubleshootSelected?()
-
-        case .aiCoach:
-            collectionView.deselectItem(at: indexPath, animated: true)
-            onAICoachSelected?()
-
-        case .articleEmbedPOC:
-            collectionView.deselectItem(at: indexPath, animated: true)
-            onArticleEmbedPOCSelected?()
-
+            open(destination)
+        }
+    }
+    
+    private func open(_ destination: SidebarDestination) {
+        guard let place = OpenMDictDestination(rawValue: destination.id) else { return }
+        switch place {
+        case .aiCoach: onAICoachSelected?()
+        case .bookmarks: onBookmarksSelected?()
+        case .lookupHistory: onLookupHistorySelected?()
+        case .addGroup: onAddGroupSelected?()
+        case .importDictionary: onImportDictionarySelected?()
+        case .managePresets: onManagePresetsSelected?()
+        case .newUserGuide: onNewUserGuideSelected?()
+        case .iCloudTroubleshoot: onTroubleshootSelected?()
+        case .changeAppIcon: onChangeAppIconSelected?()
+        case .articleIndex: onArticleIndexSelected?()
+        case .articleEmbedPOC: onArticleEmbedPOCSelected?()
         case .settings:
-            collectionView.deselectItem(at: indexPath, animated: true)
             if let url = URL(string: UIApplication.openSettingsURLString) {
                 UIApplication.shared.open(url)
             }

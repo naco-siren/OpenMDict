@@ -320,11 +320,10 @@ class MainSplitViewController: UISplitViewController {
             self?.showAICoachPOC()
         }
 
-        // M15 Phase 3.0.5 article-embedding POC. DEBUG-only — see the
-        // `#if DEBUG` block in DictionaryListViewController that appends
-        // `.articleEmbedPOC` to mgmtChildren; in release the row never
-        // appears so this handler is dead code, but registering it
-        // unconditionally avoids #if DEBUG'ing the callback wiring too.
+        // The article-embedding throughput test. OpenMDictDestination
+        // offers its row in DEBUG builds only; in release this handler is
+        // never called, but registering it unconditionally avoids
+        // #if DEBUG'ing the callback wiring too.
         dictionaryListVC.onArticleEmbedPOCSelected = { [weak self] in
             self?.showArticleEmbedPOC()
         }
@@ -711,7 +710,7 @@ class MainSplitViewController: UISplitViewController {
 
     /// Present the article-embedding throughput POC fullscreen. Wired only
     /// in DEBUG (the sidebar row that triggers this is gated by
-    /// `#if DEBUG` in DictionaryListViewController).
+    /// `#if DEBUG` in OpenMDictDestination).
     private func showArticleEmbedPOC() {
         let poc = ArticleEmbedPOCViewController()
         let nav = UINavigationController(rootViewController: poc)

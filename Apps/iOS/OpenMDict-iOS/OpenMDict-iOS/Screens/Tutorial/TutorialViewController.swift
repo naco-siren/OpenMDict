@@ -1316,9 +1316,9 @@ final class TutorialViewController: UIViewController {
                 // Regular: find "Import Dictionary" management action in the sidebar
                 guard let sidebarVC = embeddedSidebarVC,
                       let cv = sidebarVC.view.subviews.compactMap({ $0 as? UICollectionView }).first else { return nil }
-                for cell in cv.visibleCells where cell is ManagementActionCell {
-                    if let actionCell = cell as? ManagementActionCell,
-                       actionCell.item == .mgmtImportDictionary {
+                for cell in cv.visibleCells {
+                    if let destinationCell = cell as? SidebarDestinationCell, !destinationCell.isInline,
+                       destinationCell.destination?.id == OpenMDictDestination.importDictionary.rawValue {
                         return cell.convert(cell.bounds, to: view)
                     }
                 }
@@ -1366,12 +1366,12 @@ final class TutorialViewController: UIViewController {
         case .sidebarAddGroup:
             guard let sidebarVC = embeddedSidebarVC,
                   let cv = sidebarVC.view.subviews.compactMap({ $0 as? UICollectionView }).first else { return nil }
-            // Regular: "Add New Group" in management section (.mgmtAddGroup)
-            // Compact: "Add New Group" in My Groups section (.addGroup)
-            let targetItem: SidebarItem = isGuideCompact ? .addGroup : .mgmtAddGroup
-            for cell in cv.visibleCells where cell is ManagementActionCell {
-                if let actionCell = cell as? ManagementActionCell,
-                   actionCell.item == targetItem {
+            // Regular: "Add New Group" in the management section
+            // Compact: "Add New Group" in the My Groups section
+            for cell in cv.visibleCells {
+                if let destinationCell = cell as? SidebarDestinationCell,
+                   destinationCell.isInline == isGuideCompact,
+                   destinationCell.destination?.id == OpenMDictDestination.addGroup.rawValue {
                     return cell.convert(cell.bounds, to: view)
                 }
             }
