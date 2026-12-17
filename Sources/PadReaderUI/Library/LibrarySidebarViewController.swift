@@ -1,6 +1,6 @@
 //
 //  LibrarySidebarViewController.swift
-//  OpenMDict-iOS
+//  PadReaderUI
 //
 //  The library as an outline: the default collection with every source, the
 //  collections the user made with their sources, and the app's other
@@ -17,56 +17,57 @@
 //  destinations there are, and is told by callbacks what the user picked.
 //
 
+#if os(iOS)
 import Combine
 import PadReaderCore
-import PadReaderUI
 import UIKit
 
 /// The library sidebar. An app passes its library, wording and symbols to
 /// the initializer and subclasses it for its destinations, folding and hooks.
-class LibrarySidebarViewController: UIViewController {
+@MainActor
+open class LibrarySidebarViewController: UIViewController {
 
     // MARK: - Callbacks
 
     /// The user selected the collection with this id.
-    var onCollectionSelected: ((String) -> Void)?
+    public var onCollectionSelected: ((String) -> Void)?
     /// The user selected the source with this id, which is ready.
-    var onSourceSelected: ((String) -> Void)?
+    public var onSourceSelected: ((String) -> Void)?
     /// The user tapped a destination. The sidebar opens nothing itself.
-    var onDestinationSelected: ((SidebarDestination) -> Void)?
+    public var onDestinationSelected: ((SidebarDestination) -> Void)?
     /// The user asked for the details of the collection with this id.
-    var onCollectionInfoSelected: ((String) -> Void)?
+    public var onCollectionInfoSelected: ((String) -> Void)?
     /// The user asked for the details of the source with this id.
-    var onSourceInfoSelected: ((String) -> Void)?
+    public var onSourceInfoSelected: ((String) -> Void)?
     /// Editing began or ended. Called before the rows change.
-    var onEditingChanged: ((Bool) -> Void)?
+    public var onEditingChanged: ((Bool) -> Void)?
 
     // MARK: - What an app decides
 
     /// The app's destinations, in order, each id once. Read each time the
     /// rows are listed or a scene becomes active, so which ones there are
     /// and what they say can depend on a setting.
-    var destinations: [SidebarDestination] { [] }
+    open var destinations: [SidebarDestination] { [] }
 
     /// The sections that are folded up each time the rows are listed. The
     /// others are unfolded then, also where the user folded them.
-    var collapsedSections: Set<LibrarySidebarSection> { [] }
+    open var collapsedSections: Set<LibrarySidebarSection> { [] }
 
     /// Called when the user taps the sign of the sync on a row: a source, a
     /// collection, or the heading of the collections. The sign of the
     /// default collection stands for every source.
-    func syncStatusTapped(on item: LibrarySidebarItem) {}
+    open func syncStatusTapped(on item: LibrarySidebarItem) {}
 
     /// Called when a scene becomes active, before the rows are listed
     /// again if they differ.
-    func sceneDidActivate() {}
+    open func sceneDidActivate() {}
 
     /// Called when the user taps, outside editing, the row of a source that
     /// is not ready, or the details button of a source that is not ready or
     /// not in the library. Nothing else happens then.
     ///
     /// - Parameter details: Whether it was the details button.
-    func unavailableSourceTapped(_ id: String, details: Bool) {}
+    open func unavailableSourceTapped(_ id: String, details: Bool) {}
 
     // MARK: - State
 
@@ -78,12 +79,12 @@ class LibrarySidebarViewController: UIViewController {
     /// its tabs and lists the destinations in one of them: the section of
     /// destinations is left out, and the list starts below the navigation
     /// bar. Set before the view loads.
-    var isCompactSidebarMode = false
+    public var isCompactSidebarMode = false
 
     /// Whether the columns beside the sidebar show what is selected in it,
     /// so that the selected collection or source is highlighted. After a
     /// change call `setNeedsUpdateAllCells()`.
-    var isBrowsing = true
+    public var isBrowsing = true
 
     /// The selected collection.
     private(set) var activeCollectionID: String?
@@ -106,7 +107,7 @@ class LibrarySidebarViewController: UIViewController {
     ///   - dataSource: The library. The sidebar holds it strongly.
     ///   - strings: The sidebar's wording.
     ///   - symbols: The symbols of sources and collections.
-    init(
+    public init(
         dataSource: any LibrarySidebarDataSource,
         strings: LibrarySidebarStrings = .english,
         symbols: LibrarySidebarSymbols
@@ -119,7 +120,7 @@ class LibrarySidebarViewController: UIViewController {
     }
 
     /// Not supported: a sidebar is created in code.
-    required init?(coder: NSCoder) {
+    public required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
     }
 
@@ -127,7 +128,7 @@ class LibrarySidebarViewController: UIViewController {
 
     /// Lists the library, follows its changes, and selects the collection
     /// set before the view was loaded.
-    override func viewDidLoad() {
+    open override func viewDidLoad() {
         super.viewDidLoad()
 
         navigationItem.backButtonDisplayMode = .minimal
@@ -174,7 +175,7 @@ class LibrarySidebarViewController: UIViewController {
         }
     }
 
-    override func setEditing(_ editing: Bool, animated: Bool) {
+    open override func setEditing(_ editing: Bool, animated: Bool) {
         super.setEditing(editing, animated: animated)
         onEditingChanged?(editing)
         listRows(animated: animated)
@@ -290,7 +291,7 @@ class LibrarySidebarViewController: UIViewController {
 
     /// Lists the rows again, with every section unfolded but those in
     /// `collapsedSections`. Does nothing before the view loads.
-    func reloadData() {
+    public func reloadData() {
         listRows(animated: true)
     }
 
@@ -350,7 +351,7 @@ class LibrarySidebarViewController: UIViewController {
 
     /// Unfolds `section` without listing its rows again. Does nothing
     /// before the view loads.
-    func expand(_ section: LibrarySidebarSection, animated: Bool) {
+    public func expand(_ section: LibrarySidebarSection, animated: Bool) {
         guard isViewLoaded else { return }
         var snapshot = rows.snapshot(for: section)
         guard let root = snapshot.rootItems.first else { return }
@@ -362,7 +363,7 @@ class LibrarySidebarViewController: UIViewController {
 
     /// Tells every row on screen that what it shows may have changed. Each
     /// reads it again when it updates.
-    func setNeedsUpdateAllCells() {
+    public func setNeedsUpdateAllCells() {
         for cell in collectionView.visibleCells {
             cell.setNeedsUpdateConfiguration()
         }
@@ -382,7 +383,7 @@ class LibrarySidebarViewController: UIViewController {
     }
 
     /// The frames in `view` of the rows on screen that match.
-    func frames(in view: UIView, where matches: (LibrarySidebarItem) -> Bool) -> [CGRect] {
+    public func frames(in view: UIView, where matches: (LibrarySidebarItem) -> Bool) -> [CGRect] {
         collectionView.visibleCells.compactMap { cell in
             guard let item = (cell as? LibrarySidebarCell)?.item, matches(item) else { return nil }
             return cell.convert(cell.bounds, to: view)
@@ -393,7 +394,7 @@ class LibrarySidebarViewController: UIViewController {
 
     /// Selects the collection `id` without calling back. Before the view
     /// loads the selection is kept until then.
-    func setActiveCollection(_ id: String) {
+    public func setActiveCollection(_ id: String) {
         activeCollectionID = id
         activeSourceID = nil
         if isViewLoaded {
@@ -413,7 +414,7 @@ class LibrarySidebarViewController: UIViewController {
     /// Selects the source `id` without calling back, in the first
     /// collection that is unfolded and has it. Before the view loads, or
     /// when no such row shows, its rows are highlighted only.
-    func setActiveSource(_ id: String) {
+    public func setActiveSource(_ id: String) {
         activeCollectionID = nil
         activeSourceID = id
         guard isViewLoaded else { return }
@@ -431,7 +432,7 @@ class LibrarySidebarViewController: UIViewController {
     /// Selects the destination `id` in the section of destinations, in
     /// place of everything else, without calling back. Does nothing while
     /// its row does not show.
-    func selectDestination(_ id: String) {
+    public func selectDestination(_ id: String) {
         guard isViewLoaded, let indexPath = rows.indexPath(for: .destination(id, in: .destinations)) else { return }
         deselectRows(except: indexPath, animated: false)
         collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
@@ -440,7 +441,7 @@ class LibrarySidebarViewController: UIViewController {
     }
 
     /// Takes the selection off `items`, where they show.
-    func deselect(_ items: [LibrarySidebarItem]) {
+    public func deselect(_ items: [LibrarySidebarItem]) {
         guard isViewLoaded else { return }
         for item in items {
             if let indexPath = rows.indexPath(for: item) {
@@ -638,3 +639,4 @@ class LibrarySidebarViewController: UIViewController {
         present(alert, animated: true)
     }
 }
+#endif

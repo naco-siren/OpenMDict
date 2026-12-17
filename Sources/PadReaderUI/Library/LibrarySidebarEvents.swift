@@ -1,6 +1,6 @@
 //
 //  LibrarySidebarEvents.swift
-//  OpenMDict-iOS
+//  PadReaderUI
 //
 //  Receives what UIKit reports to the sidebar's list: whether a row can be
 //  selected, taps, the context menu, and rows about to show.
@@ -9,10 +9,12 @@
 //  part of its interface, for each app's subclass to see and collide with.
 //
 
+#if os(iOS)
 import UIKit
 
 /// The delegate of the sidebar's list. UIKit holds it weakly, the sidebar
 /// strongly, and it holds the sidebar weakly.
+@MainActor
 final class LibrarySidebarEvents: NSObject, UICollectionViewDelegate {
     weak var sidebar: LibrarySidebarViewController?
 
@@ -36,3 +38,4 @@ final class LibrarySidebarEvents: NSObject, UICollectionViewDelegate {
         sidebar?.contextMenu(at: indexPath)
     }
 }
+#endif

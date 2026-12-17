@@ -1,6 +1,6 @@
 //
 //  LibrarySidebarItem.swift
-//  OpenMDict-iOS
+//  PadReaderUI
 //
 //  The rows of the sidebar, and the outline they form.
 //
@@ -12,13 +12,12 @@
 
 import Foundation
 import PadReaderCore
-import PadReaderUI
 
 /// What one row stands for. It holds ids only: what a row says is read when
 /// it is drawn.
-nonisolated struct LibrarySidebarItem: Hashable, Sendable {
+public struct LibrarySidebarItem: Hashable, Sendable {
 
-    nonisolated enum Kind: Sendable {
+    public enum Kind: Sendable {
         /// The heading of a section.
         case header
         case collection
@@ -26,14 +25,14 @@ nonisolated struct LibrarySidebarItem: Hashable, Sendable {
         case destination
     }
 
-    let kind: Kind
+    public let kind: Kind
     /// Where the row is. A collection in the sources section is the default
     /// one, and a destination outside the destinations section is offered
     /// below the rows of that section.
-    let section: LibrarySidebarSection
+    public let section: LibrarySidebarSection
     /// The id of the collection, source or destination; empty for a
     /// heading.
-    let id: String
+    public let id: String
     /// The collection a source is listed in.
     let collectionID: String?
 
@@ -57,7 +56,7 @@ nonisolated struct LibrarySidebarItem: Hashable, Sendable {
     }
 
     /// The row of the destination `id` in `section`.
-    static func destination(_ id: String, in section: LibrarySidebarSection) -> LibrarySidebarItem {
+    public static func destination(_ id: String, in section: LibrarySidebarSection) -> LibrarySidebarItem {
         LibrarySidebarItem(.destination, section, id: id)
     }
 
@@ -69,9 +68,9 @@ nonisolated struct LibrarySidebarItem: Hashable, Sendable {
 
 /// The rows of every section. Two outlines are equal when they list the
 /// same rows; which of them the user has folded is not part of it.
-nonisolated struct LibrarySidebarOutline: Equatable {
+struct LibrarySidebarOutline: Equatable {
 
-    nonisolated struct Row: Equatable {
+    struct Row: Equatable {
         let item: LibrarySidebarItem
         var children: [Row] = []
     }

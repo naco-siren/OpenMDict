@@ -1,14 +1,14 @@
 //
-//  SidebarCells.swift
-//  OpenMDict-iOS
+//  LibrarySidebarCells.swift
+//  PadReaderUI
 //
 //  The rows of the library sidebar. A row keeps its item and reads what it
 //  shows from the sidebar each time it updates, so the sidebar only has to
 //  tell rows to update, never which of them changed or how.
 //
 
+#if os(iOS)
 import PadReaderCore
-import PadReaderUI
 import UIKit
 
 // MARK: - Base
@@ -427,3 +427,4 @@ final class DestinationCell: LibrarySidebarCell {
         accessories = []
     }
 }
+#endif
