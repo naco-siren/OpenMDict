@@ -9,7 +9,8 @@
 //  `present(_:)`, outcomes come back through `onFinished`. The dictionary
 //  screens keep their own callback closures, which the tutorial sets
 //  directly; setting `onFinished` binds those closures to forward as flow
-//  outcomes. The group screens report through `onFinished` alone.
+//  outcomes. The group screens are PadReader's collection screens, which
+//  the framework builds over the library `collectionManagement` returns.
 //
 
 import UIKit
@@ -41,10 +42,11 @@ extension FlowSlot {
 /// its collection screens show.
 struct OpenMDictFlows: ReaderFlows {
     #if DEBUG
-    /// Launching with `-PadReaderForceFlowPlaceholders` registers no flows, so
-    /// both shells fall back to what the framework resolves for each role,
-    /// which is the placeholder for every role today. This exercises the
-    /// fallback path on real navigation without a fake app.
+    /// Launching with `-PadReaderForceFlowPlaceholders` registers no flows
+    /// and hands over no library, so both shells fall back to what the
+    /// framework resolves for each role, which is then the placeholder for
+    /// every role. This exercises the fallback path on real navigation
+    /// without a fake app.
     static let forcesPlaceholders = ProcessInfo.processInfo.arguments
         .contains("-PadReaderForceFlowPlaceholders")
     #endif
@@ -65,13 +67,19 @@ struct OpenMDictFlows: ReaderFlows {
             let vc = DictResourceEditorViewController()
             vc.presentation = presentation
             return vc
-        case .collectionInfo:
-            return CollectionInfoViewController(management: .openMDict(), presentation: presentation)
-        case .collectionMembers:
-            return CollectionMembersViewController(management: .openMDict(), presentation: presentation)
         default:
             return nil
         }
+    }
+
+    /// The group screens are the framework's collection screens over the
+    /// app's library. Every call builds a new library; all of them share
+    /// the service's one group session, which holds the draft.
+    var collectionManagement: CollectionManagement? {
+        #if DEBUG
+        if Self.forcesPlaceholders { return nil }
+        #endif
+        return .openMDict()
     }
 }
 

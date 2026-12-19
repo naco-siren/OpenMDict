@@ -115,7 +115,9 @@ public protocol CollectionManagementDataSource: AnyObject {
     func removeMember(_ sourceID: String, fromCollection id: String)
 }
 
-/// What the collection screens show and edit, and in which words.
+/// What the collection screens show and edit, and in which words. An app
+/// that returns one from `ReaderFlows.collectionManagement` gets both
+/// screens for the collection roles it does not build itself.
 @MainActor
 public struct CollectionManagement {
     /// Receives a diagnostic with the file and line that wrote it.

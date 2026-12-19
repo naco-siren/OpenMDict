@@ -29,6 +29,8 @@ struct FakeFlows: ReaderFlows {
     ) -> (any ManagementFlow)? {
         nil
     }
+
+    var collectionManagement: CollectionManagement? { nil }
 }
 
 /// Registers the fake domain's shelf screen for `.collectionInfo` and
@@ -40,6 +42,27 @@ struct FakeRegisteredFlows: ReaderFlows {
     ) -> (any ManagementFlow)? {
         guard role == .collectionInfo else { return nil }
         return FakeShelfInfoFlow(presentation: presentation)
+    }
+
+    var collectionManagement: CollectionManagement? { nil }
+}
+
+/// Hands the framework the archive's shelves, so the collection roles get
+/// the framework's screens, unless the shelf screen is registered.
+struct FakeShelfFlows: ReaderFlows {
+    let registersShelfInfo: Bool
+    let library = FakeShelfLibrary()
+
+    func makeFlow(
+        _ role: FlowRole,
+        presentation: ManagementPresentation
+    ) -> (any ManagementFlow)? {
+        guard registersShelfInfo, role == .collectionInfo else { return nil }
+        return FakeShelfInfoFlow(presentation: presentation)
+    }
+
+    var collectionManagement: CollectionManagement? {
+        CollectionManagement(dataSource: library, symbols: FakeReferenceDomain.shelfSymbols)
     }
 }
 

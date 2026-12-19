@@ -65,6 +65,56 @@ struct FlowResolutionTests {
         #expect(flows.resolveFlow(.boxLabels, presentation: .pushed) is UnimplementedFlowViewController)
     }
 
+    @Test("With a library the collection roles resolve to the framework's screens", arguments: [
+        ManagementPresentation.column, .pushed, .modal,
+    ])
+    func collectionScreensByDefault(presentation: ManagementPresentation) throws {
+        let flows = FakeShelfFlows(registersShelfInfo: false)
+
+        let info = try #require(
+            flows.resolveFlow(.collectionInfo, presentation: presentation) as? CollectionInfoViewController
+        )
+        #expect(info.presentation == presentation)
+        let members = try #require(
+            flows.resolveFlow(.collectionMembers, presentation: presentation) as? CollectionMembersViewController
+        )
+        #expect(members.presentation == presentation)
+
+        // Other roles still fall through to the placeholder.
+        #expect(flows.resolveFlow(.sourceInfo, presentation: presentation) is UnimplementedFlowViewController)
+        #expect(flows.resolveFlow(.boxLabels, presentation: presentation) is UnimplementedFlowViewController)
+    }
+
+    @Test("The framework's two screens of a shell work on one draft")
+    func defaultScreensShareTheDraft() async throws {
+        let flows = FakeShelfFlows(registersShelfInfo: false)
+        let info = flows.resolveFlow(.collectionInfo, presentation: .column)
+        let members = flows.resolveFlow(.collectionMembers, presentation: .column)
+        let infoWindow = CollectionScreenInspection.host(info)
+        let membersWindow = CollectionScreenInspection.host(members)
+        defer {
+            CollectionScreenInspection.unhost(infoWindow)
+            CollectionScreenInspection.unhost(membersWindow)
+        }
+        info.present(.newCollection(pendingName: "Shelf 3"))
+        members.present(.newCollectionMembers)
+        #expect(info.navigationItem.rightBarButtonItem?.isEnabled == false)
+
+        try CollectionScreenInspection.tap(members, 1, 0)
+        await mainQueueTurn()
+        #expect(info.navigationItem.rightBarButtonItem?.isEnabled == true)
+        #expect(CollectionScreenInspection.rows(info)[1] == [
+            CollectionScreenInspection.Row(text: "1 source", symbol: "archivebox"),
+        ])
+    }
+
+    @Test("The app's registration wins over the framework's screen")
+    func registrationWinsOverDefault() {
+        let flows = FakeShelfFlows(registersShelfInfo: true)
+        #expect(flows.resolveFlow(.collectionInfo, presentation: .column) is FakeShelfInfoFlow)
+        #expect(flows.resolveFlow(.collectionMembers, presentation: .column) is CollectionMembersViewController)
+    }
+
     @Test("Each resolution builds a new instance")
     func resolutionDoesNotMemoize() {
         let placeholders = FakeFlows()
@@ -74,6 +124,12 @@ struct FlowResolutionTests {
         let registered = FakeRegisteredFlows()
         #expect(registered.resolveFlow(.collectionInfo, presentation: .column)
             !== registered.resolveFlow(.collectionInfo, presentation: .column))
+
+        let shelves = FakeShelfFlows(registersShelfInfo: false)
+        #expect(shelves.resolveFlow(.collectionInfo, presentation: .column)
+            !== shelves.resolveFlow(.collectionInfo, presentation: .column))
+        #expect(shelves.resolveFlow(.collectionMembers, presentation: .column)
+            !== shelves.resolveFlow(.collectionMembers, presentation: .column))
     }
 
     // MARK: - Caching per shell
@@ -129,6 +185,25 @@ struct FlowResolutionTests {
 
         #expect(shell.records == [
             FakeShell.Record(role: .collectionInfo, outcome: .collectionCreated(id: Domain.correspondence.id)),
+            FakeShell.Record(
+                role: .collectionInfo,
+                outcome: .showSecondary(.collectionMembers(Domain.correspondence.id))
+            ),
+        ])
+    }
+
+    @Test("The framework's shelf screen reports to the shelf handler only")
+    func defaultScreenOutcomeReachesItsRole() throws {
+        let shell = FakeShell(flows: FakeShelfFlows(registersShelfInfo: false), presentation: .pushed)
+        shell.installHandlers()
+        let window = CollectionScreenInspection.hostCompact(shell.shelfInfo)
+        defer { CollectionScreenInspection.unhost(window) }
+
+        shell.shelfInfo.present(.collectionDetail(Domain.correspondence.id))
+        shell.shelfMembers.present(.collectionMembers(Domain.correspondence.id))
+        try CollectionScreenInspection.tap(shell.shelfInfo, 1, 0)
+
+        #expect(shell.records == [
             FakeShell.Record(
                 role: .collectionInfo,
                 outcome: .showSecondary(.collectionMembers(Domain.correspondence.id))
