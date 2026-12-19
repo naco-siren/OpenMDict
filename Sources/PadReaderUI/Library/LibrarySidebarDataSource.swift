@@ -16,17 +16,6 @@ import Combine
 import Foundation
 import PadReaderCore
 
-/// What a row shows of one source.
-public struct SidebarSource: Sendable, Equatable {
-    public let title: String
-    public let phase: SourcePhase
-
-    public init(title: String, phase: SourcePhase) {
-        self.title = title
-        self.phase = phase
-    }
-}
-
 /// What may have changed in the library, and so what the sidebar does.
 public struct LibrarySidebarChange: OptionSet, Sendable {
     public let rawValue: Int
@@ -60,7 +49,7 @@ public protocol LibrarySidebarDataSource: AnyObject {
 
     /// The source with the identifier `id`, or nil when the library holds
     /// none. Its row then keeps the look it had, until the row goes.
-    func source(_ id: String) -> SidebarSource?
+    func source(_ id: String) -> SourceSummary?
 
     /// Emits after each change, on the main actor and once the change can
     /// be read: the sidebar reads again before this returns. Never on

@@ -210,7 +210,7 @@ open class LibrarySidebarViewController: UIViewController {
         dataSource.collections.first { $0.id == id }
     }
 
-    func source(_ id: String) -> SidebarSource? {
+    func source(_ id: String) -> SourceSummary? {
         dataSource.source(id)
     }
 

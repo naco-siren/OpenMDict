@@ -11,7 +11,7 @@ import PadReaderUI
 final class FakeLibrary: LibrarySidebarDataSource {
 
     var collections: [SourceCollection]
-    var sources: [String: SidebarSource]
+    var sources: [String: SourceSummary]
 
     var sourceStates: [String: SourceSyncState] = [:]
     var collectionHealth: [String: SyncHealth] = [:]
@@ -27,7 +27,7 @@ final class FakeLibrary: LibrarySidebarDataSource {
     init(shelves: [FakeReferenceDomain.Shelf] = FakeReferenceDomain.shelves) {
         collections = shelves.map(Self.collection)
         sources = Dictionary(uniqueKeysWithValues: FakeReferenceDomain.boxes.map {
-            ($0.id, SidebarSource(title: $0.title, phase: .ready))
+            ($0.id, SourceSummary(title: $0.title, phase: .ready))
         })
     }
 
@@ -36,7 +36,7 @@ final class FakeLibrary: LibrarySidebarDataSource {
                          isDefault: shelf.id == FakeReferenceDomain.everything.id, sourceIDs: shelf.boxIDs)
     }
 
-    func source(_ id: String) -> SidebarSource? { sources[id] }
+    func source(_ id: String) -> SourceSummary? { sources[id] }
 
     var changes: AnyPublisher<LibrarySidebarChange, Never> { subject.eraseToAnyPublisher() }
     func send(_ change: LibrarySidebarChange) { subject.send(change) }
@@ -58,7 +58,7 @@ final class FakeLibrary: LibrarySidebarDataSource {
 
     /// Moves a box on to another phase, as a library does between changes.
     func set(_ phase: SourcePhase, for id: String) {
-        sources[id] = SidebarSource(title: sources[id]?.title ?? id, phase: phase)
+        sources[id] = SourceSummary(title: sources[id]?.title ?? id, phase: phase)
     }
 }
 

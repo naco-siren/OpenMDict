@@ -228,10 +228,10 @@ final class UserCollectionCell: LibrarySidebarCell {
 class AnySourceCell: LibrarySidebarCell {
 
     /// As last read.
-    var source: SidebarSource?
+    var source: SourceSummary?
 
     /// Reads the source again.
-    fileprivate func readSource(from sidebar: LibrarySidebarViewController, id: String) -> SidebarSource? {
+    fileprivate func readSource(from sidebar: LibrarySidebarViewController, id: String) -> SourceSummary? {
         guard let source else { return nil }
         let latest = sidebar.source(id) ?? source
         self.source = latest

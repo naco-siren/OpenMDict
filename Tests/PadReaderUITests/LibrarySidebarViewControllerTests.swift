@@ -397,7 +397,7 @@ struct LibrarySidebarViewControllerTests {
 
         // Only the rows of sources and collections are redrawn at once.
         let row = try cell(sidebar, letters)
-        library.sources["box-letters"] = SidebarSource(title: "Post", phase: .ready)
+        library.sources["box-letters"] = SourceSummary(title: "Post", phase: .ready)
         #expect((row.contentConfiguration as? UIListContentConfiguration)?.text == "Letters, 1920–1931")
         library.send(.names)
         #expect((row.contentConfiguration as? UIListContentConfiguration)?.text == "Post")

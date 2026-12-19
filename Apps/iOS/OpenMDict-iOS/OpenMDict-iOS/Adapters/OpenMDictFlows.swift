@@ -36,7 +36,8 @@ extension FlowSlot {
 
 // MARK: - Factory
 
-/// Builds the app's management screen for each role the shells use.
+/// Builds the app's dictionary screens and hands PadReader the library
+/// its collection screens show.
 struct OpenMDictFlows: ReaderFlows {
     #if DEBUG
     /// Launching with `-PadReaderForceFlowPlaceholders` registers no flows, so

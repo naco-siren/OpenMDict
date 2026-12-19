@@ -38,8 +38,8 @@ final class OpenMDictSidebarLibrary: LibrarySidebarDataSource {
         }
     }
 
-    func source(_ id: String) -> SidebarSource? {
-        dictionaries.dict(id: id).map { SidebarSource(title: $0.preferredTitle, phase: SourcePhase($0.state)) }
+    func source(_ id: String) -> SourceSummary? {
+        dictionaries.dict(id: id).map { SourceSummary(title: $0.preferredTitle, phase: SourcePhase($0.state)) }
     }
 
     func reorderCollections(_ ids: [String]) {

@@ -124,8 +124,8 @@ class GroupInfoViewController: UIViewController {
     }()
     
     /// Computed header style for the displayName section.
-    /// Encodes current mode + editing state + conflict into the Section enum
-    /// so diffable data source naturally diffs and reconfigures the header.
+    /// Kept in `Section.headerStyle` so the diffable data source sees a
+    /// change and reconfigures the header.
     private var displayNameHeaderStyle: Section.HeaderStyle {
         guard let mode = currentMode else { return .plain }
         let isActivelyEditing: Bool = switch mode {
@@ -422,7 +422,7 @@ class GroupInfoViewController: UIViewController {
             cell.accessories = []
         }
         
-        // MARK: Header (style driven by Section.displayName associated value)
+        // MARK: Header (style read from the section's `headerStyle`)
         let headerReg = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
             elementKind: UICollectionView.elementKindSectionHeader
         ) { [weak self] headerView, elementKind, indexPath in
