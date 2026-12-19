@@ -2,34 +2,39 @@
 //  GroupInfoViewController.swift
 //  OpenMDict-iOS
 //
-//  Group configuration view controller (second column in Management mode).
-//  Symmetric to DictInfoViewController but much simpler — no file I/O.
+//  The details of one collection: its name, how many members it has, when
+//  it was made and changed, and the app's counts about it.
 //
 //  Modes:
-//  - Creating: New group with editable name, no delete
-//  - Managing (viewing): Read-only name, stats, "Manage Dictionaries" (compact)
+//  - Creating: New collection with editable name, no delete
+//  - Managing (viewing): Read-only name, details, members row (compact)
 //  - Managing (editing): Editable name, delete button
-//  - ViewingDefault: Read-only view for "All Dictionaries" — no edit, no delete
+//  - ViewingDefault: Read-only view of the default collection — no edit, no delete
 //
 //  Navigation:
 //  - Regular mode: Cancel/Done/Edit buttons
-//  - Compact mode: System back + "Manage Dictionaries" row to push third column
+//  - Compact mode: System back + members row that asks for the members screen
+//
+//  The screen decides whether it is compact from the nearest split view
+//  above it, or from its horizontal size class when there is none.
 //
 
 import UIKit
 import Combine
-import OpenMDictKit
 import PadReaderCore
 import PadReaderUI
 
 // MARK: - View Controller
 
-class GroupInfoViewController: UIViewController {
+/// Shows, creates, renames and deletes a collection. Shells drive it as
+/// the `.collectionInfo` flow.
+@MainActor
+final class GroupInfoViewController: UIViewController {
     
-    // MARK: - Data Source
+    // MARK: - Library
 
     /// What the screen shows and edits.
-    private let serviceDataSource: any CollectionManagementDataSource
+    private let library: any CollectionManagementDataSource
 
     /// The screen's text.
     private let strings: CollectionManagementStrings
@@ -40,7 +45,7 @@ class GroupInfoViewController: UIViewController {
     // MARK: - Management Flow
 
     /// Receives this screen's outcomes: `.dismissed` when it is closed,
-    /// `.showSecondary` with the members slot of the shown group when its
+    /// `.showSecondary` with the members slot of the shown collection when its
     /// members row is tapped in compact, `.collectionCreated`,
     /// `.collectionChanged` and `.collectionDeleted` after a save or delete.
     var onFinished: ((FlowOutcome) -> Void)?
@@ -48,12 +53,23 @@ class GroupInfoViewController: UIViewController {
     /// Where the shell shows this screen.
     let presentation: ManagementPresentation
 
+    /// Receives the screen's diagnostics.
+    private let log: CollectionManagement.Log?
+
+    /// The collection view's and the name field's delegate, held here
+    /// because they hold it weakly.
+    private let events = Events()
+
+    /// A screen over `management.dataSource`, shown with `presentation`. It
+    /// shows nothing until a slot is presented.
     init(management: CollectionManagement, presentation: ManagementPresentation) {
-        serviceDataSource = management.dataSource
+        library = management.dataSource
         strings = management.strings
         symbols = management.symbols
+        log = management.log
         self.presentation = presentation
         super.init(nibName: nil, bundle: nil)
+        events.screen = self
     }
 
     @available(*, unavailable)
@@ -63,16 +79,17 @@ class GroupInfoViewController: UIViewController {
 
     // MARK: - State
 
-    /// What the screen shows: the mode and the group it is about. A group
-    /// being created has no identifier yet and is shown as "pending".
+    /// What the screen shows: the mode and the collection it is about. A
+    /// collection being created has no identifier yet and is shown as
+    /// "pending".
     private struct Shown: Equatable {
         enum Mode {
-            case creating        // New group, always actively editing
-            case managing        // Existing group, view/edit toggle
-            case viewingDefault  // Default group, read-only
+            case creating        // New collection, always actively editing
+            case managing        // Existing collection, view/edit toggle
+            case viewingDefault  // Default collection, read-only
         }
         let mode: Mode
-        let groupId: String
+        let collectionID: String
     }
 
     private var currentMode: Shown? {
@@ -101,7 +118,7 @@ class GroupInfoViewController: UIViewController {
         didSet { updateDoneButtonState() }
     }
     
-    /// Whether the current name conflicts with an existing group
+    /// Whether the current name conflicts with an existing collection
     private var hasNameConflict: Bool = false {
         didSet { updateDoneButtonState() }
     }
@@ -110,17 +127,17 @@ class GroupInfoViewController: UIViewController {
         didSet { updateDoneButtonState() }
     }
     
-    /// True when creating a group with zero dictionaries selected.
+    /// True when creating a collection with zero members selected.
     /// Only gates the Done button in creating mode.
-    private var hasNoDictionaries: Bool = true {
+    private var hasNoMembers: Bool = true {
         didSet { updateDoneButtonState() }
     }
     
     /// Edited display name (tracks changes)
     private var editedName: String?
     
-    /// Subscription for member changes (of the draft or of the shown group)
-    private var dictCountCancellable: AnyCancellable?
+    /// Subscription for member changes (of the draft or of the shown collection)
+    private var memberChangesCancellable: AnyCancellable?
     
     /// Computed header style for the displayName section.
     /// Kept in `Section.headerStyle` so the diffable data source sees a
@@ -146,8 +163,8 @@ class GroupInfoViewController: UIViewController {
     
     private nonisolated struct Section: Hashable {
         enum Kind {
-            case displayName     // Group name with contextual header
-            case containedItems  // Dict count cell
+            case displayName     // Collection name with contextual header
+            case containedItems  // Member count cell
             case stats           // Created/modified dates
             case dangerZone      // Delete button (editing mode only)
         }
@@ -155,7 +172,7 @@ class GroupInfoViewController: UIViewController {
         let kind: Kind
         /// The header of `displayName`.
         var headerStyle: HeaderStyle = .plain
-        /// Whether `displayName` names the default group.
+        /// Whether `displayName` names the default collection.
         var isDefault = false
         /// Whether `containedItems` is drawn collapsed; encoded so the
         /// section rebuilds on a layout change.
@@ -199,7 +216,7 @@ class GroupInfoViewController: UIViewController {
             case nameField       // Editing mode: text view
 
             // Contained Items
-            case containedItems  // Dict count (tappable in compact)
+            case containedItems  // Member count (tappable in compact)
 
             // Stats
             case createdDate
@@ -241,7 +258,7 @@ class GroupInfoViewController: UIViewController {
         
         let cv = UICollectionView(frame: .zero, collectionViewLayout: layout)
         cv.translatesAutoresizingMaskIntoConstraints = false
-        cv.delegate = self
+        cv.delegate = events
         cv.backgroundColor = .systemGroupedBackground
         return cv
     }()
@@ -274,7 +291,7 @@ class GroupInfoViewController: UIViewController {
     private func updateDoneButtonState() {
         var canSave = hasUnsavedChanges && !hasNameConflict && !hasEmptyName
         if currentMode?.mode == .creating {
-            canSave = canSave && !hasNoDictionaries
+            canSave = canSave && !hasNoMembers
         }
         doneButton.isEnabled = canSave
     }
@@ -348,7 +365,7 @@ class GroupInfoViewController: UIViewController {
             let countStr = strings.memberCount(count)
             
             if isCollapsed && !isDefault {
-                // COMPACT (user groups): button-like cell with disclosure chevron
+                // COMPACT (user collections): button-like cell with disclosure chevron
                 var content = UIListContentConfiguration.cell()
                 content.textProperties.font = .preferredFont(forTextStyle: .headline)
                 content.textProperties.color = .white
@@ -370,7 +387,7 @@ class GroupInfoViewController: UIViewController {
                 bg.cornerRadius = 10
                 cell.backgroundConfiguration = bg
             } else if isCollapsed && isDefault {
-                // COMPACT (default group): button-like cell to navigate to reorder editor
+                // COMPACT (default collection): button-like cell to navigate to reorder editor
                 var content = UIListContentConfiguration.cell()
                 content.textProperties.font = .preferredFont(forTextStyle: .headline)
                 content.textProperties.color = .white
@@ -428,7 +445,7 @@ class GroupInfoViewController: UIViewController {
             textView.textContainer.lineFragmentPadding = 0
             textView.isScrollEnabled = false
             textView.backgroundColor = .clear
-            textView.delegate = self
+            textView.delegate = self?.events
             textView.translatesAutoresizingMaskIntoConstraints = false
             
             self?.nameTextView = textView
@@ -544,24 +561,24 @@ class GroupInfoViewController: UIViewController {
             title = strings.title
             return
         }
-        let groupId = shown.groupId
+        let collectionID = shown.collectionID
         
         switch shown.mode {
         case .creating:
             title = strings.newCollection
             isEditingMode = true
-            hasUnsavedChanges = true  // New group always has "changes" to save
+            hasUnsavedChanges = true  // New collection always has "changes" to save
             
         case .managing:
-            let group = serviceDataSource.collection(groupId)
-            title = group?.name ?? strings.title
+            let collection = library.collection(collectionID)
+            title = collection?.name ?? strings.title
             if !isEditingMode {
                 hasUnsavedChanges = false
             }
             
         case .viewingDefault:
-            let group = serviceDataSource.collection(groupId)
-            title = group?.name ?? strings.defaultCollectionTitle
+            let collection = library.collection(collectionID)
+            title = collection?.name ?? strings.defaultCollectionTitle
             isEditingMode = false
             hasUnsavedChanges = false
         }
@@ -612,17 +629,17 @@ class GroupInfoViewController: UIViewController {
         
         switch shown.mode {
         case .creating:
-            applyCreatingSnapshot(groupId: shown.groupId)
+            applyCreatingSnapshot(collectionID: shown.collectionID)
         case .managing:
-            applyManagingSnapshot(groupId: shown.groupId)
+            applyManagingSnapshot(collectionID: shown.collectionID)
         case .viewingDefault:
-            applyViewingDefaultSnapshot(groupId: shown.groupId)
+            applyViewingDefaultSnapshot(collectionID: shown.collectionID)
         }
     }
     
-    private func applyCreatingSnapshot(groupId: String) {
-        let group = serviceDataSource.collection(groupId)
-        let name = editedName ?? group?.name ?? strings.newCollection
+    private func applyCreatingSnapshot(collectionID: String) {
+        let collection = library.collection(collectionID)
+        let name = editedName ?? collection?.name ?? strings.newCollection
         let isCollapsed = isSplitViewCollapsed
         
         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
@@ -635,20 +652,20 @@ class GroupInfoViewController: UIViewController {
         // SECTION: Contained Items (compact state encoded → section rebuilds on layout change)
         let itemsSection = Section.containedItems(compact: isCollapsed)
         snapshot.appendSections([itemsSection])
-        let count = serviceDataSource.draftMemberIDs.count
+        let count = library.draftMemberIDs.count
         snapshot.appendItems([.containedItems(count)], toSection: itemsSection)
         
         dataSource.apply(snapshot, animatingDifferences: true)
     }
     
-    private func applyManagingSnapshot(groupId: String) {
-        guard let group = serviceDataSource.collection(groupId) else {
-            debugLog("⚠️ applyManagingSnapshot: group not found for \(groupId.prefix(8))...")
+    private func applyManagingSnapshot(collectionID: String) {
+        guard let collection = library.collection(collectionID) else {
+            writeLog("applyManagingSnapshot: collection not found for \(collectionID.prefix(8))...")
             return
         }
         
         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
-        let name = editedName ?? group.name
+        let name = editedName ?? collection.name
         let nameSection = Section.displayName(displayNameHeaderStyle, isDefault: false)
         
         if isEditingMode {
@@ -669,20 +686,20 @@ class GroupInfoViewController: UIViewController {
             // Contained Items (own section, tappable in compact)
             let itemsSection = Section.containedItems(compact: isCollapsed)
             snapshot.appendSections([itemsSection])
-            let count = group.sourceIDs.count
+            let count = collection.sourceIDs.count
             snapshot.appendItems([.containedItems(count)], toSection: itemsSection)
             
             // Stats (dates only)
             var statsItems: [Item] = []
-            if let created = group.createdAt {
+            if let created = collection.createdAt {
                 statsItems.append(.createdDate(strings.date(created)))
             }
-            if let modified = group.modifiedAt {
+            if let modified = collection.modifiedAt {
                 statsItems.append(.modifiedDate(strings.date(modified)))
             }
 
-            // Counters of the group, such as its lookups and bookmarks
-            statsItems += serviceDataSource.counts(ofCollection: group.id).enumerated().map { .count($1, at: $0) }
+            // The app's counts about the collection
+            statsItems += library.counts(ofCollection: collection.id).enumerated().map { .count($1, at: $0) }
 
             if !statsItems.isEmpty {
                 snapshot.appendSections([.stats])
@@ -693,9 +710,9 @@ class GroupInfoViewController: UIViewController {
         dataSource.apply(snapshot, animatingDifferences: true)
     }
 
-    private func applyViewingDefaultSnapshot(groupId: String) {
-        guard let group = serviceDataSource.collection(groupId) else {
-            debugLog("⚠️ applyViewingDefaultSnapshot: group not found for \(groupId.prefix(8))...")
+    private func applyViewingDefaultSnapshot(collectionID: String) {
+        guard let collection = library.collection(collectionID) else {
+            writeLog("applyViewingDefaultSnapshot: collection not found for \(collectionID.prefix(8))...")
             return
         }
         
@@ -705,26 +722,28 @@ class GroupInfoViewController: UIViewController {
         
         // SECTION: Name (read-only)
         snapshot.appendSections([nameSection])
-        snapshot.appendItems([.nameLabel(current: group.name)], toSection: nameSection)
+        snapshot.appendItems([.nameLabel(current: collection.name)], toSection: nameSection)
         
         // SECTION: Contained Items (tappable in compact for reorder navigation)
         let itemsSection = Section.containedItems(compact: isCollapsed)
         snapshot.appendSections([itemsSection])
-        let count = group.sourceIDs.count
+        let count = collection.sourceIDs.count
         snapshot.appendItems([.containedItems(count)], toSection: itemsSection)
         
         // Stats: created date, modified date, counters
         var statsItems: [Item] = []
-        if let created = group.createdAt {
+        if let created = collection.createdAt {
             statsItems.append(.createdDate(strings.date(created)))
         }
-        if let modified = group.modifiedAt {
+        if let modified = collection.modifiedAt {
             statsItems.append(.modifiedDate(strings.date(modified)))
         }
-        statsItems += serviceDataSource.counts(ofCollection: groupId).enumerated().map { .count($1, at: $0) }
+        statsItems += library.counts(ofCollection: collectionID).enumerated().map { .count($1, at: $0) }
 
-        snapshot.appendSections([.stats])
-        snapshot.appendItems(statsItems, toSection: .stats)
+        if !statsItems.isEmpty {
+            snapshot.appendSections([.stats])
+            snapshot.appendItems(statsItems, toSection: .stats)
+        }
 
         dataSource.apply(snapshot, animatingDifferences: true)
     }
@@ -737,7 +756,7 @@ class GroupInfoViewController: UIViewController {
     }
     
     /// Close button action (iOS 26 compact fallback for missing system back button).
-    /// Exits management mode and navigates back to the sidebar.
+    /// Reports `.dismissed` and shows the split view's primary column.
     @objc private func closeTapped() {
         onFinished?(.dismissed)
         if isSplitViewCollapsed, let splitVC = findSplitViewController() {
@@ -778,9 +797,9 @@ class GroupInfoViewController: UIViewController {
         
         switch shown.mode {
         case .creating:
-            performSaveCreate(groupId: shown.groupId)
+            performSaveCreate(collectionID: shown.collectionID)
         case .managing:
-            performSaveEdit(groupId: shown.groupId)
+            performSaveEdit(collectionID: shown.collectionID)
         case .viewingDefault:
             break  // No done in read-only mode
         }
@@ -791,7 +810,7 @@ class GroupInfoViewController: UIViewController {
         hasUnsavedChanges = false
         hasNameConflict = false
         hasEmptyName = false
-        hasNoDictionaries = true
+        hasNoMembers = true
         isEditingMode = false
         nameTextView = nil
     }
@@ -826,33 +845,33 @@ class GroupInfoViewController: UIViewController {
     
     private func showDeleteConfirmation() {
         guard let shown = currentMode, shown.mode == .managing else { return }
-        let groupId = shown.groupId
-        let group = serviceDataSource.collection(groupId)
+        let collectionID = shown.collectionID
+        let collection = library.collection(collectionID)
         
         let alert = UIAlertController(
             title: strings.deleteCollection,
-            message: strings.deleteCollectionMessage(group?.name),
+            message: strings.deleteCollectionMessage(collection?.name),
             preferredStyle: .alert
         )
         alert.addAction(UIAlertAction(title: strings.cancel, style: .cancel))
         alert.addAction(UIAlertAction(title: strings.delete, style: .destructive) { [weak self] _ in
-            self?.performDelete(groupId: groupId)
+            self?.performDelete(collectionID: collectionID)
         })
         present(alert, animated: true)
     }
     
     // MARK: - Perform Actions
     
-    /// Cancel creating - just discard session state (groups was never modified)
+    /// Cancel creating - just discard the draft (the library was never modified)
     private func performCancelCreate() {
-        serviceDataSource.discardDraft()
+        library.discardDraft()
         
-        dictCountCancellable = nil
+        memberChangesCancellable = nil
         editedName = nil
         hasUnsavedChanges = false
         hasNameConflict = false
         hasEmptyName = false
-        hasNoDictionaries = true
+        hasNoMembers = true
         nameTextView = nil
         currentMode = nil
         
@@ -863,40 +882,40 @@ class GroupInfoViewController: UIViewController {
         }
     }
     
-    private func performSaveCreate(groupId: String) {
+    private func performSaveCreate(collectionID: String) {
         let name = (editedName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let finalName = name.isEmpty ? strings.newCollection : name
-        let pendingDicts = serviceDataSource.draftMemberIDs
+        let draftMemberIDs = library.draftMemberIDs
         
-        // Create the group and set its dictionaries in one go
-        let groupId = serviceDataSource.createCollection(named: finalName)
+        // Create the collection and set its members in one go
+        let collectionID = library.createCollection(named: finalName)
 
-        if !pendingDicts.isEmpty {
-            serviceDataSource.setMembers(pendingDicts, ofCollection: groupId)
+        if !draftMemberIDs.isEmpty {
+            library.setMembers(draftMemberIDs, ofCollection: collectionID)
         }
 
-        serviceDataSource.discardDraft()
+        library.discardDraft()
 
-        dictCountCancellable = nil
+        memberChangesCancellable = nil
         editedName = nil
         hasUnsavedChanges = false
         hasNameConflict = false
         hasEmptyName = false
-        hasNoDictionaries = true
+        hasNoMembers = true
         nameTextView = nil
 
-        onFinished?(.collectionCreated(id: groupId))
+        onFinished?(.collectionCreated(id: collectionID))
     }
     
-    private func performSaveEdit(groupId: String) {
+    private func performSaveEdit(collectionID: String) {
         let name = (editedName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         
         if !name.isEmpty {
             do {
-                try serviceDataSource.renameCollection(groupId, to: name)
+                try library.renameCollection(collectionID, to: name)
                 title = name
             } catch {
-                debugLog("⚠️ Failed to rename group: \(error)")
+                writeLog("Failed to rename collection: \(error)")
             }
         }
         
@@ -904,21 +923,21 @@ class GroupInfoViewController: UIViewController {
         hasUnsavedChanges = false
         hasNameConflict = false
         hasEmptyName = false
-        hasNoDictionaries = true
+        hasNoMembers = true
         isEditingMode = false
         nameTextView = nil
         
-        onFinished?(.collectionChanged(id: groupId))
+        onFinished?(.collectionChanged(id: collectionID))
     }
     
-    private func performDelete(groupId: String) {
-        serviceDataSource.deleteCollection(groupId)
+    private func performDelete(collectionID: String) {
+        library.deleteCollection(collectionID)
 
         editedName = nil
         hasUnsavedChanges = false
         currentMode = nil
 
-        onFinished?(.collectionDeleted(id: groupId))
+        onFinished?(.collectionDeleted(id: collectionID))
     }
     
     private func findSplitViewController() -> UISplitViewController? {
@@ -934,70 +953,70 @@ class GroupInfoViewController: UIViewController {
     
     // MARK: - Modes
     
-    /// Show in creating mode (new group)
+    /// Show in creating mode (new collection)
     private func showCreatingMode(pendingName: String) {
         editedName = pendingName
         hasUnsavedChanges = true
         hasNameConflict = false
         hasEmptyName = false
-        hasNoDictionaries = serviceDataSource.draftMemberIDs.isEmpty
+        hasNoMembers = library.draftMemberIDs.isEmpty
         isEditingMode = true
         nameTextView = nil
         
         // Subscribe to the draft's member changes for stats + Done button
-        dictCountCancellable = serviceDataSource.draftMemberChanges
+        memberChangesCancellable = library.draftMemberChanges
             .sink { [weak self] ids in
                 guard let self else { return }
-                self.hasNoDictionaries = ids.isEmpty
+                self.hasNoMembers = ids.isEmpty
                 self.applyCurrentSnapshot()
             }
         
-        currentMode = Shown(mode: .creating, groupId: "pending")  // placeholder, real ID assigned on save
+        currentMode = Shown(mode: .creating, collectionID: "pending")  // placeholder, real ID assigned on save
     }
     
-    /// Show in managing mode (existing group)
-    private func showManagingMode(for groupId: String) {
+    /// Show in managing mode (existing collection)
+    private func showManagingMode(for collectionID: String) {
         editedName = nil
         hasUnsavedChanges = false
         hasNameConflict = false
         hasEmptyName = false
-        hasNoDictionaries = true
+        hasNoMembers = true
         isEditingMode = false
         nameTextView = nil
         
-        // Subscribe to the group's member changes for stats update
-        if let memberChanges = serviceDataSource.memberChanges(ofCollection: groupId) {
-            dictCountCancellable = memberChanges
+        // Subscribe to the collection's member changes for stats update
+        if let memberChanges = library.memberChanges(ofCollection: collectionID) {
+            memberChangesCancellable = memberChanges
                 .sink { [weak self] _ in
                     self?.applyCurrentSnapshot()
                 }
         }
         
-        currentMode = Shown(mode: .managing, groupId: groupId)
+        currentMode = Shown(mode: .managing, collectionID: collectionID)
     }
     
-    /// Show in read-only mode for the default group
-    private func showViewingDefaultMode(for groupId: String) {
+    /// Show in read-only mode for the default collection
+    private func showViewingDefaultMode(for collectionID: String) {
         editedName = nil
         hasUnsavedChanges = false
         hasNameConflict = false
         hasEmptyName = false
-        hasNoDictionaries = false
+        hasNoMembers = false
         isEditingMode = false
         nameTextView = nil
-        dictCountCancellable = nil
+        memberChangesCancellable = nil
         
-        currentMode = Shown(mode: .viewingDefault, groupId: groupId)
+        currentMode = Shown(mode: .viewingDefault, collectionID: collectionID)
     }
     
-    /// Reset to idle state (no group selected). Called when exiting management mode.
+    /// Reset to idle state (no collection selected), for the `.empty` slot.
     private func resetToEmptyState() {
-        dictCountCancellable = nil
+        memberChangesCancellable = nil
         editedName = nil
         hasUnsavedChanges = false
         hasNameConflict = false
         hasEmptyName = false
-        hasNoDictionaries = true
+        hasNoMembers = true
         isEditingMode = false
         nameTextView = nil
         currentMode = nil
@@ -1009,58 +1028,92 @@ class GroupInfoViewController: UIViewController {
 extension GroupInfoViewController: ManagementFlow {
     var role: FlowRole { .collectionInfo }
 
+    /// Shows `.newCollection`, `.collectionDetail`,
+    /// `.defaultCollectionDetail` and `.empty`; a slot without the
+    /// identifier it needs, or of another kind, is logged and ignored.
     func present(_ slot: FlowSlot) {
         switch slot.kind {
         case .newCollection:
             showCreatingMode(pendingName: slot.pendingName ?? strings.newCollection)
         case .collectionDetail:
-            guard let groupId = slot.targetID else {
-                debugLog("GroupInfo: collectionDetail slot without an id, ignored")
+            guard let collectionID = slot.targetID else {
+                writeLog("Collection info: collectionDetail slot without an id, ignored")
                 return
             }
-            showManagingMode(for: groupId)
+            showManagingMode(for: collectionID)
         case .defaultCollectionDetail:
-            guard let groupId = slot.targetID else {
-                debugLog("GroupInfo: defaultCollectionDetail slot without an id, ignored")
+            guard let collectionID = slot.targetID else {
+                writeLog("Collection info: defaultCollectionDetail slot without an id, ignored")
                 return
             }
-            showViewingDefaultMode(for: groupId)
+            showViewingDefaultMode(for: collectionID)
         case .empty:
             resetToEmptyState()
         default:
-            debugLog("GroupInfo: unsupported slot kind \(slot.kind.rawValue), ignored")
+            writeLog("Collection info: unsupported slot kind \(slot.kind.rawValue), ignored")
         }
     }
 
+    /// Takes no files.
     @discardableResult
     func handleIncomingFile(_ url: URL) -> Bool { false }
 
-    /// The members slot that matches the shown mode. A group being created
-    /// has no id yet, so its slot carries none.
+    /// The members slot that matches the shown mode. A collection being
+    /// created has no id yet, so its slot carries none.
     private func membersSlot(of shown: Shown) -> FlowSlot {
         switch shown.mode {
         case .creating:
             return .newCollectionMembers
         case .managing:
-            return .collectionMembers(shown.groupId)
+            return .collectionMembers(shown.collectionID)
         case .viewingDefault:
-            return .collectionMemberOrder(shown.groupId)
+            return .collectionMemberOrder(shown.collectionID)
         }
     }
 }
 
-// MARK: - UICollectionViewDelegate
+// MARK: - Events
 
-extension GroupInfoViewController: UICollectionViewDelegate {
+extension GroupInfoViewController {
+
+    /// The collection view's and the name field's delegate. It is apart
+    /// from the screen so that the delegate methods are not part of the
+    /// screen's interface.
+    @MainActor private final class Events: NSObject, UICollectionViewDelegate, UITextViewDelegate {
+        weak var screen: GroupInfoViewController?
+
+        func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+            screen?.didSelectItem(at: indexPath, in: collectionView)
+        }
+
+        func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            screen?.textView(textView, shouldChangeTextIn: range, replacementText: text) ?? true
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            screen?.textViewDidChange(textView)
+        }
+    }
+
+    /// Hands a diagnostic to `log`; the message is built only when `log` is set.
+    fileprivate func writeLog(_ message: @autoclosure () -> String,
+                              file: String = #fileID, line: Int = #line) {
+        log?(message(), file, line)
+    }
+}
+
+// MARK: - Selection
+
+private extension GroupInfoViewController {
     
-    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+    func didSelectItem(at indexPath: IndexPath, in collectionView: UICollectionView) {
         collectionView.deselectItem(at: indexPath, animated: true)
         
         guard let item = dataSource.itemIdentifier(for: indexPath) else { return }
         
         switch item.kind {
         case .containedItems:
-            // In compact mode, this cell acts as navigation to the dictionary editor
+            // In compact mode, this cell acts as navigation to the members screen
             guard isSplitViewCollapsed else { return }
             guard let shown = currentMode else { return }
             onFinished?(.showSecondary(membersSlot(of: shown)))
@@ -1074,11 +1127,12 @@ extension GroupInfoViewController: UICollectionViewDelegate {
     }
 }
 
-// MARK: - UITextViewDelegate
+// MARK: - Name Field
 
+/// The longest name the name field takes.
 private let maxNameLength = 50
 
-extension GroupInfoViewController: UITextViewDelegate {
+private extension GroupInfoViewController {
     
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
         // Block newlines (including pasted text with newlines)
@@ -1108,7 +1162,7 @@ private extension GroupInfoViewController {
     func validateNameConflict() {
         let trimmed = (editedName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         // The collection whose name is edited; the default one never is.
-        let editedID = currentMode?.mode == .viewingDefault ? nil : currentMode?.groupId
+        let editedID = currentMode?.mode == .viewingDefault ? nil : currentMode?.collectionID
         
         // Check empty
         let empty = trimmed.isEmpty
@@ -1117,8 +1171,8 @@ private extension GroupInfoViewController {
             patchDisplayNameHeader()
         }
         
-        // Check if any OTHER user group has this exact name
-        let conflict = !trimmed.isEmpty && serviceDataSource.collections
+        // Check if any OTHER user collection has this exact name
+        let conflict = !trimmed.isEmpty && library.collections
             .filter { !$0.isDefault && $0.id != editedID }
             .contains { $0.name == trimmed }
         

@@ -138,7 +138,10 @@ extension CollectionManagement {
     static func openMDict(
         _ dataSource: any CollectionManagementDataSource = OpenMDictCollectionLibrary()
     ) -> CollectionManagement {
-        CollectionManagement(dataSource: dataSource, strings: .openMDict, symbols: .openMDict)
+        CollectionManagement(
+            dataSource: dataSource, strings: .openMDict, symbols: .openMDict,
+            log: { debugLog($0, file: $1, line: $2) }
+        )
     }
 }
 

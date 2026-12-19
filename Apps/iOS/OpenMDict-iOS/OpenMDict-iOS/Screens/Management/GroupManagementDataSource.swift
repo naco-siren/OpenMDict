@@ -3,7 +3,7 @@
 //  OpenMDict-iOS
 //
 //  What the collection info screen and the members editor read and change
-//  of the library.
+//  of the library, and the bundle an app hands to both screens.
 //
 //  Why values by id: a screen keeps showing a collection while the library
 //  replaces its objects, so it holds ids and asks again each time it draws.
@@ -18,11 +18,20 @@ import Foundation
 import PadReaderCore
 
 /// A number the info screen shows about a collection, such as how often it
-/// was searched.
-nonisolated struct CollectionCount: Hashable {
+/// was opened.
+nonisolated struct CollectionCount: Hashable, Sendable {
+    /// The row's label.
     let title: String
+    /// The row's SF Symbol.
     let symbol: String
+    /// The number, shown with the locale's grouping.
     let value: Int
+
+    init(title: String, symbol: String, value: Int) {
+        self.title = title
+        self.symbol = symbol
+        self.value = value
+    }
 }
 
 /// The library as the collection screens show and edit it. Answers are
@@ -106,8 +115,29 @@ protocol CollectionManagementDataSource: AnyObject {
 }
 
 /// What the collection screens show and edit, and in which words.
+@MainActor
 struct CollectionManagement {
+    /// Receives a diagnostic with the file and line that wrote it.
+    typealias Log = @MainActor (_ message: String, _ file: String, _ line: Int) -> Void
+
+    /// The library the screens show and edit.
     var dataSource: any CollectionManagementDataSource
+    /// The screens' text.
     var strings: CollectionManagementStrings
+    /// The screens' symbols.
     var symbols: CollectionManagementSymbols
+    /// Receives the screens' diagnostics; nil drops them unbuilt.
+    var log: Log?
+
+    init(
+        dataSource: any CollectionManagementDataSource,
+        strings: CollectionManagementStrings,
+        symbols: CollectionManagementSymbols,
+        log: Log? = nil
+    ) {
+        self.dataSource = dataSource
+        self.strings = strings
+        self.symbols = symbols
+        self.log = log
+    }
 }
