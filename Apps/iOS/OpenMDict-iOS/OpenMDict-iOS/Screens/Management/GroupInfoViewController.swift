@@ -36,8 +36,8 @@ class GroupInfoViewController: UIViewController {
     
     // MARK: - Data Source
 
-    /// Abstracted service dependencies. Defaults to production singletons.
-    var serviceDataSource: GroupManagementDataSource = DefaultGroupManagementDataSource.shared
+    /// What the screen shows and edits. Defaults to the app's library.
+    var serviceDataSource: any CollectionManagementDataSource = OpenMDictCollectionLibrary()
 
     // MARK: - Callbacks
 
@@ -112,7 +112,7 @@ class GroupInfoViewController: UIViewController {
     /// Edited display name (tracks changes)
     private var editedName: String?
     
-    /// Subscription for dictionary count changes (from session or group.$items)
+    /// Subscription for member changes (of the draft or of the shown group)
     private var dictCountCancellable: AnyCancellable?
     
     /// Date formatter for created/modified dates
@@ -182,8 +182,7 @@ class GroupInfoViewController: UIViewController {
         // Stats
         case createdDate(String)
         case modifiedDate(String)
-        case lookupCount(Int)
-        case bookmarkCount(Int)
+        case count(CollectionCount)
 
         // Danger Zone
         case deleteButton
@@ -477,12 +476,9 @@ class GroupInfoViewController: UIViewController {
                 return collectionView.dequeueConfiguredReusableCell(using: infoReg, for: indexPath, item: ("calendar", L10n.GroupInfo.created, value))
             case .modifiedDate(let value):
                 return collectionView.dequeueConfiguredReusableCell(using: infoReg, for: indexPath, item: ("clock", L10n.GroupInfo.modified, value))
-            case .lookupCount(let count):
-                let formatted = NumberFormatter.localizedString(from: NSNumber(value: count), number: .decimal)
-                return collectionView.dequeueConfiguredReusableCell(using: infoReg, for: indexPath, item: ("number.circle", L10n.GroupInfo.lookupCount, formatted))
-            case .bookmarkCount(let count):
-                let formatted = NumberFormatter.localizedString(from: NSNumber(value: count), number: .decimal)
-                return collectionView.dequeueConfiguredReusableCell(using: infoReg, for: indexPath, item: ("bookmark", L10n.GroupInfo.bookmarkCount, formatted))
+            case .count(let count):
+                let formatted = NumberFormatter.localizedString(from: NSNumber(value: count.value), number: .decimal)
+                return collectionView.dequeueConfiguredReusableCell(using: infoReg, for: indexPath, item: (count.symbol, count.title, formatted))
 
             case .deleteButton:
                 return collectionView.dequeueConfiguredReusableCell(using: deleteReg, for: indexPath, item: ())
@@ -509,14 +505,14 @@ class GroupInfoViewController: UIViewController {
             hasUnsavedChanges = true  // New group always has "changes" to save
             
         case .managing(let groupId):
-            let group = serviceDataSource.group(id: groupId)
+            let group = serviceDataSource.collection(groupId)
             title = group?.name ?? L10n.GroupInfo.group
             if !isEditingMode {
                 hasUnsavedChanges = false
             }
             
         case .viewingDefault(let groupId):
-            let group = serviceDataSource.group(id: groupId)
+            let group = serviceDataSource.collection(groupId)
             title = group?.name ?? L10n.GroupInfo.allDictionaries
             isEditingMode = false
             hasUnsavedChanges = false
@@ -577,7 +573,7 @@ class GroupInfoViewController: UIViewController {
     }
     
     private func applyCreatingSnapshot(groupId: String) {
-        let group = serviceDataSource.group(id: groupId)
+        let group = serviceDataSource.collection(groupId)
         let name = editedName ?? group?.name ?? L10n.GroupInfo.newGroup
         let isCollapsed = isSplitViewCollapsed
         
@@ -591,14 +587,14 @@ class GroupInfoViewController: UIViewController {
         // SECTION: Contained Items (compact state encoded → section rebuilds on layout change)
         let itemsSection = Section.containedItems(compact: isCollapsed)
         snapshot.appendSections([itemsSection])
-        let count = serviceDataSource.groupSession.pendingDictionaryIds.count
+        let count = serviceDataSource.draftMemberIDs.count
         snapshot.appendItems([.containedItems(count)], toSection: itemsSection)
         
         dataSource.apply(snapshot, animatingDifferences: true)
     }
     
     private func applyManagingSnapshot(groupId: String) {
-        guard let group = serviceDataSource.group(id: groupId) else {
+        guard let group = serviceDataSource.collection(groupId) else {
             debugLog("⚠️ applyManagingSnapshot: group not found for \(groupId.prefix(8))...")
             return
         }
@@ -625,7 +621,7 @@ class GroupInfoViewController: UIViewController {
             // Contained Items (own section, tappable in compact)
             let itemsSection = Section.containedItems(compact: isCollapsed)
             snapshot.appendSections([itemsSection])
-            let count = group.dictionaryIds.count
+            let count = group.sourceIDs.count
             snapshot.appendItems([.containedItems(count)], toSection: itemsSection)
             
             // Stats (dates only)
@@ -638,13 +634,8 @@ class GroupInfoViewController: UIViewController {
                 statsItems.append(.modifiedDate(fmt.string(from: modified)))
             }
 
-            // Lookup count (per-group-context trophy counter)
-            let lookups = serviceDataSource.lookupCount(contextGroupId: group.id)
-            statsItems.append(.lookupCount(lookups))
-
-            // Bookmark times (monotonic trophy counter for this group)
-            let bookmarks = serviceDataSource.bookmarkCount(contextGroupId: group.id)
-            statsItems.append(.bookmarkCount(bookmarks))
+            // Counters of the group, such as its lookups and bookmarks
+            statsItems += serviceDataSource.counts(ofCollection: group.id).map { .count($0) }
 
             if !statsItems.isEmpty {
                 snapshot.appendSections([.stats])
@@ -656,7 +647,7 @@ class GroupInfoViewController: UIViewController {
     }
 
     private func applyViewingDefaultSnapshot(groupId: String) {
-        guard let group = serviceDataSource.group(id: groupId) else {
+        guard let group = serviceDataSource.collection(groupId) else {
             debugLog("⚠️ applyViewingDefaultSnapshot: group not found for \(groupId.prefix(8))...")
             return
         }
@@ -672,10 +663,10 @@ class GroupInfoViewController: UIViewController {
         // SECTION: Contained Items (tappable in compact for reorder navigation)
         let itemsSection = Section.containedItems(compact: isCollapsed)
         snapshot.appendSections([itemsSection])
-        let count = group.dictionaryIds.count
+        let count = group.sourceIDs.count
         snapshot.appendItems([.containedItems(count)], toSection: itemsSection)
         
-        // Stats: created date, modified date, lookup count
+        // Stats: created date, modified date, counters
         let fmt = Self.dateFormatter
         var statsItems: [Item] = []
         if let created = group.createdAt {
@@ -684,12 +675,7 @@ class GroupInfoViewController: UIViewController {
         if let modified = group.modifiedAt {
             statsItems.append(.modifiedDate(fmt.string(from: modified)))
         }
-        let lookups = serviceDataSource.lookupCount(contextGroupId: groupId)
-        statsItems.append(.lookupCount(lookups))
-
-        // Bookmark times (monotonic trophy counter for default group)
-        let bookmarks = serviceDataSource.bookmarkCount(contextGroupId: groupId)
-        statsItems.append(.bookmarkCount(bookmarks))
+        statsItems += serviceDataSource.counts(ofCollection: groupId).map { .count($0) }
 
         snapshot.appendSections([.stats])
         snapshot.appendItems(statsItems, toSection: .stats)
@@ -794,7 +780,7 @@ class GroupInfoViewController: UIViewController {
     
     private func showDeleteConfirmation() {
         guard case .managing(let groupId) = currentMode else { return }
-        let group = serviceDataSource.group(id: groupId)
+        let group = serviceDataSource.collection(groupId)
         let groupName = group?.name ?? "this group"
         
         let alert = UIAlertController(
@@ -813,7 +799,7 @@ class GroupInfoViewController: UIViewController {
     
     /// Cancel creating - just discard session state (groups was never modified)
     private func performCancelCreate() {
-        serviceDataSource.groupSession.reset()
+        serviceDataSource.discardDraft()
         
         dictCountCancellable = nil
         editedName = nil
@@ -834,20 +820,16 @@ class GroupInfoViewController: UIViewController {
     private func performSaveCreate(groupId: String) {
         let name = (editedName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let finalName = name.isEmpty ? L10n.GroupInfo.newGroup : name
-        let session = serviceDataSource.groupSession
-        let pendingDicts = session.pendingDictionaryIds
+        let pendingDicts = serviceDataSource.draftMemberIDs
         
         // Create the group and set its dictionaries in one go
-        let group = serviceDataSource.createGroup(name: finalName)
+        let groupId = serviceDataSource.createCollection(named: finalName)
 
         if !pendingDicts.isEmpty {
-            serviceDataSource.reorderDictionariesInGroup(
-                groupId: group.id,
-                newOrder: pendingDicts
-            )
+            serviceDataSource.setMembers(pendingDicts, ofCollection: groupId)
         }
 
-        session.reset()
+        serviceDataSource.discardDraft()
 
         dictCountCancellable = nil
         editedName = nil
@@ -857,7 +839,7 @@ class GroupInfoViewController: UIViewController {
         hasNoDictionaries = true
         nameTextView = nil
 
-        onCreateComplete?(group.id)
+        onCreateComplete?(groupId)
     }
     
     private func performSaveEdit(groupId: String) {
@@ -865,7 +847,7 @@ class GroupInfoViewController: UIViewController {
         
         if !name.isEmpty {
             do {
-                try serviceDataSource.renameGroup(id: groupId, newName: name)
+                try serviceDataSource.renameCollection(groupId, to: name)
                 title = name
             } catch {
                 debugLog("⚠️ Failed to rename group: \(error)")
@@ -884,7 +866,7 @@ class GroupInfoViewController: UIViewController {
     }
     
     private func performDelete(groupId: String) {
-        serviceDataSource.deleteGroup(id: groupId)
+        serviceDataSource.deleteCollection(groupId)
 
         editedName = nil
         hasUnsavedChanges = false
@@ -912,14 +894,12 @@ class GroupInfoViewController: UIViewController {
         hasUnsavedChanges = true
         hasNameConflict = false
         hasEmptyName = false
-        hasNoDictionaries = serviceDataSource.groupSession.pendingDictionaryIds.isEmpty
+        hasNoDictionaries = serviceDataSource.draftMemberIDs.isEmpty
         isEditingMode = true
         nameTextView = nil
         
-        // Subscribe to session's pending dict changes for stats + Done button
-        dictCountCancellable = serviceDataSource.groupSession.$pendingDictionaryIds
-            .dropFirst()
-            .receive(on: DispatchQueue.main)
+        // Subscribe to the draft's member changes for stats + Done button
+        dictCountCancellable = serviceDataSource.draftMemberChanges
             .sink { [weak self] ids in
                 guard let self else { return }
                 self.hasNoDictionaries = ids.isEmpty
@@ -939,11 +919,9 @@ class GroupInfoViewController: UIViewController {
         isEditingMode = false
         nameTextView = nil
         
-        // Subscribe to group's $items for stats update
-        if let group = serviceDataSource.group(id: groupId) {
-            dictCountCancellable = group.$items
-                .dropFirst()
-                .receive(on: DispatchQueue.main)
+        // Subscribe to the group's member changes for stats update
+        if let memberChanges = serviceDataSource.memberChanges(ofCollection: groupId) {
+            dictCountCancellable = memberChanges
                 .sink { [weak self] _ in
                     self?.applyCurrentSnapshot()
                 }
@@ -1056,7 +1034,7 @@ private extension GroupInfoViewController {
         }
         
         // Check if any OTHER user group has this exact name
-        let conflict = !trimmed.isEmpty && serviceDataSource.groups
+        let conflict = !trimmed.isEmpty && serviceDataSource.collections
             .filter { !$0.isDefault && $0.id != currentGroupId }
             .contains { $0.name == trimmed }
         

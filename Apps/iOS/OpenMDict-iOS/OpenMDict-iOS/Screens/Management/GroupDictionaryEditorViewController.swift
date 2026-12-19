@@ -5,8 +5,8 @@
 //  Third column in Group Management mode - add/remove dictionaries from a group.
 //
 //  Dual behavior:
-//  - Creating mode: reads/writes GroupManagementSession.pendingDictionaryIds (in-memory only)
-//  - Managing mode: calls DictionaryService add/remove directly (immediate persist)
+//  - Creating mode: reads/writes the data source's draft members (in-memory only)
+//  - Managing mode: calls the data source's add/remove directly (immediate persist)
 //  - ReorderOnly mode: reorder-only list for the default group (no add/remove controls)
 //
 //  Layout:
@@ -57,15 +57,15 @@ class GroupDictionaryEditorViewController: UIViewController {
     
     enum Mode: Equatable {
         case empty
-        case creating                       // New group — reads/writes session.pendingDictionaryIds
+        case creating                       // New group — reads/writes the draft members
         case managing(groupId: String)      // Existing group — immediate persist via service
         case reorderOnly(groupId: String)   // Default group — reorder only, no add/remove
     }
     
     // MARK: - Data Source
 
-    /// Abstracted service dependencies. Defaults to production singletons.
-    var serviceDataSource: GroupManagementDataSource = DefaultGroupManagementDataSource.shared
+    /// What the screen shows and edits. Defaults to the app's library.
+    var serviceDataSource: any CollectionManagementDataSource = OpenMDictCollectionLibrary()
 
     // MARK: - Management Flow
 
@@ -85,10 +85,6 @@ class GroupDictionaryEditorViewController: UIViewController {
                 reloadData()
             }
         }
-    }
-    
-    private var session: GroupManagementSession {
-        serviceDataSource.groupSession
     }
     
     // MARK: - UI
@@ -168,10 +164,10 @@ class GroupDictionaryEditorViewController: UIViewController {
         let dictReg = UICollectionView.CellRegistration<UICollectionViewListCell, (String, Bool)> {
             [weak self] cell, indexPath, tuple in
             let (dictId, inGroup) = tuple
-            let dict = self?.serviceDataSource.dict(id: dictId)
+            let dict = self?.serviceDataSource.source(dictId)
             
             var content = cell.defaultContentConfiguration()
-            content.text = dict?.preferredTitle ?? dictId.prefix(8).description
+            content.text = dict?.title ?? dictId.prefix(8).description
             
             if inGroup {
                 content.image = UIImage(systemName: "book.closed.fill")
@@ -197,13 +193,13 @@ class GroupDictionaryEditorViewController: UIViewController {
             }
             
             // Show load state
-            let loadState = dict?.state ?? .unloaded
+            let loadState = dict?.phase ?? .unloaded
             switch loadState {
             case .unloaded, .loading:
                 content.textProperties.color = .secondaryLabel
-            case .error:
+            case .failed:
                 content.textProperties.color = .systemRed
-            case .metadataLoaded, .loaded:
+            case .described, .ready:
                 content.textProperties.color = .label
             }
             
@@ -266,21 +262,21 @@ class GroupDictionaryEditorViewController: UIViewController {
         // MARK: Dictionary Cell (reorder only — no ⊖/⊕, just book + reorder handle)
         let reorderDictReg = UICollectionView.CellRegistration<UICollectionViewListCell, String> {
             [weak self] cell, indexPath, dictId in
-            let dict = self?.serviceDataSource.dict(id: dictId)
+            let dict = self?.serviceDataSource.source(dictId)
             
             var content = cell.defaultContentConfiguration()
-            content.text = dict?.preferredTitle ?? dictId.prefix(8).description
+            content.text = dict?.title ?? dictId.prefix(8).description
             content.image = UIImage(systemName: "book.closed.fill")
             content.imageProperties.tintColor = .systemBlue
             
             // Show load state
-            let loadState = dict?.state ?? .unloaded
+            let loadState = dict?.phase ?? .unloaded
             switch loadState {
             case .unloaded, .loading:
                 content.textProperties.color = .secondaryLabel
-            case .error:
+            case .failed:
                 content.textProperties.color = .systemRed
-            case .metadataLoaded, .loaded:
+            case .described, .ready:
                 content.textProperties.color = .label
             }
             
@@ -377,14 +373,14 @@ class GroupDictionaryEditorViewController: UIViewController {
         case .empty, .reorderOnly:
             return
         case .creating:
-            inGroupIds = session.pendingDictionaryIds
+            inGroupIds = serviceDataSource.draftMemberIDs
         case .managing(let groupId):
-            guard let group = serviceDataSource.group(id: groupId) else { return }
-            inGroupIds = group.dictionaryIds
+            guard let group = serviceDataSource.collection(groupId) else { return }
+            inGroupIds = group.sourceIDs
         }
         
         let inGroupSet = Set(inGroupIds)
-        let allDicts = serviceDataSource.allDictionaries
+        let allDicts = serviceDataSource.sourceIDs
         
         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
         snapshot.appendSections(Section.allCases)
@@ -399,8 +395,8 @@ class GroupDictionaryEditorViewController: UIViewController {
         
         // Available section - all dicts NOT in this group
         let availableItems = allDicts
-            .filter { !inGroupSet.contains($0.id) }
-            .map { Item.dict(id: $0.id, inGroup: false) }
+            .filter { !inGroupSet.contains($0) }
+            .map { Item.dict(id: $0, inGroup: false) }
         if availableItems.isEmpty {
             snapshot.appendItems([.emptyAvailable], toSection: .available)
         } else {
@@ -412,12 +408,12 @@ class GroupDictionaryEditorViewController: UIViewController {
     
     private func applyReorderSnapshot(animated: Bool = true) {
         guard case .reorderOnly(let groupId) = mode,
-              let group = serviceDataSource.group(id: groupId) else { return }
+              let group = serviceDataSource.collection(groupId) else { return }
         
         var snapshot = NSDiffableDataSourceSnapshot<ReorderSection, ReorderItem>()
         snapshot.appendSections(ReorderSection.allCases)
         
-        let items = group.dictionaryIds.map { ReorderItem.dict(id: $0) }
+        let items = group.sourceIDs.map { ReorderItem.dict(id: $0) }
         if items.isEmpty {
             snapshot.appendItems([.empty], toSection: .dictionaries)
         } else {
@@ -440,9 +436,9 @@ class GroupDictionaryEditorViewController: UIViewController {
         
         switch mode {
         case .creating:
-            session.pendingDictionaryIds = newOrder
+            serviceDataSource.draftMemberIDs = newOrder
         case .managing(let groupId):
-            serviceDataSource.reorderDictionariesInGroup(groupId: groupId, newOrder: newOrder)
+            serviceDataSource.setMembers(newOrder, ofCollection: groupId)
         default:
             break
         }
@@ -457,16 +453,16 @@ class GroupDictionaryEditorViewController: UIViewController {
         
         guard !newOrder.isEmpty, case .reorderOnly(let groupId) = mode else { return }
         
-        serviceDataSource.reorderDictionariesInGroup(groupId: groupId, newOrder: newOrder)
+        serviceDataSource.setMembers(newOrder, ofCollection: groupId)
     }
     
     private func addDictionary(_ dictId: String) {
         switch mode {
         case .creating:
-            session.pendingDictionaryIds.append(dictId)
+            serviceDataSource.draftMemberIDs.append(dictId)
             applyFullSnapshot()
         case .managing(let groupId):
-            serviceDataSource.addDictionaryToGroup(groupId: groupId, dictId: dictId)
+            serviceDataSource.addMember(dictId, toCollection: groupId)
             applyFullSnapshot()
         default:
             break
@@ -476,10 +472,10 @@ class GroupDictionaryEditorViewController: UIViewController {
     private func removeDictionary(_ dictId: String) {
         switch mode {
         case .creating:
-            session.pendingDictionaryIds.removeAll { $0 == dictId }
+            serviceDataSource.draftMemberIDs.removeAll { $0 == dictId }
             applyFullSnapshot()
         case .managing(let groupId):
-            serviceDataSource.removeDictionaryFromGroup(groupId: groupId, dictId: dictId)
+            serviceDataSource.removeMember(dictId, fromCollection: groupId)
             applyFullSnapshot()
         default:
             break
@@ -502,7 +498,7 @@ class GroupDictionaryEditorViewController: UIViewController {
         }
     }
     
-    /// Show editor for a new group (creating mode — writes to session only)
+    /// Show editor for a new group (creating mode — writes to the draft only)
     func showCreatingEditor() {
         mode = .creating
         if isViewLoaded {
