@@ -11,6 +11,7 @@ import Combine
 import Foundation
 import OpenMDictKit
 import PadReaderCore
+import PadReaderUI
 
 final class OpenMDictCollectionLibrary: CollectionManagementDataSource {
 

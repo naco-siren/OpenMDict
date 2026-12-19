@@ -1,6 +1,6 @@
 //
-//  GroupDictionaryEditorViewController.swift
-//  OpenMDict-iOS
+//  CollectionMembersViewController.swift
+//  PadReaderUI
 //
 //  The members of one collection: which sources it holds, in which order.
 //  It is the screen beside or after the collection info screen.
@@ -19,14 +19,14 @@
 //  The editor saves as it goes and reports no outcome.
 //
 
+#if os(iOS)
 import UIKit
 import PadReaderCore
-import PadReaderUI
 
 /// Edits the members of a collection. Shells drive it as the
 /// `.collectionMembers` flow.
 @MainActor
-final class GroupDictionaryEditorViewController: UIViewController {
+public final class CollectionMembersViewController: UIViewController {
     
     // MARK: - Types
     
@@ -100,10 +100,10 @@ final class GroupDictionaryEditorViewController: UIViewController {
 
     /// Receives outcomes when a shell drives this screen as a
     /// `ManagementFlow`. The editor saves as it goes and reports nothing.
-    var onFinished: ((FlowOutcome) -> Void)?
+    public var onFinished: ((FlowOutcome) -> Void)?
 
     /// Where the shell shows this screen.
-    let presentation: ManagementPresentation
+    public let presentation: ManagementPresentation
 
     /// Receives the editor's diagnostics.
     private let log: CollectionManagement.Log?
@@ -114,7 +114,7 @@ final class GroupDictionaryEditorViewController: UIViewController {
 
     /// An editor over `management.dataSource`, shown with `presentation`.
     /// It shows nothing until a slot is presented.
-    init(management: CollectionManagement, presentation: ManagementPresentation) {
+    public init(management: CollectionManagement, presentation: ManagementPresentation) {
         library = management.dataSource
         strings = management.strings
         symbols = management.symbols
@@ -163,7 +163,7 @@ final class GroupDictionaryEditorViewController: UIViewController {
     
     // MARK: - Lifecycle
     
-    override func viewDidLoad() {
+    override public func viewDidLoad() {
         super.viewDidLoad()
         
         setupUI()
@@ -578,12 +578,12 @@ final class GroupDictionaryEditorViewController: UIViewController {
 
 // MARK: - Selection
 
-extension GroupDictionaryEditorViewController {
+extension CollectionMembersViewController {
 
     /// The collection view's delegate. It is apart from the screen so that
     /// the delegate methods are not part of the screen's interface.
     @MainActor private final class Events: NSObject, UICollectionViewDelegate {
-        weak var screen: GroupDictionaryEditorViewController?
+        weak var screen: CollectionMembersViewController?
 
         func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
             screen?.didSelectItem(at: indexPath, in: collectionView)
@@ -613,13 +613,13 @@ extension GroupDictionaryEditorViewController {
 
 // MARK: - ManagementFlow
 
-extension GroupDictionaryEditorViewController: ManagementFlow {
-    var role: FlowRole { .collectionMembers }
+extension CollectionMembersViewController: ManagementFlow {
+    public var role: FlowRole { .collectionMembers }
 
     /// Shows `.newCollectionMembers`, `.collectionMembers`,
     /// `.collectionMemberOrder` and `.empty`; a slot without the identifier
     /// it needs, or of another kind, is logged and ignored.
-    func present(_ slot: FlowSlot) {
+    public func present(_ slot: FlowSlot) {
         switch slot.kind {
         case .newCollectionMembers:
             showCreatingEditor()
@@ -644,7 +644,7 @@ extension GroupDictionaryEditorViewController: ManagementFlow {
 
     /// Takes no files.
     @discardableResult
-    func handleIncomingFile(_ url: URL) -> Bool { false }
+    public func handleIncomingFile(_ url: URL) -> Bool { false }
 
     /// Hands a diagnostic to `log`; the message is built only when `log` is set.
     private func writeLog(_ message: @autoclosure () -> String,
@@ -652,3 +652,4 @@ extension GroupDictionaryEditorViewController: ManagementFlow {
         log?(message(), file, line)
     }
 }
+#endif

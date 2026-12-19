@@ -8,10 +8,11 @@
 //  It holds temporary state (pending name, pending dictionary selections)
 //  until the caller explicitly persists.
 //
-//  Creating: pendingDictionaryIds starts empty, user adds dicts in EditorVC,
-//            GroupInfoVC Done → createGroup + setGroupDictionaries
+//  Creating: pendingDictionaryIds starts empty, user adds dicts in the members
+//            editor; Done in the group info screen → createGroup +
+//            reorderDictionariesInGroup
 //  Managing: pendingDictionaryIds snapshots from group.dictionaryIds on begin,
-//            EditorVC modifications go directly to DictionaryService (immediate persist)
+//            the members editor writes directly to DictionaryService (immediate persist)
 //
 
 import Foundation
@@ -34,7 +35,7 @@ final class GroupManagementSession: ObservableObject {
     
     /// Dictionary IDs selected for this group.
     /// - Creating: in-memory only, persisted on group creation
-    /// - Managing: snapshotted on begin, but EditorVC writes directly to service
+    /// - Managing: snapshotted on begin, but the members editor writes directly to service
     @Published var pendingDictionaryIds: [String] = []
     
     // MARK: - Computed

@@ -223,7 +223,7 @@ class DictInfoViewController: UIViewController {
         )
         // Preserve the original visual (regular icon weight + body title)
         // — the placeholder preset defaults to .thin/title2 which is the
-        // GroupDictionaryEditor / DictResourceEditor look. DictInfo is a
+        // collection members editor / DictResourceEditor look. DictInfo is a
         // slightly lighter visual; keep it that way.
         config.iconWeight = .regular
         config.titleFont = .preferredFont(forTextStyle: .body)

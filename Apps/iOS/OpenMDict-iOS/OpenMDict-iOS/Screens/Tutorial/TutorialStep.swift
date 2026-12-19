@@ -34,9 +34,9 @@ struct TutorialStep {
         case sidebarUserGroupContent // User group + its children (expanded)
         case sidebarUserGroupInfoButton // Info button on user group cell (editing mode)
         case sidebarAddGroup        // "Add Group" cell in My Groups section
-        case groupInfoSection        // GROUP INFO section in GroupInfoVC
-        case groupInfoEditButton     // Edit button in GroupInfoVC nav bar
-        case groupInfoContainedItems // "Contained Items" cell in GroupInfoVC
+        case groupInfoSection        // GROUP INFO section in the group info screen
+        case groupInfoEditButton     // Edit button in the group info screen's nav bar
+        case groupInfoContainedItems // "Contained Items" cell in the group info screen
         case dictInfoManageResources // "Manage Resources" cell in DictInfoVC
         case resourceEditorAddMDD   // "Add MDD" button in DictResourceEditorVC
         case center                 // Center of screen (no arrow)
@@ -54,7 +54,7 @@ struct TutorialStep {
         case tapEditButton          // Tap Edit button in sidebar nav bar
         case tapDictInfoButton      // Tap info button on a dict cell
         case tapGroupInfoButton     // Tap info button on a group cell
-        case tapContainedItems      // Tap "Contained Items" in GroupInfoVC
+        case tapContainedItems      // Tap "Contained Items" in the group info screen
         case tapManageResources     // Tap "Manage Resources" in DictInfoVC
         case tapAddMDD              // Tap "Add MDD File" in ResourceEditorVC
         case freeInteraction        // Interact freely, advance via coaching button
@@ -254,16 +254,16 @@ extension TutorialLevel {
                 // Step 4: Editing mode — highlight "Japanese" group ℹ button → user taps
                 TutorialStep(anchorTarget: .sidebarUserGroupInfoButton, messageKey: "dictionaryGroups.step5",
                              buttonStyle: .tryIt, validAction: .tapGroupInfoButton),
-                // Step 5: GroupInfoVC — highlight GROUP INFO section
+                // Step 5: the group info screen — highlight GROUP INFO section
                 TutorialStep(anchorTarget: .groupInfoSection, messageKey: "dictionaryGroups.step6",
                              buttonStyle: .next, validAction: .tapCoachingButton),
-                // Step 6: Highlight Edit button in GroupInfoVC nav bar
+                // Step 6: Highlight Edit button in the group info screen's nav bar
                 TutorialStep(anchorTarget: .groupInfoEditButton, messageKey: "dictionaryGroups.step7",
                              buttonStyle: .next, validAction: .tapCoachingButton),
                 // Step 7: Highlight "Contained Items" → user taps
                 TutorialStep(anchorTarget: .groupInfoContainedItems, messageKey: "dictionaryGroups.step8",
                              buttonStyle: .tryIt, validAction: .tapContainedItems),
-                // Step 8: GroupDictEditorVC overview
+                // Step 8: the group members editor overview
                 TutorialStep(anchorTarget: .center, messageKey: "dictionaryGroups.step9",
                              buttonStyle: .gotIt, validAction: .tapCoachingButton),
             ]

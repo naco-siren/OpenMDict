@@ -488,11 +488,11 @@ final class TutorialViewController: UIViewController {
                 }
                 return false
             case 5:
-                // Push GroupInfoVC
+                // Push the group info screen
                 pushGroupInfoVC()
                 return true
             case 8:
-                // Push GroupDictEditorVC
+                // Push the group members editor
                 pushGroupDictEditorVC()
                 return true
             default:
@@ -527,8 +527,8 @@ final class TutorialViewController: UIViewController {
     private weak var embeddedMgmtVC: CompactManagementViewController?
     private weak var embeddedDictInfoVC: DictInfoViewController?
     private weak var embeddedResourceEditorVC: DictResourceEditorViewController?
-    private weak var embeddedGroupInfoVC: GroupInfoViewController?
-    private weak var embeddedGroupDictEditorVC: GroupDictionaryEditorViewController?
+    private weak var embeddedGroupInfoVC: CollectionInfoViewController?
+    private weak var embeddedGroupDictEditorVC: CollectionMembersViewController?
     private let mockDictDataSource = MockDictManagementDataSource()
     private lazy var mockDictProvider = MockDictionaryDataProvider()
     private lazy var mockDictProviderWithGroups = MockDictionaryDataProvider(includeUserGroups: true)
@@ -943,9 +943,9 @@ final class TutorialViewController: UIViewController {
         embeddedGuideNav?.pushViewController(editorVC, animated: true)
     }
 
-    /// Push GroupInfoVC with mock data onto the embedded nav stack.
+    /// Push the group info screen with mock data onto the embedded nav stack.
     private func pushGroupInfoVC() {
-        let groupInfoVC = GroupInfoViewController(management: .openMDict(mockGroupDataSource), presentation: .pushed)
+        let groupInfoVC = CollectionInfoViewController(management: .openMDict(mockGroupDataSource), presentation: .pushed)
         groupInfoVC.present(.collectionDetail(MockGroupManagementDataSource.tutorialGroupId))
 
         // "Contained Items" tap → advance tutorial; other outcomes are ignored
@@ -959,9 +959,9 @@ final class TutorialViewController: UIViewController {
         embeddedGuideNav?.pushViewController(groupInfoVC, animated: true)
     }
 
-    /// Push GroupDictEditorVC with mock data onto the embedded nav stack.
+    /// Push the group members editor with mock data onto the embedded nav stack.
     private func pushGroupDictEditorVC() {
-        let editorVC = GroupDictionaryEditorViewController(management: .openMDict(mockGroupDataSource), presentation: .pushed)
+        let editorVC = CollectionMembersViewController(management: .openMDict(mockGroupDataSource), presentation: .pushed)
         editorVC.present(.collectionMembers(MockGroupManagementDataSource.tutorialGroupId))
 
         embeddedGroupDictEditorVC = editorVC
@@ -1032,11 +1032,11 @@ final class TutorialViewController: UIViewController {
             break
 
         case .tapGroupInfoButton:
-            // GroupInfoVC will be pushed by updateGuideContentForStep
+            // The group info screen will be pushed by updateGuideContentForStep
             break
 
         case .tapContainedItems:
-            // GroupDictEditorVC will be pushed by updateGuideContentForStep
+            // The group members editor will be pushed by updateGuideContentForStep
             break
 
         case .tapManageResources:
@@ -1368,14 +1368,14 @@ final class TutorialViewController: UIViewController {
             return sectionFrame
 
         case .groupInfoEditButton:
-            // Edit button in GroupInfoVC's nav bar
+            // Edit button in the group info screen's nav bar
             guard let groupInfoVC = embeddedGroupInfoVC,
                   let editItem = groupInfoVC.navigationItem.rightBarButtonItem,
                   let editView = editItem.value(forKey: "view") as? UIView else { return nil }
             return editView.convert(editView.bounds, to: view)
 
         case .groupInfoContainedItems:
-            // "Contained Items" cell in GroupInfoVC
+            // "Contained Items" cell in the group info screen
             guard let groupInfoVC = embeddedGroupInfoVC,
                   let cv = groupInfoVC.view.subviews.compactMap({ $0 as? UICollectionView }).first else { return nil }
             // "Contained Items" is in the second section (after display name)

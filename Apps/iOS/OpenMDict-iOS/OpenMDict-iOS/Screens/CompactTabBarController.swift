@@ -150,7 +150,7 @@ class CompactTabBarController: UITabBarController {
     /// Loading modal for long-running operations (import)
     private weak var loadingVC: LoadingViewController?
 
-    /// Set when GroupInfoVC or DictInfoVC is opened via sidebar info button
+    /// Set when the group info screen or DictInfoVC is opened via sidebar info button
     /// (not Management tab).  When true, popping the editor returns to the
     /// Lookup tab (where the sidebar lives) instead of staying in Management.
     private var managementOpenedFromSidebar = false

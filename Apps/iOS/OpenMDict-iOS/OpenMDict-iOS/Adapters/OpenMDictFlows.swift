@@ -66,9 +66,9 @@ struct OpenMDictFlows: ReaderFlows {
             vc.presentation = presentation
             return vc
         case .collectionInfo:
-            return GroupInfoViewController(management: .openMDict(), presentation: presentation)
+            return CollectionInfoViewController(management: .openMDict(), presentation: presentation)
         case .collectionMembers:
-            return GroupDictionaryEditorViewController(management: .openMDict(), presentation: presentation)
+            return CollectionMembersViewController(management: .openMDict(), presentation: presentation)
         default:
             return nil
         }

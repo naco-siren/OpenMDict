@@ -1,6 +1,6 @@
 //
-//  GroupInfoViewController.swift
-//  OpenMDict-iOS
+//  CollectionInfoViewController.swift
+//  PadReaderUI
 //
 //  The details of one collection: its name, how many members it has, when
 //  it was made and changed, and the app's counts about it.
@@ -19,17 +19,17 @@
 //  above it, or from its horizontal size class when there is none.
 //
 
+#if os(iOS)
 import UIKit
 import Combine
 import PadReaderCore
-import PadReaderUI
 
 // MARK: - View Controller
 
 /// Shows, creates, renames and deletes a collection. Shells drive it as
 /// the `.collectionInfo` flow.
 @MainActor
-final class GroupInfoViewController: UIViewController {
+public final class CollectionInfoViewController: UIViewController {
     
     // MARK: - Library
 
@@ -48,10 +48,10 @@ final class GroupInfoViewController: UIViewController {
     /// `.showSecondary` with the members slot of the shown collection when its
     /// members row is tapped in compact, `.collectionCreated`,
     /// `.collectionChanged` and `.collectionDeleted` after a save or delete.
-    var onFinished: ((FlowOutcome) -> Void)?
+    public var onFinished: ((FlowOutcome) -> Void)?
 
     /// Where the shell shows this screen.
-    let presentation: ManagementPresentation
+    public let presentation: ManagementPresentation
 
     /// Receives the screen's diagnostics.
     private let log: CollectionManagement.Log?
@@ -62,7 +62,7 @@ final class GroupInfoViewController: UIViewController {
 
     /// A screen over `management.dataSource`, shown with `presentation`. It
     /// shows nothing until a slot is presented.
-    init(management: CollectionManagement, presentation: ManagementPresentation) {
+    public init(management: CollectionManagement, presentation: ManagementPresentation) {
         library = management.dataSource
         strings = management.strings
         symbols = management.symbols
@@ -310,7 +310,7 @@ final class GroupInfoViewController: UIViewController {
     
     // MARK: - Lifecycle
     
-    override func viewDidLoad() {
+    override public func viewDidLoad() {
         super.viewDidLoad()
 
         view.backgroundColor = .systemGroupedBackground
@@ -327,7 +327,7 @@ final class GroupInfoViewController: UIViewController {
         updateUI()
     }
 
-    override func viewWillAppear(_ animated: Bool) {
+    override public func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         // Re-apply navigation bar configuration.
         // On iOS 26 compact mode, UISplitViewController column swaps may cause
@@ -338,7 +338,7 @@ final class GroupInfoViewController: UIViewController {
     /// Track previous collapsed state to detect changes
     private var previousIsCollapsed: Bool?
     
-    override func viewWillLayoutSubviews() {
+    override public func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
         
         let isCollapsed = isSplitViewCollapsed
@@ -1025,13 +1025,13 @@ final class GroupInfoViewController: UIViewController {
 
 // MARK: - ManagementFlow
 
-extension GroupInfoViewController: ManagementFlow {
-    var role: FlowRole { .collectionInfo }
+extension CollectionInfoViewController: ManagementFlow {
+    public var role: FlowRole { .collectionInfo }
 
     /// Shows `.newCollection`, `.collectionDetail`,
     /// `.defaultCollectionDetail` and `.empty`; a slot without the
     /// identifier it needs, or of another kind, is logged and ignored.
-    func present(_ slot: FlowSlot) {
+    public func present(_ slot: FlowSlot) {
         switch slot.kind {
         case .newCollection:
             showCreatingMode(pendingName: slot.pendingName ?? strings.newCollection)
@@ -1056,7 +1056,7 @@ extension GroupInfoViewController: ManagementFlow {
 
     /// Takes no files.
     @discardableResult
-    func handleIncomingFile(_ url: URL) -> Bool { false }
+    public func handleIncomingFile(_ url: URL) -> Bool { false }
 
     /// The members slot that matches the shown mode. A collection being
     /// created has no id yet, so its slot carries none.
@@ -1074,13 +1074,13 @@ extension GroupInfoViewController: ManagementFlow {
 
 // MARK: - Events
 
-extension GroupInfoViewController {
+extension CollectionInfoViewController {
 
     /// The collection view's and the name field's delegate. It is apart
     /// from the screen so that the delegate methods are not part of the
     /// screen's interface.
     @MainActor private final class Events: NSObject, UICollectionViewDelegate, UITextViewDelegate {
-        weak var screen: GroupInfoViewController?
+        weak var screen: CollectionInfoViewController?
 
         func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
             screen?.didSelectItem(at: indexPath, in: collectionView)
@@ -1104,7 +1104,7 @@ extension GroupInfoViewController {
 
 // MARK: - Selection
 
-private extension GroupInfoViewController {
+private extension CollectionInfoViewController {
     
     func didSelectItem(at indexPath: IndexPath, in collectionView: UICollectionView) {
         collectionView.deselectItem(at: indexPath, animated: true)
@@ -1132,7 +1132,7 @@ private extension GroupInfoViewController {
 /// The longest name the name field takes.
 private let maxNameLength = 50
 
-private extension GroupInfoViewController {
+private extension CollectionInfoViewController {
     
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
         // Block newlines (including pasted text with newlines)
@@ -1157,7 +1157,7 @@ private extension GroupInfoViewController {
 
 // MARK: - Name Validation
 
-private extension GroupInfoViewController {
+private extension CollectionInfoViewController {
     
     func validateNameConflict() {
         let trimmed = (editedName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1225,3 +1225,4 @@ private extension GroupInfoViewController {
         headerView.contentConfiguration = content
     }
 }
+#endif

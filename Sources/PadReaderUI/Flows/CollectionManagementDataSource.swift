@@ -1,6 +1,6 @@
 //
-//  GroupManagementDataSource.swift
-//  OpenMDict-iOS
+//  CollectionManagementDataSource.swift
+//  PadReaderUI
 //
 //  What the collection info screen and the members editor read and change
 //  of the library, and the bundle an app hands to both screens.
@@ -13,21 +13,22 @@
 //  the draft is discarded.
 //
 
+#if os(iOS)
 import Combine
 import Foundation
 import PadReaderCore
 
 /// A number the info screen shows about a collection, such as how often it
 /// was opened.
-nonisolated struct CollectionCount: Hashable, Sendable {
+public struct CollectionCount: Hashable, Sendable {
     /// The row's label.
-    let title: String
+    public let title: String
     /// The row's SF Symbol.
-    let symbol: String
+    public let symbol: String
     /// The number, shown with the locale's grouping.
-    let value: Int
+    public let value: Int
 
-    init(title: String, symbol: String, value: Int) {
+    public init(title: String, symbol: String, value: Int) {
         self.title = title
         self.symbol = symbol
         self.value = value
@@ -41,7 +42,7 @@ nonisolated struct CollectionCount: Hashable, Sendable {
 /// unique: in `collections`, in `sourceIDs` and in a collection's
 /// `sourceIDs`. Counts may repeat; each is drawn as its own row.
 @MainActor
-protocol CollectionManagementDataSource: AnyObject {
+public protocol CollectionManagementDataSource: AnyObject {
 
     // MARK: Reading
 
@@ -116,22 +117,22 @@ protocol CollectionManagementDataSource: AnyObject {
 
 /// What the collection screens show and edit, and in which words.
 @MainActor
-struct CollectionManagement {
+public struct CollectionManagement {
     /// Receives a diagnostic with the file and line that wrote it.
-    typealias Log = @MainActor (_ message: String, _ file: String, _ line: Int) -> Void
+    public typealias Log = @MainActor (_ message: String, _ file: String, _ line: Int) -> Void
 
     /// The library the screens show and edit.
-    var dataSource: any CollectionManagementDataSource
+    public var dataSource: any CollectionManagementDataSource
     /// The screens' text.
-    var strings: CollectionManagementStrings
+    public var strings: CollectionManagementStrings
     /// The screens' symbols.
-    var symbols: CollectionManagementSymbols
+    public var symbols: CollectionManagementSymbols
     /// Receives the screens' diagnostics; nil drops them unbuilt.
-    var log: Log?
+    public var log: Log?
 
-    init(
+    public init(
         dataSource: any CollectionManagementDataSource,
-        strings: CollectionManagementStrings,
+        strings: CollectionManagementStrings = CollectionManagementStrings(),
         symbols: CollectionManagementSymbols,
         log: Log? = nil
     ) {
@@ -141,3 +142,4 @@ struct CollectionManagement {
         self.log = log
     }
 }
+#endif
