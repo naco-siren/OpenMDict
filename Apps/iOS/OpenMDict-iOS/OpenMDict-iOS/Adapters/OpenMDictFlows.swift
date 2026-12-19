@@ -6,9 +6,10 @@
 //
 //  Both shells resolve their management screens through `OpenMDictFlows`
 //  and talk to them only through `ManagementFlow`: slots go in through
-//  `present(_:)`, outcomes come back through `onFinished`. The screens keep
-//  their own callback closures, which the tutorial sets directly; setting
-//  `onFinished` binds those closures to forward as flow outcomes.
+//  `present(_:)`, outcomes come back through `onFinished`. The dictionary
+//  screens keep their own callback closures, which the tutorial sets
+//  directly; setting `onFinished` binds those closures to forward as flow
+//  outcomes. The group screens report through `onFinished` alone.
 //
 
 import UIKit
@@ -154,107 +155,6 @@ extension DictResourceEditorViewController: ManagementFlow {
             showEmptyState()
         default:
             debugLog("ResourceEditor: unsupported slot kind \(slot.kind.rawValue), ignored")
-        }
-    }
-
-    @discardableResult
-    func handleIncomingFile(_ url: URL) -> Bool { false }
-}
-
-// MARK: - Group Info
-
-extension GroupInfoViewController: ManagementFlow {
-    var role: FlowRole { .collectionInfo }
-
-    func present(_ slot: FlowSlot) {
-        switch slot.kind {
-        case .newCollection:
-            showCreatingMode(pendingName: slot.pendingName ?? L10n.GroupInfo.newGroup)
-        case .collectionDetail:
-            guard let groupId = slot.targetID else {
-                debugLog("GroupInfo: collectionDetail slot without an id, ignored")
-                return
-            }
-            showManagingMode(for: groupId)
-        case .defaultCollectionDetail:
-            guard let groupId = slot.targetID else {
-                debugLog("GroupInfo: defaultCollectionDetail slot without an id, ignored")
-                return
-            }
-            showViewingDefaultMode(for: groupId)
-        case .empty:
-            resetToEmptyState()
-        default:
-            debugLog("GroupInfo: unsupported slot kind \(slot.kind.rawValue), ignored")
-        }
-    }
-
-    @discardableResult
-    func handleIncomingFile(_ url: URL) -> Bool { false }
-
-    /// Binds every shell-facing callback to forward through `onFinished`.
-    /// Each closure reads `onFinished` when it fires, so a later handler
-    /// replaces the earlier one.
-    func forwardCallbacksToFlowOutcomes() {
-        onDismiss = { [weak self] in
-            self?.onFinished?(.dismissed)
-        }
-        onManageDictionaries = { [weak self] groupId in
-            guard let self else { return }
-            onFinished?(.showSecondary(membersSlot(fallbackGroupId: groupId)))
-        }
-        onCreateComplete = { [weak self] groupId in
-            self?.onFinished?(.collectionCreated(id: groupId))
-        }
-        onGroupChanged = { [weak self] groupId in
-            self?.onFinished?(.collectionChanged(id: groupId))
-        }
-        onDeleteComplete = { [weak self] groupId in
-            self?.onFinished?(.collectionDeleted(id: groupId))
-        }
-    }
-
-    /// The members slot that matches the current mode. A group being
-    /// created has no id yet, so its slot carries none.
-    private func membersSlot(fallbackGroupId: String) -> FlowSlot {
-        switch currentMode {
-        case .creating:
-            return .newCollectionMembers
-        case .managing(let groupId):
-            return .collectionMembers(groupId)
-        case .viewingDefault(let groupId):
-            return .collectionMemberOrder(groupId)
-        case nil:
-            return .collectionMembers(fallbackGroupId)
-        }
-    }
-}
-
-// MARK: - Group Dictionaries
-
-extension GroupDictionaryEditorViewController: ManagementFlow {
-    var role: FlowRole { .collectionMembers }
-
-    func present(_ slot: FlowSlot) {
-        switch slot.kind {
-        case .newCollectionMembers:
-            showCreatingEditor()
-        case .collectionMembers:
-            guard let groupId = slot.targetID else {
-                debugLog("GroupDictEditor: collectionMembers slot without an id, ignored")
-                return
-            }
-            showEditor(for: groupId)
-        case .collectionMemberOrder:
-            guard let groupId = slot.targetID else {
-                debugLog("GroupDictEditor: collectionMemberOrder slot without an id, ignored")
-                return
-            }
-            showReorderEditor(for: groupId)
-        case .empty:
-            showEmptyState()
-        default:
-            debugLog("GroupDictEditor: unsupported slot kind \(slot.kind.rawValue), ignored")
         }
     }
 

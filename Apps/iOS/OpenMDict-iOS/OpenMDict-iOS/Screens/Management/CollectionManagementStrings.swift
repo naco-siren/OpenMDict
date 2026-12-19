@@ -15,7 +15,8 @@ struct CollectionManagementStrings {
 
     /// The title when no collection is shown, or the shown one is gone.
     var title: String
-    /// The title while a collection is created, and the name it is saved
+    /// The title while a collection is created, the name a new collection
+    /// starts with when the slot names none, and the name it is saved
     /// under when the name it was given is blank.
     var newCollection: String
     /// The title of the default collection when it is gone.

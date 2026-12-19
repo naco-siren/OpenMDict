@@ -43,23 +43,40 @@ class GroupDictionaryEditorViewController: UIViewController {
         func title(_ strings: CollectionManagementStrings) -> String { strings.orderHeader }
     }
     
-    private nonisolated enum Item: Hashable {
-        case dict(id: String, inGroup: Bool)
-        case emptyInGroup        // "No dictionaries" placeholder
-        case emptyAvailable      // "All dictionaries added" placeholder
+    /// A row of either data source. The reorder-only list uses `inGroup`
+    /// and `emptyInGroup` only.
+    private nonisolated struct Item: Hashable {
+        enum Kind {
+            case inGroup         // A dictionary in the group
+            case available       // A dictionary not in the group
+            case emptyInGroup    // "No dictionaries" placeholder
+            case emptyAvailable  // "All dictionaries added" placeholder
+        }
+
+        let kind: Kind
+        /// The dictionary of `inGroup` and `available`.
+        var id = ""
+
+        static func dict(id: String, inGroup: Bool) -> Item {
+            Item(kind: inGroup ? .inGroup : .available, id: id)
+        }
+        static var emptyInGroup: Item { Item(kind: .emptyInGroup) }
+        static var emptyAvailable: Item { Item(kind: .emptyAvailable) }
     }
     
-    /// Item type for reorderOnly mode (simpler, no inGroup flag)
-    private nonisolated enum ReorderItem: Hashable {
-        case dict(id: String)
-        case empty
-    }
-    
-    enum Mode: Equatable {
-        case empty
-        case creating                       // New group — reads/writes the draft members
-        case managing(groupId: String)      // Existing group — immediate persist via service
-        case reorderOnly(groupId: String)   // Default group — reorder only, no add/remove
+    /// What the editor shows: the mode and, but for `empty` and `creating`,
+    /// the group it edits.
+    private struct Shown: Equatable {
+        enum Mode {
+            case empty
+            case creating     // New group — reads/writes the draft members
+            case managing     // Existing group — immediate persist via service
+            case reorderOnly  // Default group — reorder only, no add/remove
+        }
+        let mode: Mode
+        var groupId: String?
+
+        static var empty: Shown { Shown(mode: .empty) }
     }
     
     // MARK: - Data Source
@@ -97,7 +114,7 @@ class GroupDictionaryEditorViewController: UIViewController {
 
     // MARK: - State
 
-    private(set) var mode: Mode = .empty {
+    private var mode: Shown = .empty {
         didSet {
             if oldValue != mode && isViewLoaded {
                 switchDataSource()
@@ -114,7 +131,7 @@ class GroupDictionaryEditorViewController: UIViewController {
     private var fullDataSource: UICollectionViewDiffableDataSource<Section, Item>!
     
     /// Data source for reorderOnly mode (single section: dictionaries)
-    private var reorderDataSource: UICollectionViewDiffableDataSource<ReorderSection, ReorderItem>!
+    private var reorderDataSource: UICollectionViewDiffableDataSource<ReorderSection, Item>!
     
     private lazy var emptyStateView: EmptyStateView = {
         let v = EmptyStateView()
@@ -253,9 +270,9 @@ class GroupDictionaryEditorViewController: UIViewController {
         fullDataSource = UICollectionViewDiffableDataSource<Section, Item>(collectionView: collectionView) {
             collectionView, indexPath, item in
             
-            switch item {
-            case .dict(let id, let inGroup):
-                return collectionView.dequeueConfiguredReusableCell(using: dictReg, for: indexPath, item: (id, inGroup))
+            switch item.kind {
+            case .inGroup, .available:
+                return collectionView.dequeueConfiguredReusableCell(using: dictReg, for: indexPath, item: (item.id, item.kind == .inGroup))
             case .emptyInGroup:
                 return collectionView.dequeueConfiguredReusableCell(using: emptyReg, for: indexPath, item: strings.noMembers)
             case .emptyAvailable:
@@ -269,8 +286,7 @@ class GroupDictionaryEditorViewController: UIViewController {
         
         // MARK: Reordering (inGroup section only)
         fullDataSource.reorderingHandlers.canReorderItem = { item in
-            if case .dict(_, inGroup: true) = item { return true }
-            return false
+            item.kind == .inGroup
         }
         
         fullDataSource.reorderingHandlers.didReorder = { [weak self] transaction in
@@ -331,13 +347,13 @@ class GroupDictionaryEditorViewController: UIViewController {
         }
         
         // MARK: Provider
-        reorderDataSource = UICollectionViewDiffableDataSource<ReorderSection, ReorderItem>(collectionView: collectionView) {
+        reorderDataSource = UICollectionViewDiffableDataSource<ReorderSection, Item>(collectionView: collectionView) {
             collectionView, indexPath, item in
             
-            switch item {
-            case .dict(let id):
-                return collectionView.dequeueConfiguredReusableCell(using: reorderDictReg, for: indexPath, item: id)
-            case .empty:
+            switch item.kind {
+            case .inGroup, .available:
+                return collectionView.dequeueConfiguredReusableCell(using: reorderDictReg, for: indexPath, item: item.id)
+            case .emptyInGroup, .emptyAvailable:
                 return collectionView.dequeueConfiguredReusableCell(using: emptyReg, for: indexPath, item: strings.noSources)
             }
         }
@@ -348,8 +364,7 @@ class GroupDictionaryEditorViewController: UIViewController {
         
         // MARK: Reordering
         reorderDataSource.reorderingHandlers.canReorderItem = { item in
-            if case .dict = item { return true }
-            return false
+            item.kind == .inGroup
         }
         
         reorderDataSource.reorderingHandlers.didReorder = { [weak self] transaction in
@@ -363,7 +378,7 @@ class GroupDictionaryEditorViewController: UIViewController {
     private func switchDataSource() {
         guard isViewLoaded else { return }
         
-        switch mode {
+        switch mode.mode {
         case .reorderOnly:
             collectionView.dataSource = reorderDataSource
         default:
@@ -374,7 +389,7 @@ class GroupDictionaryEditorViewController: UIViewController {
     // MARK: - Data
     
     private func reloadData() {
-        switch mode {
+        switch mode.mode {
         case .empty:
             emptyStateView.isHidden = false
             collectionView.isHidden = true
@@ -394,13 +409,14 @@ class GroupDictionaryEditorViewController: UIViewController {
     private func applyFullSnapshot(animated: Bool = true) {
         let inGroupIds: [String]
         
-        switch mode {
+        switch mode.mode {
         case .empty, .reorderOnly:
             return
         case .creating:
             inGroupIds = serviceDataSource.draftMemberIDs
-        case .managing(let groupId):
-            guard let group = serviceDataSource.collection(groupId) else { return }
+        case .managing:
+            guard let groupId = mode.groupId,
+                  let group = serviceDataSource.collection(groupId) else { return }
             inGroupIds = group.sourceIDs
         }
         
@@ -432,15 +448,15 @@ class GroupDictionaryEditorViewController: UIViewController {
     }
     
     private func applyReorderSnapshot(animated: Bool = true) {
-        guard case .reorderOnly(let groupId) = mode,
+        guard mode.mode == .reorderOnly, let groupId = mode.groupId,
               let group = serviceDataSource.collection(groupId) else { return }
         
-        var snapshot = NSDiffableDataSourceSnapshot<ReorderSection, ReorderItem>()
+        var snapshot = NSDiffableDataSourceSnapshot<ReorderSection, Item>()
         snapshot.appendSections(ReorderSection.allCases)
         
-        let items = group.sourceIDs.map { ReorderItem.dict(id: $0) }
+        let items = group.sourceIDs.map { Item.dict(id: $0, inGroup: true) }
         if items.isEmpty {
-            snapshot.appendItems([.empty], toSection: .dictionaries)
+            snapshot.appendItems([.emptyInGroup], toSection: .dictionaries)
         } else {
             snapshot.appendItems(items, toSection: .dictionaries)
         }
@@ -453,16 +469,16 @@ class GroupDictionaryEditorViewController: UIViewController {
     /// Persist the new order after a drag-and-drop reorder in the full data source (inGroup section).
     private func commitFullReorder(_ transaction: NSDiffableDataSourceTransaction<Section, Item>) {
         let newOrder = transaction.finalSnapshot.itemIdentifiers(inSection: .inGroup).compactMap { item -> String? in
-            if case .dict(let id, inGroup: true) = item { return id }
-            return nil
+            item.kind == .inGroup ? item.id : nil
         }
         
         guard !newOrder.isEmpty else { return }
         
-        switch mode {
+        switch mode.mode {
         case .creating:
             serviceDataSource.draftMemberIDs = newOrder
-        case .managing(let groupId):
+        case .managing:
+            guard let groupId = mode.groupId else { return }
             serviceDataSource.setMembers(newOrder, ofCollection: groupId)
         default:
             break
@@ -470,23 +486,23 @@ class GroupDictionaryEditorViewController: UIViewController {
     }
     
     /// Persist the new order after a drag-and-drop reorder in the reorder-only data source.
-    private func commitReorderOnly(_ transaction: NSDiffableDataSourceTransaction<ReorderSection, ReorderItem>) {
+    private func commitReorderOnly(_ transaction: NSDiffableDataSourceTransaction<ReorderSection, Item>) {
         let newOrder = transaction.finalSnapshot.itemIdentifiers(inSection: .dictionaries).compactMap { item -> String? in
-            if case .dict(let id) = item { return id }
-            return nil
+            item.kind == .inGroup ? item.id : nil
         }
         
-        guard !newOrder.isEmpty, case .reorderOnly(let groupId) = mode else { return }
+        guard !newOrder.isEmpty, mode.mode == .reorderOnly, let groupId = mode.groupId else { return }
         
         serviceDataSource.setMembers(newOrder, ofCollection: groupId)
     }
     
     private func addDictionary(_ dictId: String) {
-        switch mode {
+        switch mode.mode {
         case .creating:
             serviceDataSource.draftMemberIDs.append(dictId)
             applyFullSnapshot()
-        case .managing(let groupId):
+        case .managing:
+            guard let groupId = mode.groupId else { return }
             serviceDataSource.addMember(dictId, toCollection: groupId)
             applyFullSnapshot()
         default:
@@ -495,11 +511,12 @@ class GroupDictionaryEditorViewController: UIViewController {
     }
     
     private func removeDictionary(_ dictId: String) {
-        switch mode {
+        switch mode.mode {
         case .creating:
             serviceDataSource.draftMemberIDs.removeAll { $0 == dictId }
             applyFullSnapshot()
-        case .managing(let groupId):
+        case .managing:
+            guard let groupId = mode.groupId else { return }
             serviceDataSource.removeMember(dictId, fromCollection: groupId)
             applyFullSnapshot()
         default:
@@ -507,16 +524,16 @@ class GroupDictionaryEditorViewController: UIViewController {
         }
     }
     
-    // MARK: - Public API
+    // MARK: - Modes
     
-    func showEmptyState() {
+    private func showEmptyState() {
         mode = .empty
         if isViewLoaded { reloadData() }
     }
     
     /// Show editor for an existing group (managing mode — immediate persist)
-    func showEditor(for groupId: String) {
-        mode = .managing(groupId: groupId)
+    private func showEditor(for groupId: String) {
+        mode = Shown(mode: .managing, groupId: groupId)
         if isViewLoaded {
             switchDataSource()
             reloadData()
@@ -524,8 +541,8 @@ class GroupDictionaryEditorViewController: UIViewController {
     }
     
     /// Show editor for a new group (creating mode — writes to the draft only)
-    func showCreatingEditor() {
-        mode = .creating
+    private func showCreatingEditor() {
+        mode = Shown(mode: .creating)
         if isViewLoaded {
             switchDataSource()
             reloadData()
@@ -533,8 +550,8 @@ class GroupDictionaryEditorViewController: UIViewController {
     }
     
     /// Show reorder-only editor for the default group
-    func showReorderEditor(for groupId: String) {
-        mode = .reorderOnly(groupId: groupId)
+    private func showReorderEditor(for groupId: String) {
+        mode = Shown(mode: .reorderOnly, groupId: groupId)
         if isViewLoaded {
             switchDataSource()
             reloadData()
@@ -550,16 +567,14 @@ extension GroupDictionaryEditorViewController: UICollectionViewDelegate {
         collectionView.deselectItem(at: indexPath, animated: true)
         
         // In reorderOnly mode, tapping does nothing (only drag-to-reorder)
-        guard case .reorderOnly = mode else {
+        guard mode.mode == .reorderOnly else {
             // Full mode: toggle add/remove
             guard let item = fullDataSource.itemIdentifier(for: indexPath) else { return }
-            switch item {
-            case .dict(let dictId, let inGroup):
-                if inGroup {
-                    removeDictionary(dictId)
-                } else {
-                    addDictionary(dictId)
-                }
+            switch item.kind {
+            case .inGroup:
+                removeDictionary(item.id)
+            case .available:
+                addDictionary(item.id)
             case .emptyInGroup, .emptyAvailable:
                 break
             }
@@ -567,4 +582,36 @@ extension GroupDictionaryEditorViewController: UICollectionViewDelegate {
         }
         // reorderOnly: no-op on tap
     }
+}
+
+// MARK: - ManagementFlow
+
+extension GroupDictionaryEditorViewController: ManagementFlow {
+    var role: FlowRole { .collectionMembers }
+
+    func present(_ slot: FlowSlot) {
+        switch slot.kind {
+        case .newCollectionMembers:
+            showCreatingEditor()
+        case .collectionMembers:
+            guard let groupId = slot.targetID else {
+                debugLog("GroupDictEditor: collectionMembers slot without an id, ignored")
+                return
+            }
+            showEditor(for: groupId)
+        case .collectionMemberOrder:
+            guard let groupId = slot.targetID else {
+                debugLog("GroupDictEditor: collectionMemberOrder slot without an id, ignored")
+                return
+            }
+            showReorderEditor(for: groupId)
+        case .empty:
+            showEmptyState()
+        default:
+            debugLog("GroupDictEditor: unsupported slot kind \(slot.kind.rawValue), ignored")
+        }
+    }
+
+    @discardableResult
+    func handleIncomingFile(_ url: URL) -> Bool { false }
 }

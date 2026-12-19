@@ -946,10 +946,12 @@ final class TutorialViewController: UIViewController {
     /// Push GroupInfoVC with mock data onto the embedded nav stack.
     private func pushGroupInfoVC() {
         let groupInfoVC = GroupInfoViewController(management: .openMDict(mockGroupDataSource), presentation: .pushed)
-        groupInfoVC.showManagingMode(for: MockGroupManagementDataSource.tutorialGroupId)
+        groupInfoVC.present(.collectionDetail(MockGroupManagementDataSource.tutorialGroupId))
 
-        // "Contained Items" tap → advance tutorial
-        groupInfoVC.onManageDictionaries = { [weak self] _ in
+        // "Contained Items" tap → advance tutorial; other outcomes are ignored
+        let membersOutcome = FlowOutcome.showSecondary(.collectionMembers(MockGroupManagementDataSource.tutorialGroupId))
+        groupInfoVC.onFinished = { [weak self] outcome in
+            guard outcome == membersOutcome else { return }
             self?.handleUserAction(.tapContainedItems)
         }
 
@@ -960,7 +962,7 @@ final class TutorialViewController: UIViewController {
     /// Push GroupDictEditorVC with mock data onto the embedded nav stack.
     private func pushGroupDictEditorVC() {
         let editorVC = GroupDictionaryEditorViewController(management: .openMDict(mockGroupDataSource), presentation: .pushed)
-        editorVC.showEditor(for: MockGroupManagementDataSource.tutorialGroupId)
+        editorVC.present(.collectionMembers(MockGroupManagementDataSource.tutorialGroupId))
 
         embeddedGroupDictEditorVC = editorVC
         embeddedGuideNav?.pushViewController(editorVC, animated: true)
