@@ -132,3 +132,72 @@ extension CollectionCount {
         ]
     }
 }
+
+extension CollectionManagement {
+    /// The group screens over `dataSource`, in the app's words.
+    static func openMDict(
+        _ dataSource: any CollectionManagementDataSource = OpenMDictCollectionLibrary()
+    ) -> CollectionManagement {
+        CollectionManagement(dataSource: dataSource, strings: .openMDict, symbols: .openMDict)
+    }
+}
+
+extension CollectionManagementStrings {
+    /// One formatter for the process, made when the first date is shown,
+    /// so dates keep the format of that moment.
+    private static let dateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .medium
+        f.timeStyle = .short
+        return f
+    }()
+
+    static var openMDict: CollectionManagementStrings {
+        CollectionManagementStrings(
+            title: L10n.GroupInfo.group,
+            newCollection: L10n.GroupInfo.newGroup,
+            defaultCollectionTitle: L10n.GroupInfo.allDictionaries,
+            defaultNameHeader: L10n.GroupInfo.groupName,
+            nameHeader: L10n.GroupInfo.customName,
+            untitled: L10n.GroupInfo.untitledGroup,
+            emptyName: L10n.GroupInfo.nameCannotBeEmpty,
+            nameTaken: L10n.GroupInfo.nameAlreadyTaken,
+            membersHeader: L10n.GroupInfo.containedItems,
+            memberCount: { L10n.dictionaryCount($0) },
+            addMembersPrompt: L10n.GroupInfo.tapToAddDictionaries,
+            needsMembers: L10n.GroupInfo.addAtLeastOne,
+            reorderMembers: L10n.GroupInfo.reorderDictionaries,
+            detailsHeader: L10n.GroupInfo.groupInfoHeader,
+            created: L10n.GroupInfo.created,
+            modified: L10n.GroupInfo.modified,
+            date: { Self.dateFormatter.string(from: $0) },
+            deleteCollection: L10n.GroupInfo.deleteGroup,
+            deleteCollectionMessage: { L10n.GroupInfo.deleteGroupMessage(name: $0 ?? "this group") },
+            discardNewTitle: L10n.GroupInfo.discardNewGroupTitle,
+            discardNewMessage: L10n.GroupInfo.discardNewGroupMessage,
+            discardChangesTitle: L10n.discardChangesTitle,
+            discardChangesMessage: L10n.discardChangesMessage,
+            keepEditing: L10n.keepEditing,
+            discard: L10n.discard,
+            cancel: L10n.cancel,
+            delete: L10n.delete,
+            membersTitle: L10n.DictEditor.dictionaries,
+            noSelectionTitle: L10n.DictEditor.noSelection,
+            noSelectionMessage: L10n.DictEditor.noSelectionSubtitle,
+            inCollectionHeader: L10n.DictEditor.inThisGroup,
+            availableHeader: L10n.DictEditor.available,
+            noMembers: L10n.DictEditor.noDictionariesInGroup,
+            allAdded: L10n.DictEditor.allAdded,
+            orderHeader: L10n.DictEditor.sectionDictionaries,
+            noSources: L10n.DictEditor.noDictionaries
+        )
+    }
+}
+
+extension CollectionManagementSymbols {
+    /// Dictionaries are books: filled ones are in the group, outlined ones
+    /// can be added.
+    static var openMDict: CollectionManagementSymbols {
+        CollectionManagementSymbols(members: "books.vertical", member: "book.closed.fill", candidate: "book.closed")
+    }
+}

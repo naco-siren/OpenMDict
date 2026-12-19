@@ -104,3 +104,10 @@ protocol CollectionManagementDataSource: AnyObject {
     /// Removes the source `sourceID` from the collection `id`.
     func removeMember(_ sourceID: String, fromCollection id: String)
 }
+
+/// What the collection screens show and edit, and in which words.
+struct CollectionManagement {
+    var dataSource: any CollectionManagementDataSource
+    var strings: CollectionManagementStrings
+    var symbols: CollectionManagementSymbols
+}

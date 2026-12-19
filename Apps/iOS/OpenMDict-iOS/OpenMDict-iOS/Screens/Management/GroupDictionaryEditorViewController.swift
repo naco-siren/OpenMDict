@@ -28,10 +28,10 @@ class GroupDictionaryEditorViewController: UIViewController {
         case inGroup       // Dictionaries in this group
         case available     // Dictionaries not in this group
         
-        var title: String {
+        func title(_ strings: CollectionManagementStrings) -> String {
             switch self {
-            case .inGroup: return L10n.DictEditor.inThisGroup
-            case .available: return L10n.DictEditor.available
+            case .inGroup: return strings.inCollectionHeader
+            case .available: return strings.availableHeader
             }
         }
     }
@@ -40,7 +40,7 @@ class GroupDictionaryEditorViewController: UIViewController {
     private nonisolated enum ReorderSection: Int, CaseIterable {
         case dictionaries
         
-        var title: String { L10n.DictEditor.sectionDictionaries }
+        func title(_ strings: CollectionManagementStrings) -> String { strings.orderHeader }
     }
     
     private nonisolated enum Item: Hashable {
@@ -64,8 +64,14 @@ class GroupDictionaryEditorViewController: UIViewController {
     
     // MARK: - Data Source
 
-    /// What the screen shows and edits. Defaults to the app's library.
-    var serviceDataSource: any CollectionManagementDataSource = OpenMDictCollectionLibrary()
+    /// What the screen shows and edits.
+    private let serviceDataSource: any CollectionManagementDataSource
+
+    /// The screen's text.
+    private let strings: CollectionManagementStrings
+
+    /// The screen's symbols.
+    private let symbols: CollectionManagementSymbols
 
     // MARK: - Management Flow
 
@@ -73,8 +79,21 @@ class GroupDictionaryEditorViewController: UIViewController {
     /// `ManagementFlow`. The editor saves as it goes and reports nothing.
     var onFinished: ((FlowOutcome) -> Void)?
 
-    /// Where the shell shows this screen; set by the flow factory.
-    var presentation: ManagementPresentation = .column
+    /// Where the shell shows this screen.
+    let presentation: ManagementPresentation
+
+    init(management: CollectionManagement, presentation: ManagementPresentation) {
+        serviceDataSource = management.dataSource
+        strings = management.strings
+        symbols = management.symbols
+        self.presentation = presentation
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
 
     // MARK: - State
 
@@ -101,9 +120,9 @@ class GroupDictionaryEditorViewController: UIViewController {
         let v = EmptyStateView()
         v.translatesAutoresizingMaskIntoConstraints = false
         v.configure(.placeholder(
-            icon: "books.vertical",
-            title: L10n.DictEditor.noSelection,
-            message: L10n.DictEditor.noSelectionSubtitle
+            icon: symbols.members,
+            title: strings.noSelectionTitle,
+            message: strings.noSelectionMessage
         ))
         return v
     }()
@@ -125,7 +144,7 @@ class GroupDictionaryEditorViewController: UIViewController {
     
     private func setupUI() {
         view.backgroundColor = .systemGroupedBackground
-        navigationItem.title = L10n.DictEditor.dictionaries
+        navigationItem.title = strings.membersTitle
         
         view.addSubview(emptyStateView)
         NSLayoutConstraint.activate([
@@ -160,6 +179,9 @@ class GroupDictionaryEditorViewController: UIViewController {
     // MARK: - Full Data Source (creating / managing)
     
     private func setupFullDataSource() {
+        let strings = strings
+        let symbols = symbols
+
         // MARK: Dictionary Cell
         let dictReg = UICollectionView.CellRegistration<UICollectionViewListCell, (String, Bool)> {
             [weak self] cell, indexPath, tuple in
@@ -170,7 +192,7 @@ class GroupDictionaryEditorViewController: UIViewController {
             content.text = dict?.title ?? dictId.prefix(8).description
             
             if inGroup {
-                content.image = UIImage(systemName: "book.closed.fill")
+                content.image = UIImage(systemName: symbols.member)
                 content.imageProperties.tintColor = .systemBlue
                 
                 // ⊖ remove button (red minus circle) + reorder handle
@@ -181,7 +203,7 @@ class GroupDictionaryEditorViewController: UIViewController {
                     .reorder(displayed: .always),
                 ]
             } else {
-                content.image = UIImage(systemName: "book.closed")
+                content.image = UIImage(systemName: symbols.candidate)
                 content.imageProperties.tintColor = .secondaryLabel
                 
                 // ⊕ add button (green plus circle)
@@ -223,7 +245,7 @@ class GroupDictionaryEditorViewController: UIViewController {
         ) { [weak self] headerView, _, indexPath in
             guard let section = self?.fullDataSource.sectionIdentifier(for: indexPath.section) else { return }
             var content = headerView.defaultContentConfiguration()
-            content.text = section.title
+            content.text = section.title(strings)
             headerView.contentConfiguration = content
         }
         
@@ -235,9 +257,9 @@ class GroupDictionaryEditorViewController: UIViewController {
             case .dict(let id, let inGroup):
                 return collectionView.dequeueConfiguredReusableCell(using: dictReg, for: indexPath, item: (id, inGroup))
             case .emptyInGroup:
-                return collectionView.dequeueConfiguredReusableCell(using: emptyReg, for: indexPath, item: L10n.DictEditor.noDictionariesInGroup)
+                return collectionView.dequeueConfiguredReusableCell(using: emptyReg, for: indexPath, item: strings.noMembers)
             case .emptyAvailable:
-                return collectionView.dequeueConfiguredReusableCell(using: emptyReg, for: indexPath, item: L10n.DictEditor.allAdded)
+                return collectionView.dequeueConfiguredReusableCell(using: emptyReg, for: indexPath, item: strings.allAdded)
             }
         }
         
@@ -259,6 +281,9 @@ class GroupDictionaryEditorViewController: UIViewController {
     // MARK: - Reorder Data Source (reorderOnly mode)
     
     private func setupReorderDataSource() {
+        let strings = strings
+        let symbols = symbols
+
         // MARK: Dictionary Cell (reorder only — no ⊖/⊕, just book + reorder handle)
         let reorderDictReg = UICollectionView.CellRegistration<UICollectionViewListCell, String> {
             [weak self] cell, indexPath, dictId in
@@ -266,7 +291,7 @@ class GroupDictionaryEditorViewController: UIViewController {
             
             var content = cell.defaultContentConfiguration()
             content.text = dict?.title ?? dictId.prefix(8).description
-            content.image = UIImage(systemName: "book.closed.fill")
+            content.image = UIImage(systemName: symbols.member)
             content.imageProperties.tintColor = .systemBlue
             
             // Show load state
@@ -301,7 +326,7 @@ class GroupDictionaryEditorViewController: UIViewController {
         ) { [weak self] headerView, _, indexPath in
             guard let section = self?.reorderDataSource.sectionIdentifier(for: indexPath.section) else { return }
             var content = headerView.defaultContentConfiguration()
-            content.text = section.title
+            content.text = section.title(strings)
             headerView.contentConfiguration = content
         }
         
@@ -313,7 +338,7 @@ class GroupDictionaryEditorViewController: UIViewController {
             case .dict(let id):
                 return collectionView.dequeueConfiguredReusableCell(using: reorderDictReg, for: indexPath, item: id)
             case .empty:
-                return collectionView.dequeueConfiguredReusableCell(using: emptyReg, for: indexPath, item: L10n.DictEditor.noDictionaries)
+                return collectionView.dequeueConfiguredReusableCell(using: emptyReg, for: indexPath, item: strings.noSources)
             }
         }
         

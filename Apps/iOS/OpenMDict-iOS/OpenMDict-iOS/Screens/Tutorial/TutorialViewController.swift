@@ -945,8 +945,7 @@ final class TutorialViewController: UIViewController {
 
     /// Push GroupInfoVC with mock data onto the embedded nav stack.
     private func pushGroupInfoVC() {
-        let groupInfoVC = GroupInfoViewController()
-        groupInfoVC.serviceDataSource = mockGroupDataSource
+        let groupInfoVC = GroupInfoViewController(management: .openMDict(mockGroupDataSource), presentation: .pushed)
         groupInfoVC.showManagingMode(for: MockGroupManagementDataSource.tutorialGroupId)
 
         // "Contained Items" tap → advance tutorial
@@ -960,8 +959,7 @@ final class TutorialViewController: UIViewController {
 
     /// Push GroupDictEditorVC with mock data onto the embedded nav stack.
     private func pushGroupDictEditorVC() {
-        let editorVC = GroupDictionaryEditorViewController()
-        editorVC.serviceDataSource = mockGroupDataSource
+        let editorVC = GroupDictionaryEditorViewController(management: .openMDict(mockGroupDataSource), presentation: .pushed)
         editorVC.showEditor(for: MockGroupManagementDataSource.tutorialGroupId)
 
         embeddedGroupDictEditorVC = editorVC

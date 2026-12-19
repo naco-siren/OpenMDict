@@ -36,8 +36,14 @@ class GroupInfoViewController: UIViewController {
     
     // MARK: - Data Source
 
-    /// What the screen shows and edits. Defaults to the app's library.
-    var serviceDataSource: any CollectionManagementDataSource = OpenMDictCollectionLibrary()
+    /// What the screen shows and edits.
+    private let serviceDataSource: any CollectionManagementDataSource
+
+    /// The screen's text.
+    private let strings: CollectionManagementStrings
+
+    /// The screen's symbols.
+    private let symbols: CollectionManagementSymbols
 
     // MARK: - Callbacks
 
@@ -63,8 +69,21 @@ class GroupInfoViewController: UIViewController {
         didSet { forwardCallbacksToFlowOutcomes() }
     }
 
-    /// Where the shell shows this screen; set by the flow factory.
-    var presentation: ManagementPresentation = .column
+    /// Where the shell shows this screen.
+    let presentation: ManagementPresentation
+
+    init(management: CollectionManagement, presentation: ManagementPresentation) {
+        serviceDataSource = management.dataSource
+        strings = management.strings
+        symbols = management.symbols
+        self.presentation = presentation
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
 
     // MARK: - State
     
@@ -115,14 +134,6 @@ class GroupInfoViewController: UIViewController {
     /// Subscription for member changes (of the draft or of the shown group)
     private var dictCountCancellable: AnyCancellable?
     
-    /// Date formatter for created/modified dates
-    private static let dateFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateStyle = .medium
-        f.timeStyle = .short
-        return f
-    }()
-    
     /// Computed header style for the displayName section.
     /// Kept in `Section.headerStyle` so the diffable data source sees a
     /// change and reconfigures the header.
@@ -161,11 +172,11 @@ class GroupInfoViewController: UIViewController {
             case conflict   // editing + name conflict: warning icon + red
         }
         
-        var title: String? {
+        func title(_ strings: CollectionManagementStrings) -> String? {
             switch self {
-            case .displayName(_, let isDefault): return isDefault ? L10n.GroupInfo.groupName : L10n.GroupInfo.customName
-            case .containedItems: return L10n.GroupInfo.containedItems
-            case .stats: return L10n.GroupInfo.groupInfoHeader
+            case .displayName(_, let isDefault): return isDefault ? strings.defaultNameHeader : strings.nameHeader
+            case .containedItems: return strings.membersHeader
+            case .stats: return strings.detailsHeader
             case .dangerZone: return nil
             }
         }
@@ -290,6 +301,9 @@ class GroupInfoViewController: UIViewController {
     // MARK: - Data Source
     
     private func configureDataSource() {
+        let strings = strings
+        let symbols = symbols
+
         // MARK: Contained Items Cell (dual mode: info in regular, button in compact)
         let containedItemsReg = UICollectionView.CellRegistration<UICollectionViewListCell, Int> {
             [weak self] cell, indexPath, count in
@@ -298,7 +312,7 @@ class GroupInfoViewController: UIViewController {
             let isCollapsed = self.isSplitViewCollapsed
             let isDefault = self.isViewingDefaultMode
             let isEmpty = count == 0
-            let countStr = L10n.dictionaryCount(count)
+            let countStr = strings.memberCount(count)
             
             if isCollapsed && !isDefault {
                 // COMPACT (user groups): button-like cell with disclosure chevron
@@ -308,9 +322,9 @@ class GroupInfoViewController: UIViewController {
                 
                 if isEmpty {
                     content.image = UIImage(systemName: "exclamationmark.triangle")
-                    content.text = L10n.GroupInfo.tapToAddDictionaries
+                    content.text = strings.addMembersPrompt
                 } else {
-                    content.image = UIImage(systemName: "books.vertical")
+                    content.image = UIImage(systemName: symbols.members)
                     content.text = countStr
                 }
                 content.imageProperties.tintColor = .white
@@ -328,7 +342,7 @@ class GroupInfoViewController: UIViewController {
                 content.textProperties.font = .preferredFont(forTextStyle: .headline)
                 content.textProperties.color = .white
                 content.image = UIImage(systemName: "arrow.up.arrow.down")
-                content.text = L10n.GroupInfo.reorderDictionaries
+                content.text = strings.reorderMembers
                 content.imageProperties.tintColor = .white
                 cell.contentConfiguration = content
                 
@@ -345,10 +359,10 @@ class GroupInfoViewController: UIViewController {
                 if isEmpty && !isDefault {
                     content.image = UIImage(systemName: "exclamationmark.triangle")
                     content.imageProperties.tintColor = .systemOrange
-                    content.text = L10n.GroupInfo.addAtLeastOne
+                    content.text = strings.needsMembers
                     content.textProperties.color = .systemOrange
                 } else {
-                    content.image = UIImage(systemName: "books.vertical")
+                    content.image = UIImage(systemName: symbols.members)
                     content.imageProperties.tintColor = .secondaryLabel
                     content.text = countStr
                     content.textProperties.color = .secondaryLabel
@@ -362,7 +376,7 @@ class GroupInfoViewController: UIViewController {
         // MARK: Name Label (viewing mode)
         let nameLabelReg = UICollectionView.CellRegistration<UICollectionViewListCell, String> { cell, indexPath, value in
             var content = UIListContentConfiguration.cell()
-            content.text = value.isEmpty ? L10n.GroupInfo.untitledGroup : value
+            content.text = value.isEmpty ? strings.untitled : value
             content.textProperties.color = value.isEmpty ? .tertiaryLabel : .label
             content.textProperties.numberOfLines = 0
             cell.contentConfiguration = content
@@ -414,7 +428,7 @@ class GroupInfoViewController: UIViewController {
         // MARK: Delete Button
         let deleteReg = UICollectionView.CellRegistration<UICollectionViewListCell, Void> { cell, indexPath, _ in
             var content = UIListContentConfiguration.cell()
-            content.text = L10n.GroupInfo.deleteGroup
+            content.text = strings.deleteCollection
             content.textProperties.color = .systemRed
             content.textProperties.alignment = .center
             cell.contentConfiguration = content
@@ -431,7 +445,7 @@ class GroupInfoViewController: UIViewController {
             
             switch section {
             case .displayName(let style, _):
-                content.text = section.title
+                content.text = section.title(strings)
                 switch style {
                 case .plain:
                     break  // default gray header
@@ -444,17 +458,17 @@ class GroupInfoViewController: UIViewController {
                     content.image = .init(systemName: "exclamationmark.triangle")
                     content.imageProperties.tintColor = .systemRed
                     content.imageProperties.preferredSymbolConfiguration = .init(scale: .medium)
-                    content.text = L10n.GroupInfo.nameCannotBeEmpty
+                    content.text = strings.emptyName
                     content.textProperties.color = .systemRed
                 case .conflict:
                     content.image = .init(systemName: "exclamationmark.triangle")
                     content.imageProperties.tintColor = .systemRed
                     content.imageProperties.preferredSymbolConfiguration = .init(scale: .medium)
-                    content.text = L10n.GroupInfo.nameAlreadyTaken
+                    content.text = strings.nameTaken
                     content.textProperties.color = .systemRed
                 }
             default:
-                content.text = section.title
+                content.text = section.title(strings)
             }
             
             headerView.contentConfiguration = content
@@ -473,9 +487,9 @@ class GroupInfoViewController: UIViewController {
             case .containedItems(let count):
                 return collectionView.dequeueConfiguredReusableCell(using: containedItemsReg, for: indexPath, item: count)
             case .createdDate(let value):
-                return collectionView.dequeueConfiguredReusableCell(using: infoReg, for: indexPath, item: ("calendar", L10n.GroupInfo.created, value))
+                return collectionView.dequeueConfiguredReusableCell(using: infoReg, for: indexPath, item: ("calendar", strings.created, value))
             case .modifiedDate(let value):
-                return collectionView.dequeueConfiguredReusableCell(using: infoReg, for: indexPath, item: ("clock", L10n.GroupInfo.modified, value))
+                return collectionView.dequeueConfiguredReusableCell(using: infoReg, for: indexPath, item: ("clock", strings.modified, value))
             case .count(let count):
                 let formatted = NumberFormatter.localizedString(from: NSNumber(value: count.value), number: .decimal)
                 return collectionView.dequeueConfiguredReusableCell(using: infoReg, for: indexPath, item: (count.symbol, count.title, formatted))
@@ -494,26 +508,26 @@ class GroupInfoViewController: UIViewController {
     
     private func updateUI() {
         guard let mode = currentMode else {
-            title = L10n.GroupInfo.group
+            title = strings.title
             return
         }
         
         switch mode {
         case .creating:
-            title = L10n.GroupInfo.newGroup
+            title = strings.newCollection
             isEditingMode = true
             hasUnsavedChanges = true  // New group always has "changes" to save
             
         case .managing(let groupId):
             let group = serviceDataSource.collection(groupId)
-            title = group?.name ?? L10n.GroupInfo.group
+            title = group?.name ?? strings.title
             if !isEditingMode {
                 hasUnsavedChanges = false
             }
             
         case .viewingDefault(let groupId):
             let group = serviceDataSource.collection(groupId)
-            title = group?.name ?? L10n.GroupInfo.allDictionaries
+            title = group?.name ?? strings.defaultCollectionTitle
             isEditingMode = false
             hasUnsavedChanges = false
         }
@@ -574,7 +588,7 @@ class GroupInfoViewController: UIViewController {
     
     private func applyCreatingSnapshot(groupId: String) {
         let group = serviceDataSource.collection(groupId)
-        let name = editedName ?? group?.name ?? L10n.GroupInfo.newGroup
+        let name = editedName ?? group?.name ?? strings.newCollection
         let isCollapsed = isSplitViewCollapsed
         
         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
@@ -625,13 +639,12 @@ class GroupInfoViewController: UIViewController {
             snapshot.appendItems([.containedItems(count)], toSection: itemsSection)
             
             // Stats (dates only)
-            let fmt = Self.dateFormatter
             var statsItems: [Item] = []
             if let created = group.createdAt {
-                statsItems.append(.createdDate(fmt.string(from: created)))
+                statsItems.append(.createdDate(strings.date(created)))
             }
             if let modified = group.modifiedAt {
-                statsItems.append(.modifiedDate(fmt.string(from: modified)))
+                statsItems.append(.modifiedDate(strings.date(modified)))
             }
 
             // Counters of the group, such as its lookups and bookmarks
@@ -667,13 +680,12 @@ class GroupInfoViewController: UIViewController {
         snapshot.appendItems([.containedItems(count)], toSection: itemsSection)
         
         // Stats: created date, modified date, counters
-        let fmt = Self.dateFormatter
         var statsItems: [Item] = []
         if let created = group.createdAt {
-            statsItems.append(.createdDate(fmt.string(from: created)))
+            statsItems.append(.createdDate(strings.date(created)))
         }
         if let modified = group.modifiedAt {
-            statsItems.append(.modifiedDate(fmt.string(from: modified)))
+            statsItems.append(.modifiedDate(strings.date(modified)))
         }
         statsItems += serviceDataSource.counts(ofCollection: groupId).map { .count($0) }
 
@@ -754,12 +766,12 @@ class GroupInfoViewController: UIViewController {
     
     private func showAbandonCreateAlert() {
         let alert = UIAlertController(
-            title: L10n.GroupInfo.discardNewGroupTitle,
-            message: L10n.GroupInfo.discardNewGroupMessage,
+            title: strings.discardNewTitle,
+            message: strings.discardNewMessage,
             preferredStyle: .alert
         )
-        alert.addAction(UIAlertAction(title: L10n.keepEditing, style: .cancel))
-        alert.addAction(UIAlertAction(title: L10n.discard, style: .destructive) { [weak self] _ in
+        alert.addAction(UIAlertAction(title: strings.keepEditing, style: .cancel))
+        alert.addAction(UIAlertAction(title: strings.discard, style: .destructive) { [weak self] _ in
             self?.performCancelCreate()
         })
         present(alert, animated: true)
@@ -767,12 +779,12 @@ class GroupInfoViewController: UIViewController {
     
     private func showAbandonEditingAlert() {
         let alert = UIAlertController(
-            title: L10n.discardChangesTitle,
-            message: L10n.discardChangesMessage,
+            title: strings.discardChangesTitle,
+            message: strings.discardChangesMessage,
             preferredStyle: .alert
         )
-        alert.addAction(UIAlertAction(title: L10n.keepEditing, style: .cancel))
-        alert.addAction(UIAlertAction(title: L10n.discard, style: .destructive) { [weak self] _ in
+        alert.addAction(UIAlertAction(title: strings.keepEditing, style: .cancel))
+        alert.addAction(UIAlertAction(title: strings.discard, style: .destructive) { [weak self] _ in
             self?.exitEditingMode()
         })
         present(alert, animated: true)
@@ -781,15 +793,14 @@ class GroupInfoViewController: UIViewController {
     private func showDeleteConfirmation() {
         guard case .managing(let groupId) = currentMode else { return }
         let group = serviceDataSource.collection(groupId)
-        let groupName = group?.name ?? "this group"
         
         let alert = UIAlertController(
-            title: L10n.GroupInfo.deleteGroup,
-            message: L10n.GroupInfo.deleteGroupMessage(name: groupName),
+            title: strings.deleteCollection,
+            message: strings.deleteCollectionMessage(group?.name),
             preferredStyle: .alert
         )
-        alert.addAction(UIAlertAction(title: L10n.cancel, style: .cancel))
-        alert.addAction(UIAlertAction(title: L10n.delete, style: .destructive) { [weak self] _ in
+        alert.addAction(UIAlertAction(title: strings.cancel, style: .cancel))
+        alert.addAction(UIAlertAction(title: strings.delete, style: .destructive) { [weak self] _ in
             self?.performDelete(groupId: groupId)
         })
         present(alert, animated: true)
@@ -819,7 +830,7 @@ class GroupInfoViewController: UIViewController {
     
     private func performSaveCreate(groupId: String) {
         let name = (editedName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let finalName = name.isEmpty ? L10n.GroupInfo.newGroup : name
+        let finalName = name.isEmpty ? strings.newCollection : name
         let pendingDicts = serviceDataSource.draftMemberIDs
         
         // Create the group and set its dictionaries in one go
@@ -1063,7 +1074,7 @@ private extension GroupInfoViewController {
         ) as? UICollectionViewListCell else { return }
         
         var content = headerView.defaultContentConfiguration()
-        content.text = Section.displayName(style, isDefault: false).title
+        content.text = Section.displayName(style, isDefault: false).title(strings)
         switch style {
         case .plain:
             break
@@ -1076,13 +1087,13 @@ private extension GroupInfoViewController {
             content.image = .init(systemName: "exclamationmark.triangle")
             content.imageProperties.tintColor = .systemRed
             content.imageProperties.preferredSymbolConfiguration = .init(scale: .medium)
-            content.text = L10n.GroupInfo.nameCannotBeEmpty
+            content.text = strings.emptyName
             content.textProperties.color = .systemRed
         case .conflict:
             content.image = .init(systemName: "exclamationmark.triangle")
             content.imageProperties.tintColor = .systemRed
             content.imageProperties.preferredSymbolConfiguration = .init(scale: .medium)
-            content.text = L10n.GroupInfo.nameAlreadyTaken
+            content.text = strings.nameTaken
             content.textProperties.color = .systemRed
         }
         headerView.contentConfiguration = content
