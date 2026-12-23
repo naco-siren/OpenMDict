@@ -923,30 +923,14 @@ class CompactTabBarController: UITabBarController {
 
     private func showTroubleshootingScreen() {
         let troubleshootVC = iCloudTroubleshootingViewController()
+        // After nuclear reset: tear down all extra scenes, replace root with a fresh MainSplitVC.
         troubleshootVC.onResetComplete = { [weak self] in
-            self?.handlePostReset()
+            SceneDelegate.installFreshRoot(in: self?.view.window)
         }
 
         let nav = UINavigationController(rootViewController: troubleshootVC)
         nav.modalPresentationStyle = .pageSheet
         present(nav, animated: true)
-    }
-
-    private func handlePostReset() {
-        guard let windowScene = view.window?.windowScene else { return }
-
-        // Destroy all other scenes
-        for session in UIApplication.shared.openSessions where session.scene !== windowScene {
-            UIApplication.shared.requestSceneSessionDestruction(session, options: nil)
-        }
-
-        // Replace root view controller
-        let freshSplitVC = MainSplitViewController(
-            initialArticles: [],
-            initialGroupId: "",
-            initialLayoutMode: 0
-        )
-        view.window?.rootViewController = freshSplitVC
     }
 
     // MARK: - State Transfer API (called by MainSplitVC)

@@ -731,8 +731,9 @@ class MainSplitViewController: UISplitViewController {
 
     private func showTroubleshootingScreen() {
         let troubleshootVC = iCloudTroubleshootingViewController()
+        // After nuclear reset: tear down all extra scenes, replace root with a fresh MainSplitVC.
         troubleshootVC.onResetComplete = { [weak self] in
-            self?.handlePostReset()
+            SceneDelegate.installFreshRoot(in: self?.view.window)
         }
 
         let nav = UINavigationController(rootViewController: troubleshootVC)
@@ -742,24 +743,6 @@ class MainSplitViewController: UISplitViewController {
             nav.modalPresentationStyle = .pageSheet
         }
         present(nav, animated: true)
-    }
-
-    /// After nuclear reset: tear down all extra scenes, replace root with a fresh MainSplitVC.
-    private func handlePostReset() {
-        guard let windowScene = view.window?.windowScene else { return }
-
-        // Destroy all other scenes (multi-window support)
-        for session in UIApplication.shared.openSessions where session.scene !== windowScene {
-            UIApplication.shared.requestSceneSessionDestruction(session, options: nil)
-        }
-
-        // Replace root view controller to get a clean state
-        let freshSplitVC = MainSplitViewController(
-            initialArticles: [],
-            initialGroupId: "",
-            initialLayoutMode: 0
-        )
-        view.window?.rootViewController = freshSplitVC
     }
 
     // MARK: - Selection

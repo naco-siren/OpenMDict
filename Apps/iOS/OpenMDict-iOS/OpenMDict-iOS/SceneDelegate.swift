@@ -261,21 +261,34 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// been wiped by the passive reset flow.  Replace the UI with a fresh
     /// MainSplitViewController (empty state).
     private func handlePassiveReset() {
-        guard let windowScene = window?.windowScene else { return }
+        guard Self.installFreshRoot(in: window) else { return }
+        debugLog("🔄 SceneDelegate: UI reset after passive nuclear reset")
+    }
+
+    /// The one way the interface starts over after all data was wiped, by
+    /// a nuclear reset on this device or on another one: every other scene
+    /// is torn down, and `window` gets a fresh, empty MainSplitViewController
+    /// as its root.
+    ///
+    /// - Returns: `false`, with nothing done, when `window` is nil or
+    ///   belongs to no scene.
+    @discardableResult
+    static func installFreshRoot(in window: UIWindow?) -> Bool {
+        guard let window, let windowScene = window.windowScene else { return false }
 
         // Destroy all other scenes (multi-window)
         for session in UIApplication.shared.openSessions where session.scene !== windowScene {
             UIApplication.shared.requestSceneSessionDestruction(session, options: nil)
         }
 
-        // Replace root view controller
+        // Replace root view controller to get a clean state
         let freshSplitVC = MainSplitViewController(
             initialArticles: [],
             initialGroupId: "",
             initialLayoutMode: 0
         )
-        window?.rootViewController = freshSplitVC
-        debugLog("🔄 SceneDelegate: UI reset after passive nuclear reset")
+        window.rootViewController = freshSplitVC
+        return true
     }
 
     func windowScene(
