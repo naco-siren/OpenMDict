@@ -65,9 +65,13 @@ class MainSplitViewController: UISplitViewController {
     private enum ActiveLayout { case regular, compact }
     private var activeLayout: ActiveLayout = .regular
 
-    /// Tracks which search bar should receive keyboard input.
-    private enum KeyboardTarget { case none, wordList, detailSearch }
-    private var keyboardTarget: KeyboardTarget = .none
+    /// Tracks which search bar should receive keyboard input: the word
+    /// list's (`.queryField`) or the detail container's (`.pageSearch`).
+    ///
+    /// The arguments of its mutating calls are evaluated while it is being
+    /// changed. They read the two search views only, never `keyboardFocus`
+    /// itself, which would be an overlapping access.
+    private var keyboardFocus = KeyboardFocusRouter()
 
     /// Detail container currently visible to the user.
     /// In compact mode the regular `detailContainer` is off-screen — the visible
@@ -217,14 +221,14 @@ class MainSplitViewController: UISplitViewController {
     /// Reset keyboard/responder state on layout transition.
     ///
     /// Without this, a search bar that was active in the outgoing layout leaves
-    /// `keyboardTarget` stuck on `.wordList` / `.detailSearch` (the dismiss
+    /// `keyboardFocus` stuck on `.queryField` / `.pageSearch` (the dismiss
     /// callback doesn't always fire when UIKit yanks the view away), and the
     /// stale first responder can also break UIPress dispatch — both of which
     /// kill the pressesBegan auto-focus until the user manually re-focuses
     /// (e.g. Cmd+L).
     private func resetKeyboardStateForLayoutTransition() {
         view.window?.endEditing(true)
-        keyboardTarget = .none
+        keyboardFocus.reset()
     }
     
     // MARK: - Setup
@@ -355,7 +359,7 @@ class MainSplitViewController: UISplitViewController {
             self?.detailSearchDidDeactivate()
         }
         // Same wiring for compact layout's VCs — without this, compact's
-        // search bars never update `keyboardTarget`, leaving auto-focus and
+        // search bars never update `keyboardFocus`, leaving auto-focus and
         // dismiss shortcuts stuck on a stale state.
         compactTabBarController.lookupWordListVC.onSearchActivated = { [weak self] in
             self?.wordListSearchDidActivate()
@@ -1259,15 +1263,10 @@ class MainSplitViewController: UISplitViewController {
 
     @objc func dismissShortcut() {
         // Dismiss whichever search bar is the current keyboard target
-        switch keyboardTarget {
-        case .wordList:
-            activeWordListVC.dismissSearchBar()
+        let effects = keyboardFocus.dismissEffects()
+        guard effects.isEmpty else {
+            perform(effects)
             return
-        case .detailSearch:
-            activeDetailContainer.dismissSearch()
-            return
-        case .none:
-            break
         }
         // Fallback: dismiss modal if present
         if let presented = presentedViewController {
@@ -1376,20 +1375,17 @@ class MainSplitViewController: UISplitViewController {
     /// WordListVC search bar gained focus (tap / Cmd+L / pressesBegan auto-focus).
     /// Rule 2.1: lookup > find-in-page — always dismiss Detail search.
     func wordListSearchDidActivate() {
-        keyboardTarget = .wordList
-        if activeDetailContainer.isSearchActive {
-            activeDetailContainer.dismissSearch()
-        }
+        perform(keyboardFocus.queryFieldDidActivate(
+            pageSearchIsActive: activeDetailContainer.isSearchActive))
     }
 
     /// DetailContainerVC search bar gained focus (Cmd+F / tap).
     /// Rule 2.2: if WordList search is active but empty, dismiss it;
     /// if it has text, keep it (user may return to modify query).
     func detailSearchDidActivate() {
-        keyboardTarget = .detailSearch
-        if activeWordListVC.isSearchBarActive && !activeWordListVC.hasSearchText {
-            activeWordListVC.dismissSearchBar()
-        }
+        perform(keyboardFocus.pageSearchDidActivate(
+            queryFieldIsActive: activeWordListVC.isSearchBarActive,
+            queryFieldHasText: activeWordListVC.hasSearchText))
     }
 
     /// WordList search bar dismissed.
@@ -1400,37 +1396,45 @@ class MainSplitViewController: UISplitViewController {
     /// current target; otherwise the dismiss was a cascade triggered by detail
     /// activating and the user is now intent on detail — don't disturb it.
     func wordListSearchDidDeactivate() {
-        guard keyboardTarget == .wordList else { return }
-        // wordList WAS the target.  User dismissed it (Esc / Cancel button / tap
-        // outside).  Fall back to detail if it's active, otherwise to .none.
-        keyboardTarget = activeDetailContainer.isSearchActive ? .detailSearch : .none
+        // If wordList WAS the target, the user dismissed it (Esc / Cancel
+        // button / tap outside): fall back to detail if it's active,
+        // otherwise to neither field.
+        keyboardFocus.queryFieldDidDeactivate(
+            pageSearchIsActive: activeDetailContainer.isSearchActive)
     }
 
     /// Detail search bar dismissed.
     ///
     /// Two paths land here:
     /// 1. **Cascade dismiss** triggered by `wordListSearchDidActivate` (user
-    ///    just pressed Cmd+L while detail was active).  `keyboardTarget` is
-    ///    already `.wordList`.  We must NOT change it — but the wordList
+    ///    just pressed Cmd+L while detail was active).  The focus is
+    ///    already `.queryField`.  We must NOT change it — but the wordList
     ///    search bar may not yet be first responder (becomeFirstResponder in
     ///    `focusSearchBar` can no-op during in-flight present-modal), so
     ///    schedule a refocus once the dismiss/present settle.
-    /// 2. **User dismiss** of detail (Esc / Cancel button).  `keyboardTarget`
-    ///    is still `.detailSearch`.  Recompute.
+    /// 2. **User dismiss** of detail (Esc / Cancel button).  The focus
+    ///    is still `.pageSearch`.  Recompute.
+    ///
+    /// Either way a refocus is scheduled when wordList has the focus
+    /// afterwards, so subsequent letters land in its search bar instead of
+    /// bubbling to pressesBegan auto-focus (which would reset the text each
+    /// time).
     func detailSearchDidDeactivate() {
-        if keyboardTarget == .wordList {
-            // Cascade.  Ensure wordList ends up first responder so subsequent
-            // letters land in its search bar instead of bubbling to
-            // pressesBegan auto-focus (which would reset the text each time).
-            scheduleWordListRefocusIfNeeded()
-            return
-        }
-        guard keyboardTarget == .detailSearch else { return }
-        if activeWordListVC.isSearchBarActive {
-            keyboardTarget = .wordList
-            scheduleWordListRefocusIfNeeded()
-        } else {
-            keyboardTarget = .none
+        perform(keyboardFocus.pageSearchDidDeactivate(
+            queryFieldIsActive: activeWordListVC.isSearchBarActive))
+    }
+
+    /// Carries out what the keyboard focus rules ask for, in order.
+    private func perform(_ effects: [KeyboardFocusRouter.Effect]) {
+        for effect in effects {
+            switch effect {
+            case .dismissPageSearch:
+                activeDetailContainer.dismissSearch()
+            case .dismissQueryField:
+                activeWordListVC.dismissSearchBar()
+            case .scheduleQueryRefocus:
+                scheduleWordListRefocusIfNeeded()
+            }
         }
     }
 
@@ -1442,9 +1446,9 @@ class MainSplitViewController: UISplitViewController {
     private func scheduleWordListRefocusIfNeeded() {
         DispatchQueue.main.async { [weak self] in
             guard let self,
-                  self.keyboardTarget == .wordList,
-                  self.activeWordListVC.isSearchBarActive,
-                  !self.activeWordListVC.isSearchBarFirstResponder else { return }
+                  self.keyboardFocus.wantsQueryRefocus(
+                      queryFieldIsActive: self.activeWordListVC.isSearchBarActive,
+                      queryFieldHasKeyboard: self.activeWordListVC.isSearchBarFirstResponder) else { return }
             self.activeWordListVC.refocusSearchBar()
         }
     }
@@ -1452,54 +1456,47 @@ class MainSplitViewController: UISplitViewController {
     // MARK: Auto-focus Search on Typing
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        // Suppress auto-focus while a modal owns the screen — otherwise a letter
-        // typed into the AI coach (or any presented sheet) gets stolen by the
-        // background word list search bar.
-        guard presentedViewController == nil else {
-            super.pressesBegan(presses, with: event)
-            return
-        }
-        guard currentMode == .lookup,
-              keyboardTarget == .none,
-              let key = presses.first?.key else {
-            super.pressesBegan(presses, with: event)
-            return
-        }
-        // Context guard — different in compact vs regular layout.
-        if isCollapsed {
-            // Compact: only intercept when Lookup tab is selected AND word list
-            // is the top VC on its nav stack.  Otherwise letters could land while
-            // the user is on Bookmarks/History/Management or inside an article.
-            guard compactTabBarController.selectedReaderTab == .query,
-                  compactTabBarController.lookupNav.topViewController === compactTabBarController.lookupWordListVC else {
-                super.pressesBegan(presses, with: event)
-                return
-            }
-        } else {
-            guard currentColumnTarget == .lookup else {
-                super.pressesBegan(presses, with: event)
-                return
-            }
-        }
-        // Only intercept letter keys without command/control/option modifiers
+        // The gate suppresses auto-focus while a modal owns the screen —
+        // otherwise a letter typed into the AI coach (or any presented sheet)
+        // gets stolen by the background word list search bar. It only lets
+        // through letter keys without command/control/option modifiers, in
+        // lookup mode, while no search bar is the keyboard target.
         let forbidden: UIKeyModifierFlags = [.command, .control, .alternate]
-        guard key.modifierFlags.intersection(forbidden).isEmpty,
-              let char = key.charactersIgnoringModifiers.first,
-              char.isLetter else {
+        let key = presses.first?.key
+        guard let text = TypeToSearchGate.initialText(
+            isModalShown: presentedViewController != nil,
+            isBrowsing: currentMode == .lookup,
+            focus: keyboardFocus.focus,
+            characters: key?.charactersIgnoringModifiers,
+            hasCommandModifier: key.map { !$0.modifierFlags.intersection(forbidden).isEmpty } ?? false,
+            queryListIsFrontmost: isWordListFrontmost
+        ) else {
             super.pressesBegan(presses, with: event)
             return
         }
         // Focus search bar and forward the first typed character
         if isCollapsed {
-            compactTabBarController.lookupWordListVC.focusSearchBar(withInitialText: String(char))
+            compactTabBarController.lookupWordListVC.focusSearchBar(withInitialText: text)
         } else {
             exitToLookupModeIfNeeded()
             if currentColumnTarget != .lookup {
                 configureColumns(for: .lookup)
             }
             show(.supplementary)
-            wordListVC.focusSearchBar(withInitialText: String(char))
+            wordListVC.focusSearchBar(withInitialText: text)
         }
+    }
+
+    /// Context guard for auto-focus — different in compact vs regular layout.
+    private var isWordListFrontmost: Bool {
+        if isCollapsed {
+            // Compact: only intercept when Lookup tab is selected AND word list
+            // is the top VC on its nav stack.  Otherwise letters could land while
+            // the user is on Bookmarks/History/Management or inside an article.
+            return compactTabBarController.selectedReaderTab == .query
+                && compactTabBarController.lookupNav.topViewController === compactTabBarController.lookupWordListVC
+        }
+        return currentColumnTarget == .lookup
     }
 
     // MARK: - State Restoration
