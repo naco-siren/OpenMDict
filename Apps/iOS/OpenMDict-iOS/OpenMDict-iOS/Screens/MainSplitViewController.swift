@@ -23,14 +23,6 @@ enum AppMode {
 
 class MainSplitViewController: UISplitViewController {
 
-    /// Simplified column target for compact ↔ regular state transfer.
-    enum ColumnTargetSnapshot {
-        case lookup
-        case bookmarks
-        case lookupHistory
-        case management
-    }
-
     // MARK: - Child Controllers
 
     private let dictionaryListVC = DictionaryListViewController()
@@ -52,8 +44,12 @@ class MainSplitViewController: UISplitViewController {
     /// history tap opens and answers every page container of the window.
     private let pageProvider: OpenMDictPageProvider
 
+    /// The compact layout's tabs. Both layouts name a tab through it.
+    private let tabLayout = ReaderTabLayout.openMDict
+
     /// Compact layout: UITabBarController shown when the split view collapses.
-    private(set) lazy var compactTabBarController = CompactTabBarController(flows: flows, pageProvider: pageProvider)
+    private(set) lazy var compactTabBarController = CompactTabBarController(
+        flows: flows, pageProvider: pageProvider, tabs: tabLayout)
 
     // MARK: - State
 
@@ -772,7 +768,7 @@ class MainSplitViewController: UISplitViewController {
             // Compact mode: route to compact tab bar's lookup tab
             compactTabBarController.currentGroup = group
             compactTabBarController.currentDict = nil
-            compactTabBarController.selectedIndex = 0
+            compactTabBarController.selectReaderTab(.query)
             compactTabBarController.lookupNav.popToRootViewController(animated: false)
             compactTabBarController.lookupWordListVC.loadWords(for: group)
             return
@@ -795,7 +791,7 @@ class MainSplitViewController: UISplitViewController {
             // Compact mode: route to compact tab bar's lookup tab
             compactTabBarController.currentGroup = nil
             compactTabBarController.currentDict = dict
-            compactTabBarController.selectedIndex = 0
+            compactTabBarController.selectReaderTab(.query)
             compactTabBarController.lookupNav.popToRootViewController(animated: false)
             compactTabBarController.lookupWordListVC.loadWords(for: dict)
             return
@@ -841,7 +837,7 @@ class MainSplitViewController: UISplitViewController {
     func focusSearchAndLookup(word: String) {
         if isCollapsed {
             // Compact mode: route to compact tab bar's lookup tab
-            compactTabBarController.selectedIndex = 0
+            compactTabBarController.selectReaderTab(.query)
             compactTabBarController.lookupNav.popToRootViewController(animated: false)
             compactTabBarController.lookupWordListVC.focusSearchBar(withInitialText: word)
             return
@@ -856,7 +852,7 @@ class MainSplitViewController: UISplitViewController {
     func importMDXFile(url: URL) {
         if isCollapsed {
             // Compact mode: switch to Management tab and start import
-            compactTabBarController.selectedIndex = 3
+            compactTabBarController.selectReaderTab(.management)
             compactTabBarController.managementVC.onImportSelected?()
             // DictInfoVC is now on the management nav stack; hand it the file
             DispatchQueue.main.async { [weak self] in
@@ -871,7 +867,7 @@ class MainSplitViewController: UISplitViewController {
     func select(word: WordDisplayItem) {
         if isCollapsed {
             // Compact mode: route to compact tab bar's lookup tab
-            compactTabBarController.selectedIndex = 0
+            compactTabBarController.selectReaderTab(.query)
             compactTabBarController.handleWordSelected(word)
             return
         }
@@ -898,7 +894,7 @@ class MainSplitViewController: UISplitViewController {
     func showArticle(_ article: ArticleDisplayItem, animated: Bool) {
         if isCollapsed {
             // Compact mode: show article in lookup tab's detail container
-            compactTabBarController.selectedIndex = 0
+            compactTabBarController.selectReaderTab(.query)
             let lookupDetail = compactTabBarController.lookupDetailContainer
             let lookupNav = compactTabBarController.lookupNav
             if lookupDetail.parent == nil || lookupNav.viewControllers.last !== lookupDetail {
@@ -1147,7 +1143,7 @@ class MainSplitViewController: UISplitViewController {
         exitToLookupModeIfNeeded()
         if isCollapsed {
             // Compact mode: switch to Lookup tab and pop to word list.
-            compactTabBarController.selectedIndex = 0
+            compactTabBarController.selectReaderTab(.query)
             compactTabBarController.lookupNav.popToRootViewController(animated: false)
             compactTabBarController.lookupWordListVC.focusSearchBar()
             return
@@ -1222,7 +1218,7 @@ class MainSplitViewController: UISplitViewController {
 
     @objc func showBookmarksShortcut() {
         if isCollapsed {
-            compactTabBarController.selectedIndex = 1
+            compactTabBarController.selectReaderTab(.savedEntries)
             compactTabBarController.bookmarkListVC.reload()
         } else {
             showBookmarksList()
@@ -1231,7 +1227,7 @@ class MainSplitViewController: UISplitViewController {
 
     @objc func showHistoryShortcut() {
         if isCollapsed {
-            compactTabBarController.selectedIndex = 2
+            compactTabBarController.selectReaderTab(.history)
             compactTabBarController.historyListVC.reload()
         } else {
             showLookupHistoryList()
@@ -1474,7 +1470,7 @@ class MainSplitViewController: UISplitViewController {
             // Compact: only intercept when Lookup tab is selected AND word list
             // is the top VC on its nav stack.  Otherwise letters could land while
             // the user is on Bookmarks/History/Management or inside an article.
-            guard compactTabBarController.selectedIndex == 0,
+            guard compactTabBarController.selectedReaderTab == .query,
                   compactTabBarController.lookupNav.topViewController === compactTabBarController.lookupWordListVC else {
                 super.pressesBegan(presses, with: event)
                 return
@@ -1563,12 +1559,12 @@ extension MainSplitViewController: UISplitViewControllerDelegate {
 
 extension MainSplitViewController {
 
-    /// Map the private `ColumnTarget` to the public `ColumnTargetSnapshot`.
-    private var columnTargetSnapshot: ColumnTargetSnapshot {
+    /// The compact tab that shows what the columns show now.
+    private var tabForCurrentColumns: ReaderTab {
         switch currentColumnTarget {
-        case .lookup:                        return .lookup
-        case .bookmarks:                     return .bookmarks
-        case .lookupHistory:                 return .lookupHistory
+        case .lookup:                        return .query
+        case .bookmarks:                     return .savedEntries
+        case .lookupHistory:                 return .history
         case .managementDict, .managementGroup: return .management
         }
     }
@@ -1583,7 +1579,7 @@ extension MainSplitViewController {
             searchSession: searchSession,
             articles: detailContainer.allPages,
             currentArticleIndex: detailContainer.currentPageIndex,
-            columnTarget: columnTargetSnapshot
+            tab: tabForCurrentColumns
         )
         detailContainer.stopWatchingSources()
     }
@@ -1615,26 +1611,26 @@ extension MainSplitViewController {
         detailContainer.restorePages(state.articles, currentIndex: state.currentArticleIndex)
 
         // Restore column target based on selected tab
-        switch state.selectedTab {
-        case 1:
+        switch ReaderTabLayout.expandTarget(
+            from: tabLayout.tab(at: state.selectedTab), columnsAreManaging: currentMode == .management) {
+        case .savedEntries:
             if currentColumnTarget != .bookmarks {
                 configureColumns(for: .bookmarks)
                 bookmarkListVC.reload()
                 dictionaryListVC.selectBookmarksItem()
             }
-        case 2:
+        case .history:
             if currentColumnTarget != .lookupHistory {
                 configureColumns(for: .lookupHistory)
                 lookupHistoryListVC.reload()
                 dictionaryListVC.selectLookupHistoryItem()
             }
-        case 3:
-            // Management tab — if not already in management mode, just switch to lookup
-            if currentMode != .management, currentColumnTarget != .lookup {
-                configureColumns(for: .lookup)
-            }
-        default:
-            // Tab 0 = Lookup
+        case .management:
+            // The management tab over columns that are managing: they stay.
+            break
+        case .query:
+            // The lookup tab, and the management tab over columns that are
+            // not managing.
             if currentColumnTarget != .lookup {
                 configureColumns(for: .lookup)
             }

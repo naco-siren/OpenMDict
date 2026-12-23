@@ -5,7 +5,8 @@
 //  UITabBarController for compact (iPhone) layout.
 //  Replaces the collapsed UISplitViewController with a bottom tab bar.
 //
-//  4 tabs: Lookup, Bookmarks, History, Management
+//  4 tabs: Lookup, Bookmarks, History, Management, in the order of
+//  `ReaderTabLayout.openMDict`. Code names a tab, never its index.
 //
 //  Each tab owns independent VC instances.  State is transferred to/from
 //  MainSplitViewController on collapse/expand via explicit transfer methods.
@@ -29,11 +30,16 @@ extension UserDefaults {
     }
 }
 
+extension ReaderTabLayout {
+    /// The app's four tabs, first to last.
+    static let openMDict = ReaderTabLayout(tabs: [.query, .savedEntries, .history, .management])
+}
+
 class CompactTabBarController: UITabBarController {
 
     // MARK: - Tab VCs
 
-    /// Tab 0: Lookup — word search + article display
+    /// Lookup tab — word search + article display
     let lookupWordListVC = WordListViewController()
     let lookupDetailContainer: DetailContainerViewController
     private(set) lazy var lookupNav: UINavigationController = {
@@ -46,7 +52,7 @@ class CompactTabBarController: UITabBarController {
         return nav
     }()
 
-    /// Tab 1: Bookmarks
+    /// Bookmarks tab
     let bookmarkListVC = BookmarkListViewController()
     private(set) lazy var bookmarksNav: UINavigationController = {
         let nav = UINavigationController(rootViewController: bookmarkListVC)
@@ -59,7 +65,7 @@ class CompactTabBarController: UITabBarController {
         return nav
     }()
 
-    /// Tab 2: History
+    /// History tab
     let historyListVC = LookupHistoryListViewController()
     private(set) lazy var historyNav: UINavigationController = {
         let nav = UINavigationController(rootViewController: historyListVC)
@@ -72,7 +78,7 @@ class CompactTabBarController: UITabBarController {
         return nav
     }()
 
-    /// Tab 3: Management
+    /// Management tab
     let managementVC = CompactManagementViewController()
     private(set) lazy var managementNav: UINavigationController = {
         let nav = UINavigationController(rootViewController: managementVC)
@@ -91,7 +97,7 @@ class CompactTabBarController: UITabBarController {
     /// Shown as a left-sliding overlay when the user taps the sidebar toggle button.
     private lazy var sidebarVC: DictionaryListViewController = {
         let vc = DictionaryListViewController()
-        // In compact tab mode the management section is covered by Tab 3,
+        // In compact tab mode the management section is covered by the Management tab,
         // and the sidebar is a child VC overlay that needs safe-area fixes.
         vc.isCompactSidebarMode = true
         return vc
@@ -139,7 +145,10 @@ class CompactTabBarController: UITabBarController {
 
     /// Deferred tab selection from `transferStateIn` when called before `viewDidLoad`.
     /// Applied once `viewControllers` is set.
-    private var pendingColumnTarget: MainSplitViewController.ColumnTargetSnapshot?
+    private var pendingTab: ReaderTab?
+
+    /// The tabs and their order (MainSplitViewController's).
+    private let tabLayout: ReaderTabLayout
 
     private var cancellables = Set<AnyCancellable>()
 
@@ -168,9 +177,10 @@ class CompactTabBarController: UITabBarController {
 
     // MARK: - Initialization
 
-    init(flows: any ReaderFlows, pageProvider: OpenMDictPageProvider) {
+    init(flows: any ReaderFlows, pageProvider: OpenMDictPageProvider, tabs: ReaderTabLayout) {
         self.flows = flows
         self.pageProvider = pageProvider
+        self.tabLayout = tabs
         // Tag so keyboard-shortcut canPerformAction can distinguish this
         // instance from the regular split view's off-screen one.
         lookupDetailContainer = DetailContainerViewController(
@@ -199,7 +209,7 @@ class CompactTabBarController: UITabBarController {
         }
 
         managementNav.delegate = self
-        viewControllers = [lookupNav, bookmarksNav, historyNav, managementNav]
+        viewControllers = tabLayout.tabs.map { navigationStack(for: $0) }
 
         setupSidebarToggleButton()
         setupSidebarOverlay()
@@ -211,9 +221,9 @@ class CompactTabBarController: UITabBarController {
 
         // Apply deferred tab selection from transferStateIn (called before viewDidLoad
         // on iPad's first collapse, where compactTabBarController's view wasn't loaded).
-        if let target = pendingColumnTarget {
-            applyTabSelection(for: target)
-            pendingColumnTarget = nil
+        if let tab = pendingTab {
+            applyTabSelection(for: tab)
+            pendingTab = nil
         }
 
         // If no group/dict was provided via transferStateIn(), load the default group
@@ -258,10 +268,10 @@ class CompactTabBarController: UITabBarController {
     // MARK: - Auto-Focus Search Bar
 
     /// Activate the search bar keyboard when the Lookup tab is visible.
-    /// Guards: Tab 0 selected AND WordListVC is topViewController (not pushed to Detail).
+    /// Guards: Lookup tab selected AND WordListVC is topViewController (not pushed to Detail).
     func focusLookupSearchBarIfVisible() {
         guard UserDefaults.standard.searchAutoFocus,
-              selectedIndex == 0,
+              selectedReaderTab == .query,
               lookupNav.topViewController === lookupWordListVC else { return }
         lookupWordListVC.focusSearchBar()
     }
@@ -404,7 +414,7 @@ class CompactTabBarController: UITabBarController {
 
         lookupWordListVC.onViewAllHistory = { [weak self] in
             guard let self else { return }
-            selectedIndex = 2
+            selectReaderTab(.history)
             historyListVC.reload()
         }
 
@@ -446,7 +456,7 @@ class CompactTabBarController: UITabBarController {
             hideSidebar()
             currentGroup = group
             currentDict = nil
-            selectedIndex = 0
+            selectReaderTab(.query)
             lookupNav.popToRootViewController(animated: false)
             lookupWordListVC.loadWords(for: group)
         }
@@ -456,7 +466,7 @@ class CompactTabBarController: UITabBarController {
             hideSidebar()
             currentGroup = nil
             currentDict = dict
-            selectedIndex = 0
+            selectReaderTab(.query)
             lookupNav.popToRootViewController(animated: false)
             lookupWordListVC.loadWords(for: dict)
         }
@@ -464,21 +474,21 @@ class CompactTabBarController: UITabBarController {
         sidebarVC.onBookmarksSelected = { [weak self] in
             guard let self else { return }
             hideSidebar()
-            selectedIndex = 1
+            selectReaderTab(.savedEntries)
             bookmarkListVC.reload()
         }
 
         sidebarVC.onLookupHistorySelected = { [weak self] in
             guard let self else { return }
             hideSidebar()
-            selectedIndex = 2
+            selectReaderTab(.history)
             historyListVC.reload()
         }
 
         sidebarVC.onImportDictionarySelected = { [weak self] in
             guard let self else { return }
             hideSidebar()
-            selectedIndex = 3
+            selectReaderTab(.management)
             managementNav.popToRootViewController(animated: false)
             dictInfoVC.present(.addSource())
             dictResourceEditorVC.present(.empty(.attachments))
@@ -488,7 +498,7 @@ class CompactTabBarController: UITabBarController {
         sidebarVC.onAddGroupSelected = { [weak self] in
             guard let self else { return }
             hideSidebar()
-            selectedIndex = 3
+            selectReaderTab(.management)
             managementNav.popToRootViewController(animated: false)
             let session = DictionaryService.shared.groupSession
             session.beginCreate()
@@ -508,7 +518,7 @@ class CompactTabBarController: UITabBarController {
             hideSidebar { [weak self] in
                 guard let self else { return }
                 managementOpenedFromSidebar = true
-                selectedIndex = 3
+                selectReaderTab(.management)
             }
         }
 
@@ -537,7 +547,7 @@ class CompactTabBarController: UITabBarController {
             hideSidebar { [weak self] in
                 guard let self else { return }
                 managementOpenedFromSidebar = true
-                selectedIndex = 3
+                selectReaderTab(.management)
             }
         }
 
@@ -672,7 +682,7 @@ class CompactTabBarController: UITabBarController {
         detailVC.onJumpSearchFallback = { [weak self] word in
             guard let self else { return }
             // Switch to Lookup tab and search there
-            selectedIndex = 0
+            selectReaderTab(.query)
             lookupNav.popToRootViewController(animated: false)
             lookupWordListVC.focusSearchBar(withInitialText: word)
         }
@@ -700,7 +710,7 @@ class CompactTabBarController: UITabBarController {
         detailVC.onJumpSearchFallback = { [weak self] word in
             guard let self else { return }
             // Switch to Lookup tab and search there
-            selectedIndex = 0
+            selectReaderTab(.query)
             lookupNav.popToRootViewController(animated: false)
             lookupWordListVC.focusSearchBar(withInitialText: word)
         }
@@ -820,7 +830,7 @@ class CompactTabBarController: UITabBarController {
                 if let dict = DictionaryService.shared.dict(id: dictId) {
                     currentDict = dict
                     currentGroup = nil
-                    selectedIndex = 0
+                    selectReaderTab(.query)
                     lookupNav.popToRootViewController(animated: false)
                     lookupWordListVC.loadWords(for: dict)
                 }
@@ -866,7 +876,7 @@ class CompactTabBarController: UITabBarController {
             if let group = DictionaryService.shared.group(id: groupId) {
                 currentGroup = group
                 currentDict = nil
-                selectedIndex = 0
+                selectReaderTab(.query)
                 lookupNav.popToRootViewController(animated: false)
                 lookupWordListVC.loadWords(for: group)
             }
@@ -949,7 +959,7 @@ class CompactTabBarController: UITabBarController {
         searchSession: SpellingLookupSession,
         articles: [ArticleDisplayItem],
         currentArticleIndex: Int,
-        columnTarget: MainSplitViewController.ColumnTargetSnapshot
+        tab: ReaderTab
     ) {
         self.currentGroup = group
         self.currentDict = dict
@@ -975,9 +985,9 @@ class CompactTabBarController: UITabBarController {
         // may not have loaded yet (viewControllers is nil), so defer the selection
         // until viewDidLoad applies it.
         if isViewLoaded {
-            applyTabSelection(for: columnTarget)
+            applyTabSelection(for: tab)
         } else {
-            pendingColumnTarget = columnTarget
+            pendingTab = tab
         }
 
         // Reload word list with current context
@@ -1007,18 +1017,36 @@ class CompactTabBarController: UITabBarController {
 
     // MARK: - Tab Selection
 
-    private func applyTabSelection(for target: MainSplitViewController.ColumnTargetSnapshot) {
-        switch target {
-        case .lookup:
-            selectedIndex = 0
-        case .bookmarks:
-            selectedIndex = 1
+    /// The tab that is selected, or nil when none is.
+    var selectedReaderTab: ReaderTab? {
+        tabLayout.tab(at: selectedIndex)
+    }
+
+    /// Selects `tab`, if the layout has it.
+    func selectReaderTab(_ tab: ReaderTab) {
+        guard let index = tabLayout.index(of: tab) else { return }
+        selectedIndex = index
+    }
+
+    /// The navigation stack `tab` shows.
+    private func navigationStack(for tab: ReaderTab) -> UINavigationController {
+        switch tab {
+        case .query:        return lookupNav
+        case .savedEntries: return bookmarksNav
+        case .history:      return historyNav
+        case .management:   return managementNav
+        }
+    }
+
+    private func applyTabSelection(for tab: ReaderTab) {
+        selectReaderTab(tab)
+        switch tab {
+        case .savedEntries:
             bookmarkListVC.reload()
-        case .lookupHistory:
-            selectedIndex = 2
+        case .history:
             historyListVC.reload()
-        case .management:
-            selectedIndex = 3
+        case .query, .management:
+            break
         }
     }
 
@@ -1054,7 +1082,7 @@ extension CompactTabBarController: UINavigationControllerDelegate {
         managementOpenedFromSidebar = false
         managementVC.navigationItem.backButtonTitle = nil  // restore default
         DictionaryService.shared.groupSession.reset()
-        selectedIndex = 0
+        selectReaderTab(.query)
     }
 }
 
