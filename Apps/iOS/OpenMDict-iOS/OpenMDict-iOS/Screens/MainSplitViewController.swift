@@ -1277,35 +1277,31 @@ class MainSplitViewController: UISplitViewController {
 
     // MARK: Context Cycling (⌥⌘[/])
 
-    @objc func previousContextShortcut() { cycleContext(direction: -1) }
-    @objc func nextContextShortcut() { cycleContext(direction: 1) }
+    @objc func previousContextShortcut() { cycleContext(.previous) }
+    @objc func nextContextShortcut() { cycleContext(.next) }
 
-    private func cycleContext(direction: Int) {
+    private func cycleContext(_ direction: ScopeCycle.Direction) {
         exitToLookupModeIfNeeded()
         let groups = DictionaryService.shared.groups
-        guard !groups.isEmpty else { return }
-
-        if let currentGroup {
+        // Group mode wins over dictionary mode when both are set.
+        let scope: LookupScope? = currentGroup.map { .collection($0.id) } ?? currentDict.map { .source($0.id) }
+        let step = ScopeCycle.step(
+            from: scope,
+            direction,
+            in: groups.map { SourceCollection(id: $0.id, name: $0.name, isDefault: $0.isDefault, sourceIDs: $0.items.map(\.id)) }
+        )
+        switch step.kind {
+        case .stay:
+            // No groups at all
+            break
+        case .collection:
             // Group mode: cycle within the groups array
-            guard let idx = groups.firstIndex(where: { $0.id == currentGroup.id }) else {
-                if let dg = DictionaryService.shared.defaultGroup { select(group: dg) }
-                return
-            }
-            select(group: groups[(idx + direction + groups.count) % groups.count])
-
-        } else if let currentDict {
+            select(group: groups[step.collectionIndex])
+        case .source:
             // Dictionary mode: cycle within the containing group's dictionary list
-            let containingGroup = groups.first { $0.items.contains { $0.id == currentDict.id } }
-            guard let containingGroup,
-                  let idx = containingGroup.items.firstIndex(where: { $0.id == currentDict.id }) else {
-                if let dg = DictionaryService.shared.defaultGroup { select(group: dg) }
-                return
-            }
-            let items = containingGroup.items
-            select(dictionary: items[(idx + direction + items.count) % items.count])
-
-        } else {
-            // No context — select default group
+            select(dictionary: groups[step.collectionIndex].items[step.sourceIndex])
+        case .fallback:
+            // No context, or one the groups no longer have — select default group
             if let dg = DictionaryService.shared.defaultGroup { select(group: dg) }
         }
     }
@@ -1325,13 +1321,22 @@ class MainSplitViewController: UISplitViewController {
     // MARK: canPerformAction
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        // Suppress all of our shortcuts while a modal owns the screen (AI coach,
-        // settings sheet, etc.) so background actions don't fire and steal focus
-        // from the modal's text input.
-        if presentedViewController != nil {
-            return false
-        }
+        // The rule suppresses all of our shortcuts while a modal owns the
+        // screen (AI coach, settings sheet, etc.) so background actions don't
+        // fire and steal focus from the modal's text input. It answers for the
+        // commands `shortcutCommand(for:)` names and leaves the rest to UIKit.
+        ShortcutAvailability.isEnabled(
+            shortcutCommand(for: action),
+            isModalShown: presentedViewController != nil,
+            isCompact: isCollapsed,
+            collectionCount: DictionaryService.shared.groups.count,
+            sourceCount: DictionaryService.shared.defaultGroup?.items.count ?? 0
+        ) ?? super.canPerformAction(action, withSender: sender)
+    }
 
+    /// The shortcut whose availability depends on the layout or on the
+    /// library, if `action` is one.
+    private func shortcutCommand(for action: Selector) -> ShortcutAvailability.Command? {
         // Layout switching only applies in regular mode — compact uses a pager.
         let layoutSelectors: [Selector] = [
             #selector(switchToColumnsLayout),
@@ -1339,12 +1344,12 @@ class MainSplitViewController: UISplitViewController {
             #selector(switchToListLayout),
         ]
         if layoutSelectors.contains(action) {
-            return !isCollapsed
+            return .setPageLayout
         }
 
         // ⌥⌘`: Select "All Dictionaries" — always available
         if action == #selector(selectAllDictionaries) {
-            return true
+            return .selectFirstCollection
         }
 
         // ⌥⌘1~9: User group selection — index 1…9 (groups[1]…groups[9])
@@ -1354,7 +1359,7 @@ class MainSplitViewController: UISplitViewController {
             #selector(selectGroup7), #selector(selectGroup8), #selector(selectGroup9),
         ]
         if let idx = groupSelectors.firstIndex(of: action) {
-            return (idx + 1) < DictionaryService.shared.groups.count
+            return .selectCollection(at: idx + 1)
         }
 
         // ⌃⌥⌘N: Dictionary selection — only enable if dict exists at that index in default group
@@ -1364,10 +1369,10 @@ class MainSplitViewController: UISplitViewController {
             #selector(selectDictionary7), #selector(selectDictionary8), #selector(selectDictionary9),
         ]
         if let idx = dictSelectors.firstIndex(of: action) {
-            return idx < (DictionaryService.shared.defaultGroup?.items.count ?? 0)
+            return .selectSource(at: idx)
         }
 
-        return super.canPerformAction(action, withSender: sender)
+        return nil
     }
 
     // MARK: - Keyboard Target Routing
