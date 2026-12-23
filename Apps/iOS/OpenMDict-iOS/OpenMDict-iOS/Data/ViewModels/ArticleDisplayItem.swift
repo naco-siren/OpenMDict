@@ -88,6 +88,26 @@ extension ArticleDisplayItem {
 
 // MARK: - Scene State Restoration
 
+extension SceneStateCodec {
+
+    /// The activity type and field names of a saved scene. The system hands
+    /// a saved scene back to whichever build runs next, so none of these
+    /// names may change. An article is saved as its word and its
+    /// dictionary's id and name; it has no title of its own to save.
+    static let openMDict = SceneStateCodec(
+        activityType: AppIdentifiers.Activity.sceneState,
+        keys: Keys(
+            pages: "articles",
+            key: "word",
+            sourceID: "dictId",
+            sourceTitle: "dictName",
+            title: nil,
+            collectionID: "groupId",
+            layoutMode: "layoutMode"
+        )
+    )
+}
+
 extension ArticleDisplayItem {
 
     /// Create scene state activity with multiple articles
@@ -96,42 +116,18 @@ extension ArticleDisplayItem {
         groupId: String,
         layoutMode: Int
     ) -> NSUserActivity {
-        let activity = NSUserActivity(activityType: AppIdentifiers.Activity.sceneState)
+        let activity = SceneStateCodec.openMDict.activity(
+            for: SceneState(pages: articles, collectionID: groupId, layoutMode: layoutMode)
+        )
         activity.title = articles.first?.word ?? "OpenMDict"
-
-        // Encode articles as array of dictionaries (only essential fields)
-        let articlesData = articles.map { article -> [String: String] in
-            ["word": article.word, "dictId": article.dictId, "dictName": article.dictName]
-        }
-
-        activity.userInfo = [
-            "articles": articlesData,
-            "groupId": groupId,
-            "layoutMode": layoutMode
-        ]
-
         return activity
     }
 
-    /// Parse scene state from activity
+    /// Parse scene state from activity. The articles come back pending and
+    /// marked as restored.
     static func parseSceneState(from activity: NSUserActivity) -> (articles: [ArticleDisplayItem], groupId: String, layoutMode: Int)? {
-        guard activity.activityType == AppIdentifiers.Activity.sceneState,
-              let info = activity.userInfo,
-              let articlesData = info["articles"] as? [[String: String]] else {
-            return nil
-        }
-
-        let articles = articlesData.compactMap { dict -> ArticleDisplayItem? in
-            guard let word = dict["word"],
-                  let dictId = dict["dictId"],
-                  let dictName = dict["dictName"] else { return nil }
-            return ArticleDisplayItem.pending(word: word, dictId: dictId, dictName: dictName, origin: .restored)
-        }
-
-        let groupId = info["groupId"] as? String ?? ""
-        let layoutMode = info["layoutMode"] as? Int ?? 0
-
-        return (articles, groupId, layoutMode)
+        guard let state = SceneStateCodec.openMDict.state(from: activity) else { return nil }
+        return (state.pages, state.collectionID, state.layoutMode)
     }
 }
 

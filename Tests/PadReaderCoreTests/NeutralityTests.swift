@@ -38,12 +38,14 @@ struct NeutralityTests {
     /// and file name, so a file of the same name elsewhere is still checked.
     /// This file lists the words it bans. The others hold transcriptions of
     /// app code, kept in the app's own words so that they can be compared
-    /// with the code they replace.
+    /// with the code they replace; the scene state tests also hold a
+    /// property list, whose format has the word as a tag.
     static let exemptTestFiles: Set<String> = [
         "PadReaderCoreTests/NeutralityTests.swift",
         "PadReaderCoreTests/ManifestFileStoreTests.swift",
         "PadReaderCoreTests/OpenPagesTests.swift",
         "PadReaderCoreTests/PendingPageResolutionTests.swift",
+        "PadReaderCoreTests/SceneStateCodecTests.swift",
     ]
 
     /// The banned whole words that `line` contains.
