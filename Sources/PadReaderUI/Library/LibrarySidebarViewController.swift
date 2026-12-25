@@ -84,7 +84,7 @@ open class LibrarySidebarViewController: UIViewController {
     /// Whether the columns beside the sidebar show what is selected in it,
     /// so that the selected collection or source is highlighted. After a
     /// change call `setNeedsUpdateAllCells()`.
-    public var isBrowsing = true
+    var isBrowsing = true
 
     /// The selected collection.
     private(set) var activeCollectionID: String?
@@ -363,7 +363,7 @@ open class LibrarySidebarViewController: UIViewController {
 
     /// Tells every row on screen that what it shows may have changed. Each
     /// reads it again when it updates.
-    public func setNeedsUpdateAllCells() {
+    func setNeedsUpdateAllCells() {
         for cell in collectionView.visibleCells {
             cell.setNeedsUpdateConfiguration()
         }
@@ -442,7 +442,7 @@ open class LibrarySidebarViewController: UIViewController {
     /// Selects the destination `id` in the section of destinations, in
     /// place of everything else, without calling back. Does nothing while
     /// its row does not show.
-    public func selectDestination(_ id: String) {
+    func selectDestination(_ id: String) {
         guard isViewLoaded, let indexPath = rows.indexPath(for: .destination(id, in: .destinations)) else { return }
         deselectRows(except: indexPath, animated: false)
         collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
@@ -451,7 +451,7 @@ open class LibrarySidebarViewController: UIViewController {
     }
 
     /// Takes the selection off `items`, where they show.
-    public func deselect(_ items: [LibrarySidebarItem]) {
+    func deselect(_ items: [LibrarySidebarItem]) {
         guard isViewLoaded else { return }
         for item in items {
             if let indexPath = rows.indexPath(for: item) {

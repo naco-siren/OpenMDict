@@ -86,8 +86,8 @@ public struct QueryOpening: Hashable, Sendable {
     public let title: String
     /// The name of the entry's source; empty when there was none.
     public let sourceTitle: String
-    /// The place in the entry's page the row leads to, for the app to start
-    /// at; nil for the top, as for every history row.
+    /// The place in the entry's page the row leads to; nil for the top, as
+    /// for every history row. The split shell does not use it yet.
     public let fragment: String?
 
     public init(entry: EntryReference, title: String, sourceTitle: String, fragment: String? = nil) {

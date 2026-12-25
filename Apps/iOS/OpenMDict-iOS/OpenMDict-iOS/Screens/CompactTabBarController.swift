@@ -8,8 +8,9 @@
 //  4 tabs: Lookup, Bookmarks, History, Management, in the order of
 //  `ReaderTabLayout.openMDict`. Code names a tab, never its index.
 //
-//  Each tab owns independent VC instances.  State is transferred to/from
-//  MainSplitViewController on collapse/expand via explicit transfer methods.
+//  Each tab owns independent VC instances.  The split shell
+//  (MainSplitViewController) drives it as a `ReaderCompactLayout` and
+//  exchanges state with it on collapse/expand.
 //
 //  Dictionary/group selection in compact mode is handled by a left-sliding
 //  sidebar overlay (DictionaryListViewController), toggled via a button on
@@ -149,12 +150,12 @@ class CompactTabBarController: UITabBarController {
     /// Applied once `viewControllers` is set.
     private var pendingTab: ReaderTab?
 
-    /// The tabs and their order (MainSplitViewController's).
+    /// The tabs and their order.
     private let tabLayout: ReaderTabLayout
 
     private var cancellables = Set<AnyCancellable>()
 
-    /// The scene's page provider (MainSplitViewController's): builds the
+    /// The scene's page provider (OpenMDictShellDomain's): builds the
     /// article a tap opens and answers every page container of the window.
     private let pageProvider: OpenMDictPageProvider
 

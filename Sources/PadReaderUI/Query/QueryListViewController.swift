@@ -32,9 +32,9 @@ open class QueryListViewController: UIViewController {
     /// Called when the user asks for the whole history.
     public var onViewAllHistory: (() -> Void)?
     /// Called when the query field becomes active.
-    public var onSearchActivated: (() -> Void)?
+    var onSearchActivated: (() -> Void)?
     /// Called when the query field stops being active.
-    public var onSearchDeactivated: (() -> Void)?
+    var onSearchDeactivated: (() -> Void)?
 
     // MARK: - For subclasses
 
@@ -634,29 +634,29 @@ open class QueryListViewController: UIViewController {
     }
 
     /// Whether the field has the keyboard.
-    public var isSearchBarFirstResponder: Bool {
+    var isSearchBarFirstResponder: Bool {
         searchController.searchBar.isFirstResponder
     }
 
     /// Whether the field is active, with or without the keyboard.
-    public var isSearchBarActive: Bool {
+    var isSearchBarActive: Bool {
         searchController.isActive
     }
 
     /// Whether there is more than space in the field.
-    public var hasSearchText: Bool {
+    var hasSearchText: Bool {
         !(searchController.searchBar.text ?? "").trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     /// Deactivates the field.
-    public func dismissSearchBar() {
+    func dismissSearchBar() {
         searchController.isActive = false
     }
 
     /// Gives the keyboard back to a field that is still active, so
     /// `onSearchActivated` is not called again. For a field that is not
     /// active use `focusSearchBar()`.
-    public func refocusSearchBar() {
+    func refocusSearchBar() {
         searchController.searchBar.becomeFirstResponder()
     }
 

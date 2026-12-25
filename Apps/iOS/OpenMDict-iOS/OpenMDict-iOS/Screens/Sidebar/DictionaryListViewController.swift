@@ -59,12 +59,6 @@ class DictionaryListViewController: LibrarySidebarViewController {
 
     // MARK: - State
 
-    /// Current app mode (updated by MainSplitViewController). What is
-    /// selected here shows in the other columns in lookup mode only.
-    var appMode: AppMode = .lookup {
-        didSet { isBrowsing = appMode == .lookup }
-    }
-
     /// When true, hides iCloud status and respects the tutorial-specific
     /// collapse/expand state.
     var isTutorialMode = false {
@@ -151,28 +145,7 @@ class DictionaryListViewController: LibrarySidebarViewController {
         }
     }
 
-    // MARK: - Selecting from outside
-
-    /// Programmatically select the Bookmarks sidebar item (called by keyboard shortcut)
-    func selectBookmarksItem() { selectDestination(OpenMDictDestination.bookmarks.rawValue) }
-
-    /// Programmatically select the Lookup History sidebar item (called by keyboard shortcut)
-    func selectLookupHistoryItem() { selectDestination(OpenMDictDestination.lookupHistory.rawValue) }
-
-    /// Programmatically select the management "Add New Group" sidebar item
-    func selectMgmtAddGroupItem() { selectDestination(OpenMDictDestination.addGroup.rawValue) }
-
-    /// Programmatically select the management "Import Dictionary" sidebar item
-    func selectMgmtImportItem() { selectDestination(OpenMDictDestination.importDictionary.rawValue) }
-
-    /// Deselect management-related items (called when switching back to lookup mode)
-    func deselectManagementItems() {
-        deselect([
-            .destination(OpenMDictDestination.importDictionary.rawValue, in: .sources),
-            .destination(OpenMDictDestination.importDictionary.rawValue, in: .destinations),
-            .destination(OpenMDictDestination.addGroup.rawValue, in: .destinations),
-        ])
-    }
+    // MARK: - Tutorial
 
     /// Expand the "All Dictionaries" section with animation. Tutorial only.
     func expandDefaultGroup(animated: Bool = true) {

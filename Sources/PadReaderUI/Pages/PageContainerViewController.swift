@@ -89,11 +89,11 @@ open class PageContainerViewController: UIViewController {
     public var onJumpSearchFallback: ((String) -> Void)?
 
     /// Called when the search bar that highlights text in the pages appears.
-    public var onSearchActivated: (() -> Void)?
+    var onSearchActivated: (() -> Void)?
 
     /// Called when the search bar that highlights text in the pages is
     /// dismissed.
-    public var onSearchDeactivated: (() -> Void)?
+    var onSearchDeactivated: (() -> Void)?
 
     /// Receives the container's diagnostics with the file and line that
     /// wrote them; nil drops them unbuilt. It must not change the
@@ -121,7 +121,7 @@ open class PageContainerViewController: UIViewController {
         isWaiting: { [weak self] id in self?.hasWaitingPages(on: id) ?? false },
         decided: { [weak self] id, action in self?.act(on: id, action: action) })
 
-    private let provider: any PageContentProvider
+    let provider: any PageContentProvider
     private let environment: any PageEnvironment
     private let strings: PageContainerStrings
 
@@ -181,7 +181,7 @@ open class PageContainerViewController: UIViewController {
     }
 
     /// The layout the grid shows, or will show once the view loads.
-    public var currentLayoutMode: PageLayoutMode { layoutMode }
+    var currentLayoutMode: PageLayoutMode { layoutMode }
 
     // MARK: - Children
 
@@ -392,7 +392,7 @@ open class PageContainerViewController: UIViewController {
     /// Stops watching sources, for a container that a layout change hides:
     /// it must not close pages or call `onPagesEmptied` while hidden.
     /// `restorePages(_:currentIndex:)` watches again.
-    public func stopWatchingSources() { sourceWatch.stopAll() }
+    func stopWatchingSources() { sourceWatch.stopAll() }
 
     /// The source is not listed and not expected. A waiting page the user
     /// opened stays and says its source is not present; opening it again
@@ -713,7 +713,7 @@ open class PageContainerViewController: UIViewController {
 
     /// Adds `page` before the view loads, as a window's restored pages
     /// arrive (`OpenPages.preload`); a waiting page has its source watched.
-    public func preloadPage(_ page: PageItem) {
+    func preloadPage(_ page: PageItem) {
         guard openPages.preload(page) else { return }
         if WaitingPages.isWaiting(page) {
             sourceWatch.watch(page.entry.sourceID)
@@ -740,7 +740,7 @@ open class PageContainerViewController: UIViewController {
     }
 
     /// Closes `page`, and calls `onPagesEmptied` when it was the last.
-    public func closePage(_ page: PageItem) {
+    func closePage(_ page: PageItem) {
         guard openPages.close(page, tracksCurrent: activeChild !== grid) != nil else { return }
 
         if activeChild === grid {
@@ -755,7 +755,7 @@ open class PageContainerViewController: UIViewController {
     }
 
     /// Sets the layout to show once the view loads, for a restored window.
-    public func setLayoutMode(_ mode: PageLayoutMode) {
+    func setLayoutMode(_ mode: PageLayoutMode) {
         layoutMode = mode
     }
 
@@ -867,7 +867,7 @@ open class PageContainerViewController: UIViewController {
 
     /// Light, then system, then dark, then light again: stored through
     /// `persistAppearance(_:)` and shown by every container of the app.
-    public func toggleAppearance() {
+    func toggleAppearance() {
         announceAppearance(Self.appearance(after: appearanceMode))
     }
 
@@ -875,21 +875,21 @@ open class PageContainerViewController: UIViewController {
 
     /// One zoom step up for every page here, stored through
     /// `persistZoomLevel(_:)`. Nothing while no page is open.
-    public func zoomIn() {
+    func zoomIn() {
         guard !pages.isEmpty else { return }
         zoom.zoomIn()
         applyZoom()
     }
 
     /// One zoom step down, as `zoomIn()`.
-    public func zoomOut() {
+    func zoomOut() {
         guard !pages.isEmpty else { return }
         zoom.zoomOut()
         applyZoom()
     }
 
     /// Back to the default zoom step, as `zoomIn()`.
-    public func resetZoom() {
+    func resetZoom() {
         guard !pages.isEmpty else { return }
         zoom.reset()
         applyZoom()
@@ -973,10 +973,10 @@ open class PageContainerViewController: UIViewController {
     // MARK: - Search bar
 
     /// Whether the search bar that highlights text in the pages is active.
-    public var isSearchActive: Bool { searchController.isActive }
+    var isSearchActive: Bool { searchController.isActive }
 
     /// Dismisses the search bar that highlights text in the pages.
-    public func dismissSearch() { searchController.isActive = false }
+    func dismissSearch() { searchController.isActive = false }
 
     // MARK: - Keyboard commands
 
@@ -1022,7 +1022,7 @@ open class PageContainerViewController: UIViewController {
 
     /// Shows `mode` in the grid and updates the layout control; nothing
     /// when `mode` is shown already.
-    public func switchLayout(to mode: PageLayoutMode) {
+    func switchLayout(to mode: PageLayoutMode) {
         guard mode != layoutMode else { return }
         layoutMode = mode
         grid.applyLayout(mode, animated: true)
@@ -1078,7 +1078,9 @@ open class PageContainerViewController: UIViewController {
     /// opened through `openPage(_:animated:)` do not call it. `page` is the
     /// page the request opened, `sourceID` the source of the page the link
     /// or selection was in, and `scope` the `lookupScope` at that moment.
-    /// The default does nothing.
+    /// Pages opened from a list are the split shell's to report, to
+    /// `ReaderShellDomain.recordOpened(_:inSource:scope:)`; an app that
+    /// keeps a history needs both. The default does nothing.
     open func recordOpenedFromPage(_ page: PageItem, inSource sourceID: String, scope: LookupScope?) {}
 
     /// Stores the appearance the user chose in this container, before it is
