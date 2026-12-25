@@ -42,7 +42,7 @@ class CompactTabBarController: UITabBarController {
     /// Lookup tab — word search + article display
     let lookupWordListVC = WordListViewController()
     let lookupDetailContainer: DetailContainerViewController
-    private(set) lazy var lookupNav: UINavigationController = {
+    private lazy var lookupNav: UINavigationController = {
         let nav = UINavigationController(rootViewController: lookupWordListVC)
         nav.tabBarItem = UITabBarItem(
             title: L10n.TabBar.lookup,
@@ -138,10 +138,14 @@ class CompactTabBarController: UITabBarController {
     /// one.
     private var selection: (any ScopeSelection)?
 
-    /// Per-scene search session (injected by MainSplitVC on transfer)
+    /// The session of the columns' word list. The Lookup tab searches with
+    /// it from the first hand-over on, and with one of its own before.
+    private let windowSession: SpellingLookupSession
+
+    /// The session the Lookup tab searches with.
     private var searchSession: SpellingLookupSession?
 
-    /// Deferred tab selection from `transferStateIn` when called before `viewDidLoad`.
+    /// The tab of a `takeOver(_:)` that came before `viewDidLoad`.
     /// Applied once `viewControllers` is set.
     private var pendingTab: ReaderTab?
 
@@ -168,15 +172,21 @@ class CompactTabBarController: UITabBarController {
     /// screen is resolved once into a lazy var below.
     private let flows: any ReaderFlows
 
-    private(set) lazy var dictInfoVC: any ManagementFlow = flows.resolveFlow(.sourceInfo, presentation: .pushed)
+    private lazy var dictInfoVC: any ManagementFlow = flows.resolveFlow(.sourceInfo, presentation: .pushed)
     private lazy var dictResourceEditorVC: any ManagementFlow = flows.resolveFlow(.attachments, presentation: .pushed)
     private lazy var groupInfoVC: any ManagementFlow = flows.resolveFlow(.collectionInfo, presentation: .pushed)
     private lazy var groupDictEditorVC: any ManagementFlow = flows.resolveFlow(.collectionMembers, presentation: .pushed)
 
     // MARK: - Initialization
 
-    init(flows: any ReaderFlows, pageProvider: OpenMDictPageProvider, tabs: ReaderTabLayout) {
+    init(
+        flows: any ReaderFlows,
+        pageProvider: OpenMDictPageProvider,
+        tabs: ReaderTabLayout,
+        windowSession: SpellingLookupSession
+    ) {
         self.flows = flows
+        self.windowSession = windowSession
         self.pageProvider = pageProvider
         self.tabLayout = tabs
         // Tag so keyboard-shortcut canPerformAction can distinguish this
@@ -197,8 +207,8 @@ class CompactTabBarController: UITabBarController {
 
         delegate = self
 
-        // On iPhone the app starts directly in compact mode — splitViewControllerWillCollapse
-        // is never called, so transferStateIn() never runs.  Create a local SpellingLookupSession
+        // On iPhone the app starts directly in compact mode, and without open
+        // articles nothing is handed over.  Create a local SpellingLookupSession
         // so the Lookup tab's reactive search pipeline works from the start.
         if searchSession == nil {
             let session = DictionaryService.shared.createSpellingLookupSession()
@@ -217,14 +227,14 @@ class CompactTabBarController: UITabBarController {
         setupSidebarCallbacks()
         setupManagementCallbacks()
 
-        // Apply deferred tab selection from transferStateIn (called before viewDidLoad
+        // Apply deferred tab selection from takeOver (called before viewDidLoad
         // on iPad's first collapse, where compactTabBarController's view wasn't loaded).
         if let tab = pendingTab {
             applyTabSelection(for: tab)
             pendingTab = nil
         }
 
-        // If no group/dict was provided via transferStateIn(), load the default group
+        // If no group/dict was provided via takeOver(), load the default group
         // so the word list shows a title and is ready for searching.
         // Groups may not yet be populated (async CoreData / CloudKit), so also
         // subscribe reactively to pick up the default group once it appears.
@@ -408,7 +418,7 @@ class CompactTabBarController: UITabBarController {
 
     private func setupLookupCallbacks() {
         lookupWordListVC.onOpen = { [weak self] opening in
-            self?.openEntry(opening)
+            self?.open(opening)
         }
 
         lookupWordListVC.onViewAllHistory = { [weak self] in
@@ -631,27 +641,11 @@ class CompactTabBarController: UITabBarController {
 
     // MARK: - Lookup tab
 
-    /// Shows the word list, searching in `selection`.
-    func search(in selection: any ScopeSelection) {
-        self.selection = selection
-        selectReaderTab(.query)
-        lookupNav.popToRootViewController(animated: false)
-        lookupWordListVC.load(selection)
-    }
-
-    /// Opens the article of `opening` and records it under what the word
-    /// list searches.
-    func openEntry(_ opening: QueryOpening) {
+    /// Opens the article of `opening` over the word list and records it
+    /// under what the word list searches.
+    private func open(_ opening: QueryOpening) {
         let article = pageProvider.page(for: opening.entry, sourceTitle: opening.sourceTitle)
-
-        // Push detail container if not already on the nav stack
-        if lookupDetailContainer.parent == nil
-            || lookupNav.viewControllers.last !== lookupDetailContainer {
-            lookupDetailContainer.openPage(article, animated: false)
-            lookupNav.pushViewController(lookupDetailContainer, animated: true)
-        } else {
-            lookupDetailContainer.openPage(article, animated: true)
-        }
+        openInLookupTab(article, animated: true)
 
         // Record lookup history
         let scope = lookupWordListVC.recordedScope
@@ -660,6 +654,18 @@ class CompactTabBarController: UITabBarController {
             word: article.word, dictId: opening.entry.sourceID,
             lookupContextDictId: scope?.sourceID, lookupContextGroupId: scope?.collectionID
         )
+    }
+
+    /// Opens `article` among the lookup tab's pages, which come up first
+    /// when they are not in front of the word list.
+    private func openInLookupTab(_ article: ArticleDisplayItem, animated: Bool) {
+        if lookupDetailContainer.parent == nil
+            || lookupNav.viewControllers.last !== lookupDetailContainer {
+            lookupDetailContainer.openPage(article, animated: false)
+            lookupNav.pushViewController(lookupDetailContainer, animated: animated)
+        } else {
+            lookupDetailContainer.openPage(article, animated: animated)
+        }
     }
 
     // MARK: - Bookmark Selection (Bookmarks tab)
@@ -920,76 +926,15 @@ class CompactTabBarController: UITabBarController {
         present(nav, animated: true)
     }
 
-    // MARK: - State Transfer API (called by MainSplitVC)
-
-    /// Configure compact tabs with state from the regular split view.
-    /// Called by MainSplitVC in `splitViewControllerWillCollapse` or `viewDidAppear`.
-    func transferStateIn(
-        selection: (any ScopeSelection)?,
-        searchSession: SpellingLookupSession,
-        articles: [ArticleDisplayItem],
-        currentArticleIndex: Int,
-        tab: ReaderTab
-    ) {
-        self.selection = selection
-        self.searchSession = searchSession
-
-        // Inject search session into lookup word list
-        lookupWordListVC.searchSession = searchSession
-
-        // ALWAYS overwrite — ensures stale articles from a previous collapse
-        // are replaced, even when the regular side sends an empty array.
-        lookupDetailContainer.restorePages(articles, currentIndex: currentArticleIndex)
-
-        // Push/pop lookup detail based on whether articles exist.
-        if !articles.isEmpty {
-            if lookupNav.viewControllers.last !== lookupDetailContainer {
-                lookupNav.pushViewController(lookupDetailContainer, animated: false)
-            }
-        } else {
-            lookupNav.popToRootViewController(animated: false)
-        }
-
-        // Select the appropriate tab.  On iPad's first collapse compactTabBarController
-        // may not have loaded yet (viewControllers is nil), so defer the selection
-        // until viewDidLoad applies it.
-        if isViewLoaded {
-            applyTabSelection(for: tab)
-        } else {
-            pendingTab = tab
-        }
-
-        // Reload word list with current context
-        if let selection {
-            lookupWordListVC.load(selection)
-        }
-
-        // Reset search bar to idle — transferring mid-search state across
-        // UISearchControllers is unreliable, so we simply clear on transition.
-        if lookupWordListVC.isViewLoaded {
-            lookupWordListVC.resetSearchState()
-        }
-    }
-
-    /// Read current state from compact tabs for transfer back to regular split view.
-    func transferStateOut() -> CompactState {
-        CompactState(
-            selection: selection,
-            articles: lookupDetailContainer.allPages,
-            currentArticleIndex: lookupDetailContainer.currentPageIndex,
-            selectedTab: selectedIndex
-        )
-    }
-
     // MARK: - Tab Selection
 
     /// The tab that is selected, or nil when none is.
-    var selectedReaderTab: ReaderTab? {
+    private var selectedReaderTab: ReaderTab? {
         tabLayout.tab(at: selectedIndex)
     }
 
     /// Selects `tab`, if the layout has it.
-    func selectReaderTab(_ tab: ReaderTab) {
+    private func selectReaderTab(_ tab: ReaderTab) {
         guard let index = tabLayout.index(of: tab) else { return }
         selectedIndex = index
     }
@@ -1015,12 +960,128 @@ class CompactTabBarController: UITabBarController {
             break
         }
     }
+}
 
-    struct CompactState {
-        let selection: (any ScopeSelection)?
-        let articles: [ArticleDisplayItem]
-        let currentArticleIndex: Int
-        let selectedTab: Int
+// MARK: - ReaderCompactLayout
+
+extension CompactTabBarController: ReaderCompactLayout {
+
+    var queryList: QueryListViewController { lookupWordListVC }
+    var pageContainer: PageContainerViewController { lookupDetailContainer }
+
+    // MARK: Change of width
+
+    func takeOver(_ state: ReaderHandOff) {
+        selection = state.selection
+        searchSession = windowSession
+
+        // Inject search session into lookup word list
+        lookupWordListVC.searchSession = windowSession
+
+        // ALWAYS overwrite — ensures stale articles from a previous collapse
+        // are replaced, even when the regular side sends an empty array.
+        lookupDetailContainer.restorePages(state.pages, currentIndex: state.currentPageIndex)
+
+        // Push/pop lookup detail based on whether articles exist.
+        if !state.pages.isEmpty {
+            if lookupNav.viewControllers.last !== lookupDetailContainer {
+                lookupNav.pushViewController(lookupDetailContainer, animated: false)
+            }
+        } else {
+            lookupNav.popToRootViewController(animated: false)
+        }
+
+        // Select the appropriate tab.  On iPad's first collapse the view may
+        // not have loaded yet (viewControllers is nil), so defer the selection
+        // until viewDidLoad applies it.
+        if let tab = state.tab {
+            if isViewLoaded {
+                applyTabSelection(for: tab)
+            } else {
+                pendingTab = tab
+            }
+        }
+
+        // Reload word list with current context
+        if let selection {
+            lookupWordListVC.load(selection)
+        }
+
+        // Reset search bar to idle — transferring mid-search state across
+        // UISearchControllers is unreliable, so we simply clear on transition.
+        if lookupWordListVC.isViewLoaded {
+            lookupWordListVC.resetSearchState()
+        }
+    }
+
+    func handOver() -> ReaderHandOff {
+        ReaderHandOff(
+            selection: selection,
+            pages: lookupDetailContainer.allPages,
+            currentPageIndex: lookupDetailContainer.currentPageIndex,
+            tab: selectedReaderTab
+        )
+    }
+
+    // MARK: Lookup tab
+
+    /// The Lookup tab is selected and the word list is the top of its
+    /// stack: the user is not on another tab nor in an article.
+    var isQueryListFrontmost: Bool {
+        selectedReaderTab == .query && lookupNav.topViewController === lookupWordListVC
+    }
+
+    func showQueryList() {
+        lookupNav.popToRootViewController(animated: false)
+    }
+
+    func search(in selection: any ScopeSelection) {
+        self.selection = selection
+        selectReaderTab(.query)
+        lookupNav.popToRootViewController(animated: false)
+        lookupWordListVC.load(selection)
+    }
+
+    func focusQueryField(typing text: String?) {
+        selectReaderTab(.query)
+        lookupNav.popToRootViewController(animated: false)
+        if let text {
+            lookupWordListVC.focusSearchBar(withInitialText: text)
+        } else {
+            lookupWordListVC.focusSearchBar()
+        }
+    }
+
+    func openEntry(_ opening: QueryOpening) {
+        selectReaderTab(.query)
+        open(opening)
+    }
+
+    func showPage(_ page: PageItem, animated: Bool) {
+        selectReaderTab(.query)
+        openInLookupTab(page, animated: animated)
+    }
+
+    // MARK: Other tabs
+
+    func showSavedEntries() {
+        selectReaderTab(.savedEntries)
+        bookmarkListVC.reload()
+    }
+
+    func showHistory() {
+        selectReaderTab(.history)
+        historyListVC.reload()
+    }
+
+    /// Starts an import, the only slot that takes a file, and hands it the
+    /// file a main-queue turn later, once its screen is on the stack.
+    func openIncomingFile(_ url: URL, in slot: FlowSlot) {
+        selectReaderTab(.management)
+        managementVC.onImportSelected?()
+        DispatchQueue.main.async { [weak self] in
+            self?.dictInfoVC.handleIncomingFile(url)
+        }
     }
 }
 

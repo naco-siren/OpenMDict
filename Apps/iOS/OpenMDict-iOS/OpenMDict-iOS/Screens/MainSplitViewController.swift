@@ -44,12 +44,12 @@ class MainSplitViewController: UISplitViewController {
     /// history tap opens and answers every page container of the window.
     private let pageProvider: OpenMDictPageProvider
 
-    /// The compact layout's tabs. Both layouts name a tab through it.
-    private let tabLayout = ReaderTabLayout.openMDict
-
     /// Compact layout: UITabBarController shown when the split view collapses.
     private(set) lazy var compactTabBarController = CompactTabBarController(
-        flows: flows, pageProvider: pageProvider, tabs: tabLayout)
+        flows: flows, pageProvider: pageProvider, tabs: .openMDict, windowSession: searchSession)
+
+    /// The same as the shell calls it.
+    private var compactLayout: any ReaderCompactLayout { compactTabBarController }
 
     // MARK: - State
 
@@ -76,17 +76,17 @@ class MainSplitViewController: UISplitViewController {
 
     /// Detail container currently visible to the user.
     /// In compact mode the regular `detailContainer` is off-screen — the visible
-    /// instance lives inside `compactTabBarController.lookupDetailContainer`.
+    /// instance lives inside `compactLayout.pageContainer`.
     /// Keyboard-shortcut handlers must operate on the visible one, otherwise
     /// they fire on an off-screen VC (logs but no UI response).
-    private var activeDetailContainer: DetailContainerViewController {
-        isCollapsed ? compactTabBarController.lookupDetailContainer : detailContainer
+    private var activeDetailContainer: PageContainerViewController {
+        isCollapsed ? compactLayout.pageContainer : detailContainer
     }
 
     /// Word list currently visible to the user (same compact/regular split as
     /// `activeDetailContainer`).
-    private var activeWordListVC: WordListViewController {
-        isCollapsed ? compactTabBarController.lookupWordListVC : wordListVC
+    private var activeWordListVC: QueryListViewController {
+        isCollapsed ? compactLayout.queryList : wordListVC
     }
 
     /// Loading modal for long-running operations
@@ -177,7 +177,7 @@ class MainSplitViewController: UISplitViewController {
                 // But for user-initiated scenes (open in new window, drag, handoff),
                 // keep the articles visible — that's the whole point of the action.
                 if !isUserInitiatedScene {
-                    compactTabBarController.lookupNav.popToRootViewController(animated: false)
+                    compactLayout.showQueryList()
                 }
                 isUserInitiatedScene = false  // consumed
 
@@ -362,16 +362,16 @@ class MainSplitViewController: UISplitViewController {
         // Same wiring for compact layout's VCs — without this, compact's
         // search bars never update `keyboardFocus`, leaving auto-focus and
         // dismiss shortcuts stuck on a stale state.
-        compactTabBarController.lookupWordListVC.onSearchActivated = { [weak self] in
+        compactLayout.queryList.onSearchActivated = { [weak self] in
             self?.wordListSearchDidActivate()
         }
-        compactTabBarController.lookupWordListVC.onSearchDeactivated = { [weak self] in
+        compactLayout.queryList.onSearchDeactivated = { [weak self] in
             self?.wordListSearchDidDeactivate()
         }
-        compactTabBarController.lookupDetailContainer.onSearchActivated = { [weak self] in
+        compactLayout.pageContainer.onSearchActivated = { [weak self] in
             self?.detailSearchDidActivate()
         }
-        compactTabBarController.lookupDetailContainer.onSearchDeactivated = { [weak self] in
+        compactLayout.pageContainer.onSearchDeactivated = { [weak self] in
             self?.detailSearchDidDeactivate()
         }
     }
@@ -758,7 +758,7 @@ class MainSplitViewController: UISplitViewController {
 
         if isCollapsed {
             // Compact mode: route to compact tab bar's lookup tab
-            compactTabBarController.search(in: selection)
+            compactLayout.search(in: selection)
             return
         }
 
@@ -801,9 +801,7 @@ class MainSplitViewController: UISplitViewController {
     func focusSearchAndLookup(word: String) {
         if isCollapsed {
             // Compact mode: route to compact tab bar's lookup tab
-            compactTabBarController.selectReaderTab(.query)
-            compactTabBarController.lookupNav.popToRootViewController(animated: false)
-            compactTabBarController.lookupWordListVC.focusSearchBar(withInitialText: word)
+            compactLayout.focusQueryField(typing: word)
             return
         }
         exitToLookupModeIfNeeded()
@@ -816,12 +814,7 @@ class MainSplitViewController: UISplitViewController {
     func importMDXFile(url: URL) {
         if isCollapsed {
             // Compact mode: switch to Management tab and start import
-            compactTabBarController.selectReaderTab(.management)
-            compactTabBarController.managementVC.onImportSelected?()
-            // DictInfoVC is now on the management nav stack; hand it the file
-            DispatchQueue.main.async { [weak self] in
-                self?.compactTabBarController.dictInfoVC.handleIncomingFile(url)
-            }
+            compactLayout.openIncomingFile(url, in: .addSource())
             return
         }
         enterManagementMode(for: .importNew)
@@ -833,8 +826,7 @@ class MainSplitViewController: UISplitViewController {
     func openEntry(_ opening: QueryOpening) {
         if isCollapsed {
             // Compact mode: route to compact tab bar's lookup tab
-            compactTabBarController.selectReaderTab(.query)
-            compactTabBarController.openEntry(opening)
+            compactLayout.openEntry(opening)
             return
         }
 
@@ -854,15 +846,7 @@ class MainSplitViewController: UISplitViewController {
     func showArticle(_ article: ArticleDisplayItem, animated: Bool) {
         if isCollapsed {
             // Compact mode: show article in lookup tab's detail container
-            compactTabBarController.selectReaderTab(.query)
-            let lookupDetail = compactTabBarController.lookupDetailContainer
-            let lookupNav = compactTabBarController.lookupNav
-            if lookupDetail.parent == nil || lookupNav.viewControllers.last !== lookupDetail {
-                lookupDetail.openPage(article, animated: false)
-                lookupNav.pushViewController(lookupDetail, animated: animated)
-            } else {
-                lookupDetail.openPage(article, animated: animated)
-            }
+            compactLayout.showPage(article, animated: animated)
             return
         }
         detailContainer.openPage(article, animated: animated)
@@ -1103,9 +1087,7 @@ class MainSplitViewController: UISplitViewController {
         exitToLookupModeIfNeeded()
         if isCollapsed {
             // Compact mode: switch to Lookup tab and pop to word list.
-            compactTabBarController.selectReaderTab(.query)
-            compactTabBarController.lookupNav.popToRootViewController(animated: false)
-            compactTabBarController.lookupWordListVC.focusSearchBar()
+            compactLayout.focusQueryField(typing: nil)
             return
         }
         if currentColumnTarget != .lookup {
@@ -1178,8 +1160,7 @@ class MainSplitViewController: UISplitViewController {
 
     @objc func showBookmarksShortcut() {
         if isCollapsed {
-            compactTabBarController.selectReaderTab(.savedEntries)
-            compactTabBarController.bookmarkListVC.reload()
+            compactLayout.showSavedEntries()
         } else {
             showBookmarksList()
         }
@@ -1187,8 +1168,7 @@ class MainSplitViewController: UISplitViewController {
 
     @objc func showHistoryShortcut() {
         if isCollapsed {
-            compactTabBarController.selectReaderTab(.history)
-            compactTabBarController.historyListVC.reload()
+            compactLayout.showHistory()
         } else {
             showLookupHistoryList()
         }
@@ -1435,7 +1415,7 @@ class MainSplitViewController: UISplitViewController {
         }
         // Focus search bar and forward the first typed character
         if isCollapsed {
-            compactTabBarController.lookupWordListVC.focusSearchBar(withInitialText: text)
+            compactLayout.queryList.focusSearchBar(withInitialText: text)
         } else {
             exitToLookupModeIfNeeded()
             if currentColumnTarget != .lookup {
@@ -1452,8 +1432,7 @@ class MainSplitViewController: UISplitViewController {
             // Compact: only intercept when Lookup tab is selected AND word list
             // is the top VC on its nav stack.  Otherwise letters could land while
             // the user is on Bookmarks/History/Management or inside an article.
-            return compactTabBarController.selectedReaderTab == .query
-                && compactTabBarController.lookupNav.topViewController === compactTabBarController.lookupWordListVC
+            return compactLayout.isQueryListFrontmost
         }
         return currentColumnTarget == .lookup
     }
@@ -1466,8 +1445,8 @@ class MainSplitViewController: UISplitViewController {
         let groupId: String
 
         if isCollapsed {
-            let state = compactTabBarController.transferStateOut()
-            articles = state.articles
+            let state = compactLayout.handOver()
+            articles = state.pages
             groupId = state.selection?.scope.collectionID ?? ""
         } else {
             articles = detailContainer.allPages
@@ -1529,20 +1508,19 @@ extension MainSplitViewController {
     /// The compact side's articles are fully overwritten (even with an empty array),
     /// so stale data from a previous collapse is always replaced.
     private func transferStateToCompact() {
-        compactTabBarController.transferStateIn(
+        compactLayout.takeOver(ReaderHandOff(
             selection: selection,
-            searchSession: searchSession,
-            articles: detailContainer.allPages,
-            currentArticleIndex: detailContainer.currentPageIndex,
+            pages: detailContainer.allPages,
+            currentPageIndex: detailContainer.currentPageIndex,
             tab: tabForCurrentColumns
-        )
+        ))
         detailContainer.stopWatchingSources()
     }
 
     /// Read state from the compact tab bar controller and apply to regular-mode VCs.
     /// The regular side's articles are fully overwritten by the compact side's current state.
     private func transferStateFromCompact() {
-        let state = compactTabBarController.transferStateOut()
+        let state = compactLayout.handOver()
 
         // Restore group / dictionary selection
         if let selection = state.selection {
@@ -1555,11 +1533,11 @@ extension MainSplitViewController {
 
         // ALWAYS overwrite — ensures stale articles from a previous expand
         // are replaced, even when the compact side sends an empty array.
-        detailContainer.restorePages(state.articles, currentIndex: state.currentArticleIndex)
+        detailContainer.restorePages(state.pages, currentIndex: state.currentPageIndex)
 
         // Restore column target based on selected tab
         switch ReaderTabLayout.expandTarget(
-            from: tabLayout.tab(at: state.selectedTab), columnsAreManaging: currentMode == .management) {
+            from: state.tab, columnsAreManaging: currentMode == .management) {
         case .savedEntries:
             if currentColumnTarget != .bookmarks {
                 configureColumns(for: .bookmarks)
@@ -1582,7 +1560,7 @@ extension MainSplitViewController {
                 configureColumns(for: .lookup)
             }
         }
-        compactTabBarController.lookupDetailContainer.stopWatchingSources()
+        compactLayout.pageContainer.stopWatchingSources()
     }
 }
 
