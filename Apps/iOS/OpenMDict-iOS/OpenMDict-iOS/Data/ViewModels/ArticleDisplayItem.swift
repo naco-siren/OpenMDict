@@ -108,26 +108,16 @@ extension SceneStateCodec {
     )
 }
 
-extension ArticleDisplayItem {
+extension SceneState {
 
-    /// Create scene state activity with multiple articles
-    static func sceneStateActivity(
-        articles: [ArticleDisplayItem],
-        groupId: String,
-        layoutMode: Int
-    ) -> NSUserActivity {
-        let activity = SceneStateCodec.openMDict.activity(
-            for: SceneState(pages: articles, collectionID: groupId, layoutMode: layoutMode)
-        )
-        activity.title = articles.first?.word ?? "OpenMDict"
+    /// A window that starts with nothing open, in the default group.
+    static let empty = SceneState(pages: [], collectionID: "", layoutMode: 0)
+
+    /// The state as a scene saves it, under the word of its first article.
+    var userActivity: NSUserActivity {
+        let activity = SceneStateCodec.openMDict.activity(for: self)
+        activity.title = pages.first?.word ?? "OpenMDict"
         return activity
-    }
-
-    /// Parse scene state from activity. The articles come back pending and
-    /// marked as restored.
-    static func parseSceneState(from activity: NSUserActivity) -> (articles: [ArticleDisplayItem], groupId: String, layoutMode: Int)? {
-        guard let state = SceneStateCodec.openMDict.state(from: activity) else { return nil }
-        return (state.pages, state.collectionID, state.layoutMode)
     }
 }
 

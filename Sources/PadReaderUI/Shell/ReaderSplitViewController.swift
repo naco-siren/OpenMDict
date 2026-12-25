@@ -550,7 +550,6 @@ open class ReaderSplitViewController: UISplitViewController {
     ///
     /// - Returns: `false`, with nothing done, when the app adds no sources
     ///   from such a file.
-    @discardableResult
     public func openIncomingFile(_ url: URL) -> Bool {
         guard let slot = domain.flowSlot(forIncomingFile: url) else { return false }
         if isCollapsed {

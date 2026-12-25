@@ -47,30 +47,22 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let window = UIWindow(windowScene: windowScene)
 
         // Parse restoration state
-        var initialArticles: [ArticleDisplayItem] = []
-        var initialGroupId: String = ""
-        var initialLayoutMode: Int = 0
+        var initialState = SceneState.empty
         var sourceSessionId: String? = nil
 
         if let activity = connectionOptions.userActivities.first ?? session.stateRestorationActivity {
-            if let sceneState = ArticleDisplayItem.parseSceneState(from: activity) {
+            if let sceneState = SceneStateCodec.openMDict.state(from: activity) {
                 // Full scene restoration
-                initialArticles = sceneState.articles
-                initialGroupId = sceneState.groupId
-                initialLayoutMode = sceneState.layoutMode
+                initialState = sceneState
             } else if let article = ArticleDisplayItem.from(userActivity: activity) {
                 // Single article (from drag & drop or handoff)
-                initialArticles = [article]
+                initialState = SceneState(pages: [article], collectionID: "", layoutMode: 0)
                 sourceSessionId = activity.userInfo?["sourceSessionId"] as? String
             }
         }
 
         // Create main interface
-        let splitVC = MainSplitViewController(
-            initialArticles: initialArticles,
-            initialGroupId: initialGroupId,
-            initialLayoutMode: initialLayoutMode
-        )
+        let splitVC = MainSplitViewController(restoring: initialState)
 
         // Mark user-initiated scenes (open in new window, drag, handoff)
         // so compact mode keeps articles visible instead of popping to lookup screen.
@@ -94,14 +86,14 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
 
         // Set window title (shown in App Switcher)
-        if let firstArticle = initialArticles.first {
+        if let firstArticle = initialState.pages.first {
             windowScene.title = firstArticle.word
         } else {
             windowScene.title = "OpenMDict"
         }
 
         // Notify source window if this was a drag & drop
-        if let sourceSessionId = sourceSessionId, let articleId = initialArticles.first?.id {
+        if let sourceSessionId = sourceSessionId, let articleId = initialState.pages.first?.id {
             NotificationCenter.default.post(
                 name: .readerPageMovedToNewScene,
                 object: nil,
@@ -125,7 +117,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let splitVC = window?.rootViewController as? MainSplitViewController else {
             return nil
         }
-        return splitVC.currentStateActivity()
+        return splitVC.sceneState.userActivity
     }
 
     func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
@@ -133,20 +125,20 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
         // Handle Spotlight search result tap
         if let dictId = SpotlightIndexingService.parseDictionaryId(from: userActivity) {
-            splitVC.select(dictionaryId: dictId)
+            splitVC.search(in: .source(dictId))
             return
         }
 
         // Handle article handoff / drag-and-drop / Siri Suggestion (viewArticle)
         if let article = ArticleDisplayItem.from(userActivity: userActivity) {
-            splitVC.showArticle(article, animated: true)
+            splitVC.showPage(article, animated: true)
             return
         }
 
         // Handle lookupWord (from Siri Suggestions, Shortcuts, etc.)
         if userActivity.activityType == AppIdentifiers.Activity.lookupWord,
            let word = userActivity.userInfo?["word"] as? String {
-            splitVC.focusSearchAndLookup(word: word)
+            splitVC.search(for: word)
         }
     }
 
@@ -171,15 +163,14 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                             title: word, sourceTitle: dictName ?? dictId))
                     } else {
                         // Fallback: search for the word
-                        splitVC.focusSearchAndLookup(word: word)
+                        splitVC.search(for: word)
                     }
                 }
                 return
             }
 
             // Handle .mdx file open (from Files, AirDrop, etc.)
-            if url.pathExtension.lowercased() == "mdx" {
-                splitVC.importMDXFile(url: url)
+            if splitVC.openIncomingFile(url) {
                 return
             }
         }
@@ -245,7 +236,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // This ensures state is captured even during rapid app switcher operations,
         // since stateRestorationActivity(for:) may not be called in time.
         guard let splitVC = window?.rootViewController as? MainSplitViewController else { return }
-        scene.userActivity = splitVC.currentStateActivity()
+        scene.userActivity = splitVC.sceneState.userActivity
 
         // Update Home Screen Quick Actions with the most-used groups.
         Self.updateQuickActions()
@@ -283,12 +274,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
 
         // Replace root view controller to get a clean state
-        let freshSplitVC = MainSplitViewController(
-            initialArticles: [],
-            initialGroupId: "",
-            initialLayoutMode: 0
-        )
-        window.rootViewController = freshSplitVC
+        window.rootViewController = MainSplitViewController(restoring: .empty)
         return true
     }
 
@@ -344,7 +330,7 @@ extension SceneDelegate {
         let groupId = String(shortcutItem.type.dropFirst(groupShortcutPrefix.count))
 
         guard let splitVC = window?.rootViewController as? MainSplitViewController else { return false }
-        splitVC.select(groupId: groupId)
+        splitVC.search(in: .collection(groupId))
         return true
     }
 }

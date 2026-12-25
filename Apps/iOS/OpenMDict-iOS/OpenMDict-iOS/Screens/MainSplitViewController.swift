@@ -23,15 +23,9 @@ final class MainSplitViewController: ReaderSplitViewController {
 
     // MARK: - Initialization
 
-    init(
-        initialArticles: [ArticleDisplayItem] = [],
-        initialGroupId: String = "",
-        initialLayoutMode: Int = 0,
-        flows: any ReaderFlows = OpenMDictFlows()
-    ) {
-        library = OpenMDictShellDomain(flows: flows)
-        super.init(domain: library, restoring: SceneState(
-            pages: initialArticles, collectionID: initialGroupId, layoutMode: initialLayoutMode))
+    init(restoring state: SceneState) {
+        library = OpenMDictShellDomain(flows: OpenMDictFlows())
+        super.init(domain: library, restoring: state)
         #if VERBOSE_LOGGING
         log = { message, file, line in debugLog(message, file: file, line: line) }
         #endif
@@ -225,31 +219,6 @@ final class MainSplitViewController: ReaderSplitViewController {
         present(nav, animated: true)
     }
 
-    // MARK: - Opening from the Scene
-
-    func select(dictionaryId dictId: String) {
-        search(in: .source(dictId))
-    }
-
-    func select(groupId: String) {
-        search(in: .collection(groupId))
-    }
-
-    /// Focus search bar and type the given word to trigger lookup.
-    /// Used by URL Scheme, Siri Suggestions (lookupWord), Share Extension, etc.
-    func focusSearchAndLookup(word: String) {
-        search(for: word)
-    }
-
-    /// Open an external .mdx file for import.
-    func importMDXFile(url: URL) {
-        openIncomingFile(url)
-    }
-
-    func showArticle(_ article: ArticleDisplayItem, animated: Bool) {
-        showPage(article, animated: animated)
-    }
-
     // MARK: - Keyboard Shortcut Handlers (registered via AppDelegate.buildMenu)
 
     // MARK: Query Category
@@ -382,16 +351,5 @@ final class MainSplitViewController: ReaderSplitViewController {
         }
 
         return nil
-    }
-
-    // MARK: - State Restoration
-
-    func currentStateActivity() -> NSUserActivity? {
-        let state = sceneState
-        return ArticleDisplayItem.sceneStateActivity(
-            articles: state.pages,
-            groupId: state.collectionID,
-            layoutMode: state.layoutMode
-        )
     }
 }
