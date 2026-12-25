@@ -17,25 +17,6 @@ import UIKit
 import PadReaderCore
 import PadReaderUI
 
-// MARK: - App Roles
-
-extension FlowRole {
-    /// Edits the resource files (MDD, CSS, JS, fonts) attached to a dictionary.
-    static let attachments = FlowRole("attachments")
-}
-
-extension FlowSlot.Kind {
-    /// The resource files of one dictionary.
-    static let attachments = FlowSlot.Kind("attachments")
-}
-
-extension FlowSlot {
-    /// The resource files of the dictionary with identifier `id`.
-    static func attachments(_ id: String) -> FlowSlot {
-        FlowSlot(role: .attachments, kind: .attachments, targetID: id)
-    }
-}
-
 // MARK: - Factory
 
 /// Builds the app's dictionary screens and hands PadReader the library
@@ -64,6 +45,7 @@ struct OpenMDictFlows: ReaderFlows {
             vc.presentation = presentation
             return vc
         case .attachments:
+            // The resource files (MDD, CSS, JS, fonts) of a dictionary.
             let vc = DictResourceEditorViewController()
             vc.presentation = presentation
             return vc

@@ -159,7 +159,7 @@ class CompactTabBarController: UITabBarController {
     private let pageProvider: OpenMDictPageProvider
 
     /// Loading modal for long-running operations (import)
-    private weak var loadingVC: LoadingViewController?
+    private weak var loadingVC: WorkIndicatorViewController?
 
     /// Set when the group info screen or DictInfoVC is opened via sidebar info button
     /// (not Management tab).  When true, popping the editor returns to the

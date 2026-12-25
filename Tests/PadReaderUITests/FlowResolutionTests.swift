@@ -38,7 +38,7 @@ struct FlowResolutionTests {
     // MARK: - Resolution
 
     @Test("A role the app does not register resolves to the placeholder", arguments: [
-        FlowRole.sourceInfo, .collectionInfo, .collectionMembers, .boxLabels,
+        FlowRole.sourceInfo, .attachments, .collectionInfo, .collectionMembers, .boxLabels,
     ])
     func unregisteredRoleGetsPlaceholder(role: FlowRole) throws {
         for presentation in [ManagementPresentation.column, .pushed, .modal] {

@@ -31,6 +31,10 @@ public struct FlowRole: RawRepresentable, Hashable, Sendable {
 
     /// Adds a source or shows one source's details.
     public static let sourceInfo = FlowRole("sourceInfo")
+    /// Shows and edits the files that belong to one source, beside its
+    /// details. The shell asks for this screen in any case, so an app whose
+    /// sources have no such files makes a blank one for it.
+    public static let attachments = FlowRole("attachments")
     /// Creates a collection or shows one collection's details.
     public static let collectionInfo = FlowRole("collectionInfo")
     /// Picks or orders the sources that belong to a collection.

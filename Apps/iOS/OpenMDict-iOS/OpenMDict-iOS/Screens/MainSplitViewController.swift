@@ -90,7 +90,7 @@ class MainSplitViewController: UISplitViewController {
     }
 
     /// Loading modal for long-running operations
-    private weak var loadingVC: LoadingViewController?
+    private weak var loadingVC: WorkIndicatorViewController?
 
     /// Prevents presenting setup multiple times (e.g., on multi-window restore)
     private var hasAttemptedSetup = false

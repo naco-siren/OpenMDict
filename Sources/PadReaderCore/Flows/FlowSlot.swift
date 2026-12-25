@@ -36,6 +36,8 @@ public struct FlowSlot: Hashable, Sendable {
         public static let addSource = Kind("addSource")
         /// One source's details.
         public static let sourceDetail = Kind("sourceDetail")
+        /// The files that belong to one source.
+        public static let attachments = Kind("attachments")
         /// The form that creates a collection.
         public static let newCollection = Kind("newCollection")
         /// One collection's details.
@@ -96,6 +98,13 @@ public struct FlowSlot: Hashable, Sendable {
     /// source info role because acquiring content adds sources.
     public static var acquireContent: FlowSlot {
         FlowSlot(role: .sourceInfo, kind: .acquireContent)
+    }
+
+    // MARK: - Attachments
+
+    /// The files that belong to the source with identifier `id`.
+    public static func attachments(_ id: String) -> FlowSlot {
+        FlowSlot(role: .attachments, kind: .attachments, targetID: id)
     }
 
     // MARK: - Collection info

@@ -13,6 +13,7 @@ struct FlowSlotTests {
     @Test("Built-in roles keep their raw values")
     func roleRawValues() {
         #expect(FlowRole.sourceInfo.rawValue == "sourceInfo")
+        #expect(FlowRole.attachments.rawValue == "attachments")
         #expect(FlowRole.collectionInfo.rawValue == "collectionInfo")
         #expect(FlowRole.collectionMembers.rawValue == "collectionMembers")
     }
@@ -20,6 +21,7 @@ struct FlowSlotTests {
     static let builtInKinds: [(FlowSlot.Kind, String)] = [
         (.addSource, "addSource"),
         (.sourceDetail, "sourceDetail"),
+        (.attachments, "attachments"),
         (.newCollection, "newCollection"),
         (.collectionDetail, "collectionDetail"),
         (.defaultCollectionDetail, "defaultCollectionDetail"),
@@ -52,6 +54,12 @@ struct FlowSlotTests {
         #expect(FlowSlot.acquireContent == FlowSlot(role: .sourceInfo, kind: .acquireContent))
     }
 
+    @Test("The attachments constructor sets the attachments role")
+    func attachmentsConstructor() {
+        #expect(FlowSlot.attachments("s1")
+            == FlowSlot(role: .attachments, kind: .attachments, targetID: "s1"))
+    }
+
     @Test("Collection info constructors set the collection info role")
     func collectionInfoConstructors() {
         #expect(FlowSlot.newCollection(pendingName: "Reading")
@@ -73,7 +81,7 @@ struct FlowSlotTests {
     }
 
     @Test("The empty slot keeps the role it is given",
-          arguments: [FlowRole.sourceInfo, .collectionInfo, .collectionMembers, FlowRole("appRole")])
+          arguments: [FlowRole.sourceInfo, .attachments, .collectionInfo, .collectionMembers, FlowRole("appRole")])
     func emptyKeepsRole(role: FlowRole) {
         let slot = FlowSlot.empty(role)
         #expect(slot == FlowSlot(role: role, kind: .empty))
@@ -99,7 +107,7 @@ struct FlowSlotTests {
         let role = FlowRole("appRole")
         #expect(FlowRole(rawValue: role.rawValue) == role)
         #expect(FlowRole(rawValue: "appRole") == FlowRole("appRole"))
-        #expect(![FlowRole.sourceInfo, .collectionInfo, .collectionMembers].contains(role))
+        #expect(![FlowRole.sourceInfo, .attachments, .collectionInfo, .collectionMembers].contains(role))
 
         let kind = FlowSlot.Kind("appKind")
         #expect(FlowSlot.Kind(rawValue: kind.rawValue) == kind)
