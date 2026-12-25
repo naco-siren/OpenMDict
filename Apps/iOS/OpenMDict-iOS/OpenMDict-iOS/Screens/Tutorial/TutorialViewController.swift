@@ -390,7 +390,7 @@ final class TutorialViewController: UIViewController {
             let wordListVC = WordListViewController(isTutorialMode: true)
             wordListVC.searchSession = session
             // Disable selection callbacks — tutorial is view-only
-            wordListVC.onWordSelected = { _ in }
+            wordListVC.onOpen = { _ in }
 
             // Wrap in UINavigationController so UISearchController's search bar
             // appears in the navigation bar (it requires a nav bar host).

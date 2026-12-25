@@ -166,8 +166,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                     let dictName = components.queryItems?.first(where: { $0.name == "dictName" })?.value
                     if let dictId, !dictId.isEmpty {
                         // Direct article open: jump straight to the entry
-                        let item = WordDisplayItem(word: word, dictId: dictId, dictName: dictName ?? dictId)
-                        splitVC.select(word: item)
+                        splitVC.openEntry(QueryOpening(
+                            entry: EntryReference(sourceID: dictId, key: word),
+                            title: word, sourceTitle: dictName ?? dictId))
                     } else {
                         // Fallback: search for the word
                         splitVC.focusSearchAndLookup(word: word)

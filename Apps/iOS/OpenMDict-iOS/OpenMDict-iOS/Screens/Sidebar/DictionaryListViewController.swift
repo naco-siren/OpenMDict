@@ -153,14 +153,6 @@ class DictionaryListViewController: LibrarySidebarViewController {
 
     // MARK: - Selecting from outside
 
-    func setActiveGroup(_ group: MDicts) {
-        setActiveCollection(group.id)
-    }
-
-    func setActiveDictionary(_ dict: MDict) {
-        setActiveSource(dict.id)
-    }
-
     /// Programmatically select the Bookmarks sidebar item (called by keyboard shortcut)
     func selectBookmarksItem() { selectDestination(OpenMDictDestination.bookmarks.rawValue) }
 

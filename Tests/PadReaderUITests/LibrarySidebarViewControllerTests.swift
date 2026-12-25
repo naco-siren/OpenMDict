@@ -290,6 +290,20 @@ struct LibrarySidebarViewControllerTests {
         #expect(try background(sidebar, member) == .tertiarySystemFill)
     }
 
+    @Test("A scope selects its collection or its source")
+    func scopeChosen() throws {
+        let (sidebar, window) = hosted()
+        defer { unhost(window) }
+
+        sidebar.setActive(.collection("shelf-correspondence"))
+        #expect(selected(sidebar) == [shelf])
+        #expect(try background(sidebar, shelf) == .systemBlue)
+        sidebar.setActive(.source("box-ledgers"))
+        #expect(selected(sidebar) == [ledgers])
+        #expect(try background(sidebar, ledgers) == .systemBlue)
+        #expect(try background(sidebar, shelf) != .systemBlue)
+    }
+
     // MARK: - Looks
 
     @Test("A source's row shows how far the source has come")

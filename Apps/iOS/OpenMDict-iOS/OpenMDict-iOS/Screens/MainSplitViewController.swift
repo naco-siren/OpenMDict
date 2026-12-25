@@ -56,8 +56,9 @@ class MainSplitViewController: UISplitViewController {
     private(set) var currentMode: AppMode = .lookup
     private let searchSession = DictionaryService.shared.createSpellingLookupSession()
     private var initialGroupId: String = ""
-    private var currentGroup: MDicts?
-    private var currentDict: MDict?
+    /// What the window searches in: the very object the user picked, also
+    /// after the library has dropped or replaced it.
+    private var selection: (any ScopeSelection)?
 
     /// Tracks which layout currently owns the articles (single source of truth).
     /// Prevents stale `viewDidAppear` re-triggers from overwriting compact articles
@@ -258,13 +259,13 @@ class MainSplitViewController: UISplitViewController {
         dictionaryListVC.onGroupSelected = { [weak self] group in
             guard let self else { return }
             exitToLookupModeIfNeeded()
-            select(group: group)
+            search(in: OpenMDictScope.group(group))
         }
         
         dictionaryListVC.onDictionarySelected = { [weak self] dict in
             guard let self else { return }
             exitToLookupModeIfNeeded()
-            select(dictionary: dict)
+            search(in: OpenMDictScope.dictionary(dict))
         }
         
         dictionaryListVC.onImportDictionarySelected = { [weak self] in
@@ -328,8 +329,8 @@ class MainSplitViewController: UISplitViewController {
             self?.showArticleEmbedPOC()
         }
 
-        wordListVC.onWordSelected = { [weak self] word in
-            self?.select(word: word)
+        wordListVC.onOpen = { [weak self] opening in
+            self?.openEntry(opening)
         }
 
         wordListVC.onViewAllHistory = { [weak self] in
@@ -433,10 +434,10 @@ class MainSplitViewController: UISplitViewController {
 
                     // Select the new dictionary in sidebar
                     if let dict = DictionaryService.shared.dict(id: dictId) {
-                        currentDict = dict
-                        currentGroup = nil
-                        dictionaryListVC.setActiveDictionary(dict)
-                        wordListVC.loadWords(for: dict)
+                        let selection = OpenMDictScope.dictionary(dict)
+                        self.selection = selection
+                        dictionaryListVC.setActive(selection.scope)
+                        wordListVC.load(selection)
                     }
 
                     // Navigate back to sidebar, then swap columns back to lookup mode
@@ -461,10 +462,10 @@ class MainSplitViewController: UISplitViewController {
 
                 // Select the edited dictionary in sidebar
                 if let dict = DictionaryService.shared.dict(id: dictId) {
-                    currentDict = dict
-                    currentGroup = nil
-                    dictionaryListVC.setActiveDictionary(dict)
-                    wordListVC.loadWords(for: dict)
+                    let selection = OpenMDictScope.dictionary(dict)
+                    self.selection = selection
+                    dictionaryListVC.setActive(selection.scope)
+                    wordListVC.load(selection)
                 }
 
                 // Navigate back to sidebar, then swap columns back to lookup mode
@@ -520,7 +521,7 @@ class MainSplitViewController: UISplitViewController {
 
                 // Select the new group
                 if let group = DictionaryService.shared.group(id: groupId) {
-                    select(group: group)
+                    search(in: OpenMDictScope.group(group))
                 }
 
                 show(.primary)
@@ -530,7 +531,7 @@ class MainSplitViewController: UISplitViewController {
                 // Regular: select the new group
                 if let group = DictionaryService.shared.group(id: groupId) {
                     exitToLookupModeIfNeeded()
-                    select(group: group)
+                    search(in: OpenMDictScope.group(group))
                 }
                 debugLog("📂 Create group complete (regular)")
             }
@@ -570,10 +571,14 @@ class MainSplitViewController: UISplitViewController {
             return
         }
         
-        currentGroup = group
-        currentDict = nil
-        wordListVC.loadWords(for: group)
-        dictionaryListVC.setActiveGroup(group)
+        searchColumns(in: OpenMDictScope.group(group))
+    }
+
+    /// Makes `selection` what the columns search and the sidebar shows.
+    private func searchColumns(in selection: any ScopeSelection) {
+        self.selection = selection
+        wordListVC.load(selection)
+        dictionaryListVC.setActive(selection.scope)
     }
     
     // MARK: - Setup Flow
@@ -747,17 +752,13 @@ class MainSplitViewController: UISplitViewController {
 
     // MARK: - Selection
 
-    func select(group: MDicts) {
-        currentGroup = group
-        currentDict = nil
+    /// Searches in `selection`, with the word list in front.
+    private func search(in selection: any ScopeSelection) {
+        self.selection = selection
 
         if isCollapsed {
             // Compact mode: route to compact tab bar's lookup tab
-            compactTabBarController.currentGroup = group
-            compactTabBarController.currentDict = nil
-            compactTabBarController.selectReaderTab(.query)
-            compactTabBarController.lookupNav.popToRootViewController(animated: false)
-            compactTabBarController.lookupWordListVC.loadWords(for: group)
+            compactTabBarController.search(in: selection)
             return
         }
 
@@ -765,31 +766,7 @@ class MainSplitViewController: UISplitViewController {
         if currentColumnTarget == .bookmarks || currentColumnTarget == .lookupHistory {
             configureColumns(for: .lookup)
         }
-        wordListVC.loadWords(for: group)
-        dictionaryListVC.setActiveGroup(group)
-        show(.supplementary)
-    }
-
-    func select(dictionary dict: MDict) {
-        currentGroup = nil
-        currentDict = dict
-
-        if isCollapsed {
-            // Compact mode: route to compact tab bar's lookup tab
-            compactTabBarController.currentGroup = nil
-            compactTabBarController.currentDict = dict
-            compactTabBarController.selectReaderTab(.query)
-            compactTabBarController.lookupNav.popToRootViewController(animated: false)
-            compactTabBarController.lookupWordListVC.loadWords(for: dict)
-            return
-        }
-
-        // Exit bookmarks/history column if needed
-        if currentColumnTarget == .bookmarks || currentColumnTarget == .lookupHistory {
-            configureColumns(for: .lookup)
-        }
-        wordListVC.loadWords(for: dict)
-        dictionaryListVC.setActiveDictionary(dict)
+        searchColumns(in: selection)
         show(.supplementary)
     }
     
@@ -798,12 +775,12 @@ class MainSplitViewController: UISplitViewController {
             debugLog("⚠️ Dictionary not found: \(dictId), falling back to default group")
             if let defaultGroup = DictionaryService.shared.defaultGroup {
                 exitToLookupModeIfNeeded()
-                select(group: defaultGroup)
+                search(in: OpenMDictScope.group(defaultGroup))
             }
             return
         }
         exitToLookupModeIfNeeded()
-        select(dictionary: dict)
+        search(in: OpenMDictScope.dictionary(dict))
     }
 
     func select(groupId: String) {
@@ -811,12 +788,12 @@ class MainSplitViewController: UISplitViewController {
             debugLog("⚠️ Group not found: \(groupId), falling back to default group")
             if let defaultGroup = DictionaryService.shared.defaultGroup {
                 exitToLookupModeIfNeeded()
-                select(group: defaultGroup)
+                search(in: OpenMDictScope.group(defaultGroup))
             }
             return
         }
         exitToLookupModeIfNeeded()
-        select(group: group)
+        search(in: OpenMDictScope.group(group))
     }
 
     /// Focus search bar and type the given word to trigger lookup.
@@ -851,30 +828,26 @@ class MainSplitViewController: UISplitViewController {
         dictInfoVC.handleIncomingFile(url)
     }
 
-    func select(word: WordDisplayItem) {
+    /// Opens the article of `opening` and records it under what the word
+    /// list searches.
+    func openEntry(_ opening: QueryOpening) {
         if isCollapsed {
             // Compact mode: route to compact tab bar's lookup tab
             compactTabBarController.selectReaderTab(.query)
-            compactTabBarController.handleWordSelected(word)
+            compactTabBarController.openEntry(opening)
             return
         }
 
-        let article = pageProvider.page(
-            for: EntryReference(sourceID: word.dictId, key: word.word),
-            sourceTitle: word.dictName)
+        let article = pageProvider.page(for: opening.entry, sourceTitle: opening.sourceTitle)
 
         showArticle(article, animated: true)
 
         // Record lookup history with current search context
-        let (ctxDictId, ctxGroupId): (String?, String?) = switch wordListVC.searchSession?.currentContext {
-        case .dictionary(let d): (d.id, nil)
-        case .group(let g):      (nil, g.id)
-        case .none?, nil:        (nil, "all")   // SearchContext.none or no session
-        }
-        detailContainer.lookupContext = (dictId: ctxDictId, groupId: ctxGroupId)
+        let scope = wordListVC.recordedScope
+        detailContainer.lookupScope = scope
         LookupHistoryService.shared.recordLookup(
-            word: article.word, dictId: word.dictId,
-            lookupContextDictId: ctxDictId, lookupContextGroupId: ctxGroupId
+            word: article.word, dictId: opening.entry.sourceID,
+            lookupContextDictId: scope?.sourceID, lookupContextGroupId: scope?.collectionID
         )
     }
 
@@ -1157,7 +1130,7 @@ class MainSplitViewController: UISplitViewController {
         let groups = DictionaryService.shared.groups
         guard index < groups.count else { return }
         exitToLookupModeIfNeeded()
-        select(group: groups[index])
+        search(in: OpenMDictScope.group(groups[index]))
     }
 
     @objc func selectDictionary1() { selectNthDictionaryInDefaultGroup(0) }
@@ -1174,7 +1147,7 @@ class MainSplitViewController: UISplitViewController {
         guard let defaultGroup = DictionaryService.shared.defaultGroup,
               index < defaultGroup.items.count else { return }
         exitToLookupModeIfNeeded()
-        select(dictionary: defaultGroup.items[index])
+        search(in: OpenMDictScope.dictionary(defaultGroup.items[index]))
     }
 
     // MARK: View Category
@@ -1266,10 +1239,8 @@ class MainSplitViewController: UISplitViewController {
     private func cycleContext(_ direction: ScopeCycle.Direction) {
         exitToLookupModeIfNeeded()
         let groups = DictionaryService.shared.groups
-        // Group mode wins over dictionary mode when both are set.
-        let scope: LookupScope? = currentGroup.map { .collection($0.id) } ?? currentDict.map { .source($0.id) }
         let step = ScopeCycle.step(
-            from: scope,
+            from: selection?.scope,
             direction,
             in: groups.map { SourceCollection(id: $0.id, name: $0.name, isDefault: $0.isDefault, sourceIDs: $0.items.map(\.id)) }
         )
@@ -1279,13 +1250,13 @@ class MainSplitViewController: UISplitViewController {
             break
         case .collection:
             // Group mode: cycle within the groups array
-            select(group: groups[step.collectionIndex])
+            search(in: OpenMDictScope.group(groups[step.collectionIndex]))
         case .source:
             // Dictionary mode: cycle within the containing group's dictionary list
-            select(dictionary: groups[step.collectionIndex].items[step.sourceIndex])
+            search(in: OpenMDictScope.dictionary(groups[step.collectionIndex].items[step.sourceIndex]))
         case .fallback:
             // No context, or one the groups no longer have — select default group
-            if let dg = DictionaryService.shared.defaultGroup { select(group: dg) }
+            if let dg = DictionaryService.shared.defaultGroup { search(in: OpenMDictScope.group(dg)) }
         }
     }
 
@@ -1497,10 +1468,10 @@ class MainSplitViewController: UISplitViewController {
         if isCollapsed {
             let state = compactTabBarController.transferStateOut()
             articles = state.articles
-            groupId = state.group?.id ?? ""
+            groupId = state.selection?.scope.collectionID ?? ""
         } else {
             articles = detailContainer.allPages
-            groupId = currentGroup?.id ?? ""
+            groupId = selection?.scope.collectionID ?? ""
         }
 
         let layoutMode = detailContainer.currentLayoutMode.rawValue
@@ -1559,8 +1530,7 @@ extension MainSplitViewController {
     /// so stale data from a previous collapse is always replaced.
     private func transferStateToCompact() {
         compactTabBarController.transferStateIn(
-            group: currentGroup,
-            dict: currentDict,
+            selection: selection,
             searchSession: searchSession,
             articles: detailContainer.allPages,
             currentArticleIndex: detailContainer.currentPageIndex,
@@ -1575,16 +1545,8 @@ extension MainSplitViewController {
         let state = compactTabBarController.transferStateOut()
 
         // Restore group / dictionary selection
-        if let group = state.group {
-            currentGroup = group
-            currentDict = nil
-            wordListVC.loadWords(for: group)
-            dictionaryListVC.setActiveGroup(group)
-        } else if let dict = state.dict {
-            currentGroup = nil
-            currentDict = dict
-            wordListVC.loadWords(for: dict)
-            dictionaryListVC.setActiveDictionary(dict)
+        if let selection = state.selection {
+            searchColumns(in: selection)
         }
 
         // Reset search bar to idle — transferring mid-search state across

@@ -43,6 +43,16 @@ open class QueryListViewController: UIViewController {
     /// `refreshTitle()` when only its title or symbol changed.
     open var context: QueryListContext? { nil }
 
+    /// Searches in `selection` from now on: gives it to the app's sessions
+    /// and calls `contextDidChange()`. A shell calls it for every scope the
+    /// user picks, also before the view loads. The default does nothing.
+    open func load(_ selection: any ScopeSelection) {}
+
+    /// Where an entry opened from this list now counts as found, for the
+    /// app's records; nil for nowhere in particular. The default is the
+    /// scope of `context`.
+    open var recordedScope: LookupScope? { context?.scope }
+
     /// The scopes the bar under the field offers, the first one selected at
     /// the start. With fewer than two there is no bar; a list without any
     /// shows the session `session` is set to. Read when the field is made

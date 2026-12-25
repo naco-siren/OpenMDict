@@ -134,11 +134,9 @@ class CompactTabBarController: UITabBarController {
 
     // MARK: - State
 
-    /// Currently selected group (for lookup context transfer)
-    var currentGroup: MDicts?
-
-    /// Currently selected dictionary (for lookup context transfer)
-    var currentDict: MDict?
+    /// The group or dictionary the Lookup tab searches; nil until there is
+    /// one.
+    private var selection: (any ScopeSelection)?
 
     /// Per-scene search session (injected by MainSplitVC on transfer)
     private var searchSession: SpellingLookupSession?
@@ -230,10 +228,9 @@ class CompactTabBarController: UITabBarController {
         // so the word list shows a title and is ready for searching.
         // Groups may not yet be populated (async CoreData / CloudKit), so also
         // subscribe reactively to pick up the default group once it appears.
-        if currentGroup == nil && currentDict == nil {
+        if selection == nil {
             if let defaultGroup = DictionaryService.shared.defaultGroup {
-                currentGroup = defaultGroup
-                lookupWordListVC.loadWords(for: defaultGroup)
+                searchList(in: OpenMDictScope.group(defaultGroup))
             } else {
                 subscribeToDefaultGroupAvailable()
             }
@@ -248,13 +245,17 @@ class CompactTabBarController: UITabBarController {
             .first()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] defaultGroup in
-                guard let self,
-                      self.currentGroup == nil,
-                      self.currentDict == nil else { return }
-                self.currentGroup = defaultGroup
-                self.lookupWordListVC.loadWords(for: defaultGroup)
+                guard let self, self.selection == nil else { return }
+                self.searchList(in: OpenMDictScope.group(defaultGroup))
             }
             .store(in: &cancellables)
+    }
+
+    /// Makes `selection` what the Lookup tab searches. The tab bar stays
+    /// where it is.
+    private func searchList(in selection: any ScopeSelection) {
+        self.selection = selection
+        lookupWordListVC.load(selection)
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -366,10 +367,8 @@ class CompactTabBarController: UITabBarController {
         isSidebarVisible = true
 
         // Update sidebar to reflect current selection
-        if let group = currentGroup {
-            sidebarVC.setActiveGroup(group)
-        } else if let dict = currentDict {
-            sidebarVC.setActiveDictionary(dict)
+        if let selection {
+            sidebarVC.setActive(selection.scope)
         }
 
         sidebarDimmingView.isHidden = false
@@ -408,8 +407,8 @@ class CompactTabBarController: UITabBarController {
     // MARK: - Callback Setup
 
     private func setupLookupCallbacks() {
-        lookupWordListVC.onWordSelected = { [weak self] word in
-            self?.handleWordSelected(word)
+        lookupWordListVC.onOpen = { [weak self] opening in
+            self?.openEntry(opening)
         }
 
         lookupWordListVC.onViewAllHistory = { [weak self] in
@@ -454,21 +453,13 @@ class CompactTabBarController: UITabBarController {
         sidebarVC.onGroupSelected = { [weak self] group in
             guard let self else { return }
             hideSidebar()
-            currentGroup = group
-            currentDict = nil
-            selectReaderTab(.query)
-            lookupNav.popToRootViewController(animated: false)
-            lookupWordListVC.loadWords(for: group)
+            search(in: OpenMDictScope.group(group))
         }
 
         sidebarVC.onDictionarySelected = { [weak self] dict in
             guard let self else { return }
             hideSidebar()
-            currentGroup = nil
-            currentDict = dict
-            selectReaderTab(.query)
-            lookupNav.popToRootViewController(animated: false)
-            lookupWordListVC.loadWords(for: dict)
+            search(in: OpenMDictScope.dictionary(dict))
         }
 
         sidebarVC.onBookmarksSelected = { [weak self] in
@@ -638,12 +629,20 @@ class CompactTabBarController: UITabBarController {
         dismiss(animated: true)
     }
 
-    // MARK: - Word Selection (Lookup tab)
+    // MARK: - Lookup tab
 
-    func handleWordSelected(_ word: WordDisplayItem) {
-        let article = pageProvider.page(
-            for: EntryReference(sourceID: word.dictId, key: word.word),
-            sourceTitle: word.dictName)
+    /// Shows the word list, searching in `selection`.
+    func search(in selection: any ScopeSelection) {
+        self.selection = selection
+        selectReaderTab(.query)
+        lookupNav.popToRootViewController(animated: false)
+        lookupWordListVC.load(selection)
+    }
+
+    /// Opens the article of `opening` and records it under what the word
+    /// list searches.
+    func openEntry(_ opening: QueryOpening) {
+        let article = pageProvider.page(for: opening.entry, sourceTitle: opening.sourceTitle)
 
         // Push detail container if not already on the nav stack
         if lookupDetailContainer.parent == nil
@@ -655,15 +654,11 @@ class CompactTabBarController: UITabBarController {
         }
 
         // Record lookup history
-        let (ctxDictId, ctxGroupId): (String?, String?) = switch lookupWordListVC.searchSession?.currentContext {
-        case .dictionary(let d): (d.id, nil)
-        case .group(let g):      (nil, g.id)
-        case .none?, nil:        (nil, "all")
-        }
-        lookupDetailContainer.lookupContext = (dictId: ctxDictId, groupId: ctxGroupId)
+        let scope = lookupWordListVC.recordedScope
+        lookupDetailContainer.lookupScope = scope
         LookupHistoryService.shared.recordLookup(
-            word: article.word, dictId: word.dictId,
-            lookupContextDictId: ctxDictId, lookupContextGroupId: ctxGroupId
+            word: article.word, dictId: opening.entry.sourceID,
+            lookupContextDictId: scope?.sourceID, lookupContextGroupId: scope?.collectionID
         )
     }
 
@@ -828,11 +823,7 @@ class CompactTabBarController: UITabBarController {
                 managementNav.popToRootViewController(animated: false)
                 // After import, switch to lookup tab with the new dictionary
                 if let dict = DictionaryService.shared.dict(id: dictId) {
-                    currentDict = dict
-                    currentGroup = nil
-                    selectReaderTab(.query)
-                    lookupNav.popToRootViewController(animated: false)
-                    lookupWordListVC.loadWords(for: dict)
+                    search(in: OpenMDictScope.dictionary(dict))
                 }
             }
             loadingVC = nil
@@ -874,11 +865,7 @@ class CompactTabBarController: UITabBarController {
 
             // Select the newly created group and switch to lookup tab
             if let group = DictionaryService.shared.group(id: groupId) {
-                currentGroup = group
-                currentDict = nil
-                selectReaderTab(.query)
-                lookupNav.popToRootViewController(animated: false)
-                lookupWordListVC.loadWords(for: group)
+                search(in: OpenMDictScope.group(group))
             }
 
         case .collectionChanged:
@@ -938,15 +925,13 @@ class CompactTabBarController: UITabBarController {
     /// Configure compact tabs with state from the regular split view.
     /// Called by MainSplitVC in `splitViewControllerWillCollapse` or `viewDidAppear`.
     func transferStateIn(
-        group: MDicts?,
-        dict: MDict?,
+        selection: (any ScopeSelection)?,
         searchSession: SpellingLookupSession,
         articles: [ArticleDisplayItem],
         currentArticleIndex: Int,
         tab: ReaderTab
     ) {
-        self.currentGroup = group
-        self.currentDict = dict
+        self.selection = selection
         self.searchSession = searchSession
 
         // Inject search session into lookup word list
@@ -975,10 +960,8 @@ class CompactTabBarController: UITabBarController {
         }
 
         // Reload word list with current context
-        if let group {
-            lookupWordListVC.loadWords(for: group)
-        } else if let dict {
-            lookupWordListVC.loadWords(for: dict)
+        if let selection {
+            lookupWordListVC.load(selection)
         }
 
         // Reset search bar to idle — transferring mid-search state across
@@ -991,8 +974,7 @@ class CompactTabBarController: UITabBarController {
     /// Read current state from compact tabs for transfer back to regular split view.
     func transferStateOut() -> CompactState {
         CompactState(
-            group: currentGroup,
-            dict: currentDict,
+            selection: selection,
             articles: lookupDetailContainer.allPages,
             currentArticleIndex: lookupDetailContainer.currentPageIndex,
             selectedTab: selectedIndex
@@ -1035,8 +1017,7 @@ class CompactTabBarController: UITabBarController {
     }
 
     struct CompactState {
-        let group: MDicts?
-        let dict: MDict?
+        let selection: (any ScopeSelection)?
         let articles: [ArticleDisplayItem]
         let currentArticleIndex: Int
         let selectedTab: Int

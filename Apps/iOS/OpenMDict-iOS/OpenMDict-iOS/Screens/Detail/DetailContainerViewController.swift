@@ -34,15 +34,6 @@ final class DetailContainerViewController: PageContainerViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
-    /// Current lookup context for recording entry-link and Jump Search
-    /// lookups, as the history service takes it: (dictId, nil) for one
-    /// dictionary, (nil, groupId) for a group or "all". Set by
-    /// MainSplitViewController and CompactTabBarController on every word tap.
-    var lookupContext: (dictId: String?, groupId: String?)? {
-        get { lookupScope.map { (dictId: $0.sourceID, groupId: $0.collectionID) } }
-        set { lookupScope = newValue.flatMap { LookupScope(sourceID: $0.dictId, collectionID: $0.groupId) } }
-    }
-
     override func viewDidLoad() {
         super.viewDidLoad()
         subscribeToSettingsAppearance()

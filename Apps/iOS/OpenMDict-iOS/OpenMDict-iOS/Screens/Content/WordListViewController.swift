@@ -38,12 +38,12 @@ class WordListViewController: QueryListViewController {
     /// are never covered by an empty state.
     private let isTutorialMode: Bool
 
-    /// What the sidebar picked, set only by `loadWords(for:)`, which every
-    /// change of group or dictionary goes through.
+    /// What the sidebar picked, set only by `load(_:)`, which every change
+    /// of group or dictionary goes through.
     ///
     /// Not read from the session: there is none on the article scope while
     /// indexing is incomplete, and one just made has no context until
-    /// `loadWords(for:)` gives it one. The scopes depend on the context, so
+    /// `load(_:)` gives it one. The scopes depend on the context, so
     /// reading it there would change the scope bar under the user.
     private var resolvedContext: SearchContext = .none
 
@@ -67,12 +67,6 @@ class WordListViewController: QueryListViewController {
 
     // MARK: - Interface
 
-    var onWordSelected: ((WordDisplayItem) -> Void)? {
-        didSet {
-            onOpen = onWordSelected.map { select in { select(WordDisplayItem(opening: $0)) } }
-        }
-    }
-
     /// The session of the current scope, which is the one to read; nil on
     /// the article scope while indexing is incomplete.
     ///
@@ -88,17 +82,13 @@ class WordListViewController: QueryListViewController {
         }
     }
 
-    func loadWords(for group: MDicts) {
-        load(.group(group))
-    }
-
-    func loadWords(for dict: MDict) {
-        load(.dictionary(dict))
-    }
-
-    /// Hands the context to every session, not only the current one: each
-    /// scope has to search the new context when the user returns to it.
-    private func load(_ context: SearchContext) {
+    /// Hands the group or dictionary to every session, not only the current
+    /// one: each scope has to search it when the user returns to it.
+    override func load(_ selection: any ScopeSelection) {
+        guard let context = (selection as? OpenMDictScope)?.context else {
+            assertionFailure("The word list searches groups and dictionaries only")
+            return
+        }
         spellingSession?.setContext(context)
         semanticSession?.setContext(context)
         articleSession?.setContext(context)
@@ -107,6 +97,17 @@ class WordListViewController: QueryListViewController {
         // The new context may have no dictionary enabled for article
         // search, or the first one.
         if isViewLoaded { refreshScopes() }
+    }
+
+    /// What the current session searches, not `resolvedContext`: an article
+    /// opened on the article scope while it has no session counts as found
+    /// in every dictionary ("all"), as one opened without a context does.
+    override var recordedScope: LookupScope? {
+        switch searchSession?.currentContext {
+        case .dictionary(let dict): .source(dict.id)
+        case .group(let group): .collection(group.id)
+        case .none?, nil: .collection("all")
+        }
     }
 
     // MARK: - Lifecycle
@@ -226,7 +227,7 @@ class WordListViewController: QueryListViewController {
 
         var actions: [UIAction] = [
             UIAction(title: L10n.Articles.open, image: UIImage(systemName: "doc.text")) { _ in
-                self.onWordSelected?(word)
+                self.onOpen?(opening)
             },
         ]
         if UIApplication.shared.supportsMultipleScenes {

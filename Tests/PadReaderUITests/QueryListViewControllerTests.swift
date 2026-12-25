@@ -15,6 +15,35 @@ struct QueryListViewControllerTests {
 
     typealias Domain = FakeReferenceDomain
 
+    // MARK: - What is searched
+
+    @Test("The list hands the app the very selection it was given, also before the view loads")
+    func loadingASelection() {
+        let desk = makeDesk(FakeHistory(), place: nil)
+        let first = FakeSpot(.collection(Domain.everything.id))
+        let twin = FakeSpot(.collection(Domain.everything.id))
+        desk.load(first)
+        desk.load(twin)
+        #expect(!desk.isViewLoaded)
+        #expect(desk.loaded.map { $0 as? FakeSpot === first } == [true, false])
+        #expect(desk.loaded.map { $0 as? FakeSpot === twin } == [false, true])
+
+        // A list that does not search by selection ignores it.
+        let plain = QueryListViewController(history: FakeHistory())
+        plain.load(first)
+        #expect(plain.context == nil)
+    }
+
+    @Test("An opened entry counts as found in the context's scope")
+    func recordedScope() {
+        let desk = makeDesk(FakeHistory(), place: nil)
+        #expect(desk.recordedScope == nil)
+        desk.place = Self.box
+        #expect(desk.recordedScope == .source(Domain.letters.id))
+        desk.place = Self.shelf
+        #expect(desk.recordedScope == .collection(Domain.everything.id))
+    }
+
     // MARK: - The archive's list
 
     /// The list as an app subclasses it: shelves and boxes to search, and
@@ -33,7 +62,10 @@ struct QueryListViewControllerTests {
         /// What a tap does instead of the row's own action.
         var instead: QueryRowAction?
         var hidesFound = false
+        /// The spots the list was told to search, in order.
+        var loaded: [any ScopeSelection] = []
 
+        override func load(_ selection: any ScopeSelection) { loaded.append(selection) }
         override var context: QueryListContext? { place }
         override var scopes: [QueryScopeDescriptor] { offered }
         override func session(for scopeID: String, replacing current: (any QuerySession)?) -> (any QuerySession)? {

@@ -392,9 +392,19 @@ open class LibrarySidebarViewController: UIViewController {
 
     // MARK: - Selecting from outside
 
+    /// Selects the collection or source of `scope` without calling back,
+    /// also before the view loads.
+    public func setActive(_ scope: LookupScope) {
+        if let id = scope.collectionID {
+            setActiveCollection(id)
+        } else if let id = scope.sourceID {
+            setActiveSource(id)
+        }
+    }
+
     /// Selects the collection `id` without calling back. Before the view
     /// loads the selection is kept until then.
-    public func setActiveCollection(_ id: String) {
+    func setActiveCollection(_ id: String) {
         activeCollectionID = id
         activeSourceID = nil
         if isViewLoaded {
@@ -414,7 +424,7 @@ open class LibrarySidebarViewController: UIViewController {
     /// Selects the source `id` without calling back, in the first
     /// collection that is unfolded and has it. Before the view loads, or
     /// when no such row shows, its rows are highlighted only.
-    public func setActiveSource(_ id: String) {
+    func setActiveSource(_ id: String) {
         activeCollectionID = nil
         activeSourceID = id
         guard isViewLoaded else { return }
