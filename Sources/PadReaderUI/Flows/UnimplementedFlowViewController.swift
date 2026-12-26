@@ -19,24 +19,24 @@ import PadReaderCore
 
 /// Stands in for a management screen no one registers.
 @MainActor
-open class UnimplementedFlowViewController: UIViewController, ManagementFlow {
+final class UnimplementedFlowViewController: UIViewController, ManagementFlow {
 
-    public let role: FlowRole
-    public let presentation: ManagementPresentation
-    public var onFinished: ((FlowOutcome) -> Void)?
+    let role: FlowRole
+    let presentation: ManagementPresentation
+    var onFinished: ((FlowOutcome) -> Void)?
 
     /// The text the screen shows.
-    public let strings: PlaceholderStrings
+    let strings: PlaceholderStrings
 
     /// The slot most recently presented; `.empty(role)` until the shell
     /// presents one.
-    public private(set) var shownSlot: FlowSlot
+    private(set) var shownSlot: FlowSlot
 
     /// Built with the screen, so `present(_:)` can configure it before the
     /// view loads.
     let emptyStateView = EmptyStateView(frame: .zero)
 
-    public init(
+    init(
         role: FlowRole,
         presentation: ManagementPresentation,
         strings: PlaceholderStrings = .init()
@@ -50,11 +50,11 @@ open class UnimplementedFlowViewController: UIViewController, ManagementFlow {
     }
 
     @available(*, unavailable)
-    public required init?(coder: NSCoder) {
+    required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
     }
 
-    open override func viewDidLoad() {
+    override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
 
@@ -71,15 +71,14 @@ open class UnimplementedFlowViewController: UIViewController, ManagementFlow {
 
     // MARK: - ManagementFlow
 
-    open func present(_ slot: FlowSlot) {
+    func present(_ slot: FlowSlot) {
         shownSlot = slot
         applyShownSlot()
     }
 
-    /// Open, so a subclass that accepts files is reached through
-    /// `ManagementFlow`.
+    /// Takes no files: the role has no screen to hand them to.
     @discardableResult
-    open func handleIncomingFile(_ url: URL) -> Bool {
+    func handleIncomingFile(_ url: URL) -> Bool {
         false
     }
 

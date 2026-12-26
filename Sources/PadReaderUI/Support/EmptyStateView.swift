@@ -44,9 +44,11 @@
 //        sides.
 //
 //  Apps add their own presets in extensions of `Configuration`, from its
-//  public fields, each of which has a default and is mutable. The side
-//  inset, the title's line limit and whether the title shares the
-//  spinner's row are set only by the framework's own presets.
+//  public fields, each of which has a default and is mutable: the texts,
+//  the icon's symbol, tint and weight, the title's font and the action.
+//  The other fields (the icon's size, the text colours, the message's
+//  font, the title's line limit and row, the spinner and the spacing) are
+//  set only by the framework's own presets.
 //
 
 #if os(iOS)
@@ -74,19 +76,24 @@ public final class EmptyStateView: UIView {
         // Icon
         public var iconSystemName: String?
         public var iconTint: UIColor = .tertiaryLabel
-        public var iconPointSize: CGFloat = 60
         public var iconWeight: UIImage.SymbolWeight = .thin
+        /// Set only by the framework's presets.
+        var iconPointSize: CGFloat = 60
 
         // Title (+ optional spinner on the same row)
         public var title: String?
-        public var titleColor: UIColor = .secondaryLabel
         public var titleFont: UIFont = .preferredFont(forTextStyle: .title2)
-        public var showsSpinner: Bool = false
+        /// Set only by the framework's presets.
+        var titleColor: UIColor = .secondaryLabel
+        /// Set by the `.compact` and `.loading` presets.
+        var showsSpinner: Bool = false
 
         // Message body
         public var message: String?
-        public var messageColor: UIColor = .tertiaryLabel
-        public var messageFont: UIFont = .preferredFont(forTextStyle: .subheadline)
+        /// Set only by the framework's presets.
+        var messageColor: UIColor = .tertiaryLabel
+        /// Set only by the framework's presets.
+        var messageFont: UIFont = .preferredFont(forTextStyle: .subheadline)
 
         // Action button
         public var actionTitle: String?
@@ -95,9 +102,12 @@ public final class EmptyStateView: UIView {
         public var actionHandler: (() -> Void)?
 
         // Layout spacing
-        public var stackSpacing: CGFloat = 16
-        public var spacingAfterIcon: CGFloat = 24
-
+        /// The distance between the rows. Set only by the framework's
+        /// presets.
+        var stackSpacing: CGFloat = 16
+        /// The distance from the icon to the row below it. Set only by the
+        /// framework's presets.
+        var spacingAfterIcon: CGFloat = 24
         /// The least distance from the content to the view's leading and
         /// trailing edges. Set only by the framework's presets.
         var sideInset: CGFloat = 40

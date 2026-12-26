@@ -269,32 +269,6 @@ struct LookupHistoryStoreTests {
         #expect(store.records(in: nil).isEmpty)
     }
 
-    @Test("Clearing a scope removes its records, stored and unsaved, and leaves the rest",
-          .timeLimit(.minutes(1)), arguments: [LookupHistorySchema(), legacySchema])
-    func clearScope(schema: LookupHistorySchema) async throws {
-        let (store, persistence) = try makeStore(schema)
-        try persistence.insertLookup(
-            schema: schema, entry: Self.alpha, scopeCollectionID: "all", last: Self.at(0), count: 2
-        )
-        try persistence.insertLookup(
-            schema: schema, entry: Self.beta, scopeSourceID: "source-a", last: Self.at(1), count: 1
-        )
-        store.record(Self.beta, scope: .collection("all"), at: Self.at(2))   // unsaved
-
-        store.clear(scope: .collection("all"))
-
-        #expect(store.records(in: .collection("all")).isEmpty)
-        #expect(store.records(in: nil).map(\.entry) == [Self.beta])
-        try await waitUntil("the stored record is gone") {
-            try persistence.storedRecords(schema.entityName).count == 1
-        }
-
-        // The unsaved record was dropped, not merely hidden: a flush writes nothing.
-        store.flush()
-        try await Task.sleep(nanoseconds: 100_000_000)
-        #expect(try persistence.storedRecords(schema.entityName).count == 1)
-    }
-
     @Test("Clearing everything empties the cache and the store", .timeLimit(.minutes(1)))
     func clearAll() async throws {
         let (store, persistence) = try makeStore()

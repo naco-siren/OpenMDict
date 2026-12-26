@@ -156,7 +156,7 @@ struct LookupHistoryOrderingProbeTests {
             .compactMap { ($0[Self.schema.countAttribute] as? NSNumber)?.intValue }
     }
 
-    func seed(_ persistence: GatedPersistence, _ entry: EntryReference, scopeSourceID: String? = nil,
+    func seed(_ persistence: GatedPersistence, _ entry: EntryReference,
               count: Int, at date: Date) throws -> NSManagedObjectID {
         try persistence.insert(Self.schema.entityName, [
             Self.schema.sourceIDAttribute: entry.sourceID,
@@ -164,7 +164,6 @@ struct LookupHistoryOrderingProbeTests {
             Self.schema.firstLookedUpAtAttribute: date,
             Self.schema.lastLookedUpAtAttribute: date,
             Self.schema.countAttribute: NSNumber(value: count),
-            Self.schema.scopeSourceIDAttribute: scopeSourceID,
         ])
     }
 
@@ -188,24 +187,6 @@ struct LookupHistoryOrderingProbeTests {
         // And it comes back to the user once the cache is re-read.
         store.resetCaches()
         #expect(store.records(in: nil).isEmpty)
-    }
-
-    @Test("clear(scope:) while a flush is in flight: the cleared lookup must not come back",
-          .timeLimit(.minutes(1)))
-    func clearScopeDuringInFlightFlush() async throws {
-        let persistence = try GatedPersistence(history: Self.schema)
-        defer { persistence.releaseAll() }
-        let store = LookupHistoryStore(schema: Self.schema, persistence: persistence)
-        _ = try seed(persistence, Self.beta, scopeSourceID: "s", count: 1, at: Self.at(0))
-
-        store.record(Self.alpha, scope: .source("s"), at: Self.at(10))
-        let gate = persistence.gateNextBackgroundContext()
-        store.flush()
-        store.clear(scope: .source("s"))    // its batch delete waits for the flush
-        gate.signal()
-        await store.waitForPendingWrites()
-
-        #expect(try keys(persistence).isEmpty, "the flush that was in flight re-inserted a cleared lookup")
     }
 
     @Test("delete(objectID:) while a flush of the same record is in flight: the record must stay deleted",
@@ -355,7 +336,7 @@ struct LookupHistoryIdentityProbeTests {
     static func at(_ seconds: TimeInterval) -> Date { Date(timeIntervalSince1970: 1_700_000_000 + seconds) }
 
     func seed(_ persistence: GatedPersistence, _ entry: EntryReference,
-              scopeSourceID: String? = nil, scopeCollectionID: String? = nil,
+              scopeSourceID: String? = nil,
               count: Int, at date: Date) throws -> NSManagedObjectID {
         try persistence.insert(Self.schema.entityName, [
             Self.schema.sourceIDAttribute: entry.sourceID,
@@ -364,7 +345,6 @@ struct LookupHistoryIdentityProbeTests {
             Self.schema.lastLookedUpAtAttribute: date,
             Self.schema.countAttribute: NSNumber(value: count),
             Self.schema.scopeSourceIDAttribute: scopeSourceID,
-            Self.schema.scopeCollectionIDAttribute: scopeCollectionID,
         ])
     }
 
@@ -460,27 +440,6 @@ struct LookupHistoryIdentityProbeTests {
             #expect(Set(storedKeys) == Set([a.key, c.key]), "stored \(storedKeys.map(\.debugDescription))")
             #expect(reread == Set([a, c]))
         }
-    }
-
-    @Test("Clearing a scope with an empty id clears nothing, in memory or on disk",
-          .timeLimit(.minutes(1)))
-    func clearEmptySourceScope() async throws {
-        let persistence = try GatedPersistence(history: Self.schema)
-        let store = LookupHistoryStore(schema: Self.schema, persistence: persistence)
-        _ = try seed(persistence, Self.alpha, count: 1, at: Self.at(0))                         // NULL scope
-        _ = try seed(persistence, EntryReference(sourceID: "s", key: "coll"),
-                     scopeCollectionID: "c", count: 1, at: Self.at(1))                          // collection scope
-        #expect(store.records(in: nil).count == 2)
-
-        store.clear(scope: .source(""))
-        let inMemory = store.records(in: nil).count
-        await settle()
-        store.resetCaches()
-        let afterReload = store.records(in: nil).count
-
-        // An empty id is how "no scope" is stored; it is not a scope to clear.
-        #expect(inMemory == 2)
-        #expect(afterReload == 2)
     }
 
     @Test("A count that passes Int32.max in a 32-bit count attribute stays at the maximum", .timeLimit(.minutes(1)))

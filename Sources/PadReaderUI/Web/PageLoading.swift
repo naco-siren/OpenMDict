@@ -55,7 +55,7 @@ extension WKWebView {
     ///   - html: The complete document.
     ///   - baseURL: What the page's relative references resolve against.
     ///     Used as given; `nil` loads the page against `about:blank`.
-    public func loadPage(html: String, baseURL: URL?) {
+    func loadPage(html: String, baseURL: URL?) {
         let request = PageLoadRequest(html: html, baseURL: baseURL)
         load(
             request.data,

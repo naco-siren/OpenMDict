@@ -35,13 +35,13 @@
 import Foundation
 import PadReaderCore
 
-public enum PageOpening {
+enum PageOpening {
 
     /// What a request did to the list.
-    public struct Outcome: Hashable, Sendable {
+    struct Outcome: Hashable, Sendable {
         /// The page the reader lands on, counted as opened; at the front of
         /// the list unless the trim removed it.
-        public let page: PageItem
+        let page: PageItem
         /// Whether `page` waits for its content, so that the caller must
         /// arrange a resolver for its source. The resolver must check the
         /// page once soon after it is arranged, not only on a later change,
@@ -49,9 +49,9 @@ public enum PageOpening {
         /// signal. Arranging it again for a source that already has a
         /// resolver must be harmless. For `open` it is decided before the
         /// trim, as `OpenPages.push` decides it.
-        public let needsResolver: Bool
+        let needsResolver: Bool
         /// How many pages were taken off the tail to fit the limit.
-        public let evicted: Int
+        let evicted: Int
     }
 
     /// Opens `page` at the front of `pages`. When a page with the same id is
@@ -59,8 +59,8 @@ public enum PageOpening {
     /// `OpenPages.push`), and the one that stays counts as opened. The
     /// current index becomes 0 when `resetsCurrent` is true and is left as
     /// it is otherwise.
-    public static func open(_ page: PageItem, in pages: inout OpenPages<PageItem>,
-                            resetsCurrent: Bool) -> Outcome {
+    static func open(_ page: PageItem, in pages: inout OpenPages<PageItem>,
+                     resetsCurrent: Bool) -> Outcome {
         let pushed = pages.push(page, id: { $0.id }, phase: { phase(of: $0.content) },
                                 resetsCurrent: resetsCurrent)
         markOpened(id: pushed.shown.id, in: &pages)
@@ -95,9 +95,9 @@ public enum PageOpening {
     /// page that may be asked again; the listing for the title; the
     /// content.
     @MainActor
-    public static func followLink(to entry: EntryReference, in pages: OpenPages<PageItem>,
-                                  provider: any PageContentProvider,
-                                  resetsCurrent: Bool) -> (pages: OpenPages<PageItem>, outcome: Outcome) {
+    static func followLink(to entry: EntryReference, in pages: OpenPages<PageItem>,
+                           provider: any PageContentProvider,
+                           resetsCurrent: Bool) -> (pages: OpenPages<PageItem>, outcome: Outcome) {
         let step = linkStep(to: entry, in: pages, provider: provider)
         var changed = pages
         let outcome = apply(step, to: &changed, resetsCurrent: resetsCurrent)

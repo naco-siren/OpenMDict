@@ -338,31 +338,6 @@ public final class LookupHistoryStore {
         revision &+= 1
     }
 
-    /// Deletes every record made in `scope`.
-    public func clear(scope: LookupScope) {
-        let attribute: String
-        let id: String
-        switch scope {
-        case .source(let sourceID):
-            attribute = schema.scopeSourceIDAttribute
-            id = sourceID
-        case .collection(let collectionID):
-            attribute = schema.scopeCollectionIDAttribute
-            id = collectionID
-        }
-        // An empty id is how "no scope" is stored; it names no scope to clear.
-        guard !id.isEmpty else { return }
-
-        ensureCachePopulated()
-        switch scope {
-        case .source: removeFromCache { $0.scopeSourceID == id }
-        case .collection: removeFromCache { $0.scopeCollectionID == id }
-        }
-
-        batchDelete(matching: (attribute, id))
-        revision &+= 1
-    }
-
     /// Deletes all history.
     public func clearAll() {
         ensureCachePopulated()
@@ -371,21 +346,13 @@ public final class LookupHistoryStore {
         pending.removeAll()
         deferredFlush.cancel()
 
-        batchDelete(matching: nil)
+        batchDeleteAll()
         revision &+= 1
     }
 
-    private func removeFromCache(where matches: (Key) -> Bool) {
-        for key in cache.keys.filter(matches) {
-            cache.removeValue(forKey: key)
-            pending.removeValue(forKey: key)
-        }
-    }
-
-    /// Deletes the records whose `attribute` equals `value`, or all records.
-    /// Runs after any flush that is already under way, so it also removes
-    /// what that flush writes.
-    private func batchDelete(matching filter: (attribute: String, value: String)?) {
+    /// Deletes every stored record. Runs after any flush that is already
+    /// under way, so it also removes what that flush writes.
+    private func batchDeleteAll() {
         let background = persistence.newBackgroundContext()
         let viewContext = persistence.viewContext
         let entityName = schema.entityName
@@ -394,9 +361,6 @@ public final class LookupHistoryStore {
             do {
                 try await background.perform(schedule: .immediate) {
                     let request = NSFetchRequest<NSFetchRequestResult>(entityName: entityName)
-                    if let filter {
-                        request.predicate = NSPredicate(format: "%K == %@", filter.attribute, filter.value)
-                    }
                     let batchDelete = NSBatchDeleteRequest(fetchRequest: request)
                     batchDelete.resultType = .resultTypeObjectIDs
 
@@ -511,7 +475,7 @@ public final class LookupHistoryStore {
 
     /// Writes every pending lookup to Core Data now. Returns immediately;
     /// the save runs on a background context.
-    public func flush() {
+    func flush() {
         deferredFlush.cancel()
 
         guard !pending.isEmpty else { return }

@@ -15,7 +15,7 @@
 //  Everything here is plain string work on Foundation, with no web view,
 //  so the output is the same on every platform and tests compare it
 //  directly. Values from the style go into the markup as given: colours,
-//  font values and sizes are CSS text chosen by the app.
+//  font values and sizes are CSS text already.
 //
 
 import Foundation
@@ -75,29 +75,29 @@ public struct PageDOMIDs: Sendable, Hashable {
 /// document mode the renderer adds no rules for its body, links or images.
 public struct PageStyle: Sendable, Hashable {
     /// Body text of an entry, and the title of the no-match page.
-    public var textColor: String
+    var textColor: String
     /// Body text of the status pages.
-    public var secondaryTextColor: String
+    var secondaryTextColor: String
     /// Links in an entry.
-    public var linkColor: String
+    var linkColor: String
     /// The track of the loading spinner.
-    public var separatorColor: String
+    var separatorColor: String
     /// The moving part of the loading spinner.
-    public var accentColor: String
+    var accentColor: String
     /// CSS `font-family` of entries and status pages.
-    public var fontFamily: String
+    var fontFamily: String
     /// CSS `font-size` of entry text.
-    public var fontSize: String
+    var fontSize: String
     /// CSS `line-height` of entry text.
-    public var lineHeight: String
+    var lineHeight: String
     /// CSS `margin` around entry content.
-    public var margin: String
+    var margin: String
     /// The `content` of an entry page's viewport meta tag.
-    public var viewport: String
+    var viewport: String
     /// The ids the entry markup and its find script use.
-    public var domIDs: PageDOMIDs
+    var domIDs: PageDOMIDs
 
-    public init(
+    init(
         textColor: String,
         secondaryTextColor: String,
         linkColor: String,
@@ -386,7 +386,7 @@ public enum PageHTMLRenderer {
     /// Escapes `&`, `<`, `>` and `"` for use in HTML text and in
     /// double-quoted attribute values. `&` goes first so the entities the
     /// later replacements add are not escaped again.
-    public static func escaped(_ text: String) -> String {
+    static func escaped(_ text: String) -> String {
         text.replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")

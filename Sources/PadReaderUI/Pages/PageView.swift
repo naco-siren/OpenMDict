@@ -34,9 +34,9 @@ public final class PageView: UIView {
     public var onBookmarkTapped: ((_ isCurrentlyBookmarked: Bool) -> Void)?    // .bookmark
     public var onFindTapped: (() -> Void)?                                      // .findInPage
     public var onNewWindowTapped: (() -> Void)?                                 // .newWindowButton
-    public var onCloseTapped: (() -> Void)?                                     // .closeButton
+    var onCloseTapped: (() -> Void)?                                            // .closeButton
     public var onEnhanceDarkModeStrengthChanged: ((_ newStrength: EnhanceDarkModeStrength?) -> Void)? // .enhanceDarkMode
-    public var onDragItemRequested: (() -> UIDragItem?)?                        // .dragInteraction
+    var onDragItemRequested: (() -> UIDragItem?)?                               // .dragInteraction
     public var onJumpSearch: ((_ selectedText: String) -> Void)?                // .jumpSearch
 
     // MARK: - State (read-only)
@@ -370,7 +370,7 @@ public final class PageView: UIView {
         }
     }
 
-    // MARK: - Public: Configure
+    // MARK: - Configure
 
     public func configure(title: String, sourceTitle: String, sourceID: String, isBookmarked: Bool) {
         titleLabel.text = title
@@ -380,7 +380,7 @@ public final class PageView: UIView {
         updateBookmarkAppearance()
     }
 
-    public func prepareForReuse() {
+    func prepareForReuse() {
         onOpenEntry = nil
         onInterceptedLink = nil
         onBookmarkTapped = nil
@@ -407,7 +407,7 @@ public final class PageView: UIView {
         removePendingOverlay()
     }
 
-    // MARK: - Public: State
+    // MARK: - State
 
     public func setBookmarked(_ flag: Bool) {
         isBookmarked = flag
@@ -435,7 +435,7 @@ public final class PageView: UIView {
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
-    public func setGridLayout(_ grid: Bool) {
+    func setGridLayout(_ grid: Bool) {
         isGridLayout = grid
         updateEnhanceDarkModeButtonVisibility()
     }
@@ -509,18 +509,15 @@ public final class PageView: UIView {
         }
     }
 
-    // MARK: - Public: Content
+    // MARK: - Content
 
     /// Loads a page. `markup` is the markup the page was rendered with;
     /// without one, the configuration's is used.
     public func loadHTMLContent(_ html: String, baseURL: URL? = nil, markup: PageMarkup? = nil) {
         currentMarkup = markup ?? configuredMarkup
         didFinishLoading = false  // set again once this load finishes
-        // `loadPage` uses `load(_:mimeType:characterEncodingName:baseURL:)`
-        // rather than `loadHTMLString`, which on iOS does not reliably honor
-        // `<meta charset>` and decodes the bytes as Latin-1: text such as a
-        // middle dot arrived as two Latin-1 characters. The explicit
-        // encoding tells WebKit to decode as UTF-8.
+        // `loadPage` hands WebKit UTF-8 bytes with an explicit encoding
+        // name; see PageLoading.swift.
         webView.loadPage(html: html, baseURL: baseURL)
     }
 
@@ -528,7 +525,7 @@ public final class PageView: UIView {
     /// finished loading, or once it does. Nil clears a pending scroll
     /// without moving the page. Repeating the last id does nothing, so cell
     /// reuse does not scroll the page again.
-    public func scroll(toAnchor anchorID: String?) {
+    func scroll(toAnchor anchorID: String?) {
         guard let anchorID, !anchorID.isEmpty else {
             pendingScrollAnchorId = nil
             return
@@ -553,7 +550,7 @@ public final class PageView: UIView {
     /// Covers the page with the loading placeholder while it waits for its
     /// source. Does nothing without `.pendingOverlay` or while an overlay
     /// is shown.
-    public func showPendingOverlay(title: String, sourceTitle: String) {
+    func showPendingOverlay(title: String, sourceTitle: String) {
         guard features.contains(.pendingOverlay) else { return }
         guard containerView.viewWithTag(Self.pendingOverlayTag) == nil else { return }
         addOverlay(PagePlaceholderView.loading(
@@ -564,7 +561,7 @@ public final class PageView: UIView {
 
     /// Covers the page with a status placeholder (an SF Symbol, a title and a
     /// line of detail), replacing any overlay already shown.
-    public func showStatusOverlay(symbol: String, title: String, message: String) {
+    func showStatusOverlay(symbol: String, title: String, message: String) {
         guard features.contains(.pendingOverlay) else { return }
         removePendingOverlay()
         addOverlay(PagePlaceholderView.status(symbol: symbol, title: title, message: message))
@@ -585,24 +582,24 @@ public final class PageView: UIView {
         ])
     }
 
-    public func removePendingOverlay() {
+    func removePendingOverlay() {
         containerView.viewWithTag(Self.pendingOverlayTag)?.removeFromSuperview()
     }
 
-    // MARK: - Public: Interaction
+    // MARK: - Interaction
 
-    public func setWebViewInteractive(_ interactive: Bool) {
+    func setWebViewInteractive(_ interactive: Bool) {
         webView.isUserInteractionEnabled = interactive
         containerView.alpha = interactive ? 1.0 : 0.95
     }
 
     /// Hides or shows the header's find button, for layouts where finding
     /// in the page does not apply.
-    public func setFindInPageHidden(_ hidden: Bool) {
+    func setFindInPageHidden(_ hidden: Bool) {
         findButton?.isHidden = hidden
     }
 
-    public func isPointInHeader(_ point: CGPoint) -> Bool {
+    func isPointInHeader(_ point: CGPoint) -> Bool {
         let pointInContainer = convert(point, to: containerView)
         return headerView.frame.contains(pointInContainer)
     }
@@ -617,12 +614,12 @@ public final class PageView: UIView {
         webView.findInteraction?.dismissFindNavigator()
     }
 
-    public var isFindNavigatorVisible: Bool {
+    var isFindNavigatorVisible: Bool {
         guard #available(iOS 16.0, *) else { return false }
         return webView.findInteraction?.isFindNavigatorVisible ?? false
     }
 
-    public func highlightKeyword(_ keyword: String?) {
+    func highlightKeyword(_ keyword: String?) {
         pendingHighlightKeyword = keyword
         clearFindHighlights()
 
@@ -760,7 +757,7 @@ public final class PageView: UIView {
 
     /// Shows the enhance button only in dark appearance, outside the grid
     /// layout, and while `showsEnhanceControl` allows it.
-    public func updateEnhanceDarkModeButtonVisibility() {
+    func updateEnhanceDarkModeButtonVisibility() {
         guard let btn = enhanceDarkModeButton else { return }
         let isDark = traitCollection.userInterfaceStyle == .dark
         btn.isHidden = isGridLayout || !isDark || !showsEnhanceControl()

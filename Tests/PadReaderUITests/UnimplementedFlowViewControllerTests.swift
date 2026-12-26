@@ -146,15 +146,6 @@ struct UnimplementedFlowViewControllerTests {
         #expect(vc.handleIncomingFile(URL(fileURLWithPath: "/tmp/x")) == false)
     }
 
-    @Test("A subclass that accepts files is reached through the protocol")
-    func subclassAcceptsFilesThroughProtocol() {
-        final class Accepting: UnimplementedFlowViewController {
-            override func handleIncomingFile(_ url: URL) -> Bool { true }
-        }
-        let flow: any ManagementFlow = Accepting(role: .sourceInfo, presentation: .column)
-        #expect(flow.handleIncomingFile(URL(fileURLWithPath: "/tmp/x")))
-    }
-
     // MARK: - Debug log
 
     #if DEBUG

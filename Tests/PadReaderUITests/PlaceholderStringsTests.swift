@@ -2,8 +2,8 @@ import Testing
 import PadReaderCore
 @testable import PadReaderUI
 
-/// Pins the placeholder's default copy, which every app that does not
-/// localize it shows as is.
+/// Pins the placeholder's copy, which tells a developer what is not
+/// registered.
 @Suite
 struct PlaceholderStringsTests {
 
@@ -33,7 +33,7 @@ struct PlaceholderStringsTests {
         #expect(message == "No implementation is registered for collectionInfo (collectionDetail).")
     }
 
-    @Test("An app replaces any of the copy")
+    @Test("Any part of the copy can be replaced")
     func customCopy() {
         let strings = PlaceholderStrings(
             title: "T",

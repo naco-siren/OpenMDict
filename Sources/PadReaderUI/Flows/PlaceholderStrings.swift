@@ -4,27 +4,27 @@
 //
 //  The copy of the screen shown for a role that no app registers.
 //
-//  The framework ships no string catalog, so the defaults are plain
-//  English; an app that localizes passes its own strings.
+//  The screen is for the developer, who sees it while a registration is
+//  missing, so the copy is plain English and is not localized.
 //
 
 import Foundation
 import PadReaderCore
 
 /// The text the placeholder screen shows.
-public struct PlaceholderStrings: Sendable {
+struct PlaceholderStrings: Sendable {
     /// The title above the message.
-    public var title: String
+    var title: String
     /// The message for a role and the kind of slot shown in it.
-    public var message: @Sendable (FlowRole, FlowSlot.Kind) -> String
+    var message: @Sendable (FlowRole, FlowSlot.Kind) -> String
     /// The button that leaves a placeholder shown in a column or a modal
     /// sheet.
-    public var close: String
+    var close: String
     /// The button that moves past a placeholder for the step that brings
     /// new content in.
-    public var continueTitle: String
+    var continueTitle: String
 
-    public init(
+    init(
         title: String = "Not Available",
         message: @escaping @Sendable (FlowRole, FlowSlot.Kind) -> String = PlaceholderStrings.defaultMessage,
         close: String = "Close",
@@ -38,7 +38,7 @@ public struct PlaceholderStrings: Sendable {
 
     /// Names the role and the kind by their raw values, which is enough
     /// for a developer to find the missing registration.
-    public static func defaultMessage(role: FlowRole, kind: FlowSlot.Kind) -> String {
+    static func defaultMessage(role: FlowRole, kind: FlowSlot.Kind) -> String {
         "No implementation is registered for \(role.rawValue) (\(kind.rawValue))."
     }
 }

@@ -111,14 +111,6 @@ extension PageView {
         setOpenCount(count > 0 && UserDefaults.shared.showLookupCount ? count : nil)
     }
 
-    func showPendingOverlay(word: String, dictName: String) {
-        showPendingOverlay(title: word, sourceTitle: dictName)
-    }
-
-    func scrollToAnchor(_ anchorId: String?) {
-        scroll(toAnchor: anchorId)
-    }
-
     /// Extract (word, fragment) from an `entry://` URL.
     ///
     /// Parses via `absoluteString` + `removingPercentEncoding` instead of

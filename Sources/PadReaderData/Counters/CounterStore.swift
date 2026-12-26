@@ -164,7 +164,7 @@ public final class CounterStore {
 
     /// Writes every pending change to Core Data now. Returns immediately;
     /// the save runs on a background context.
-    public func flush() {
+    func flush() {
         deferredFlush.cancel()
 
         let keysToFlush = dirtyKeys
