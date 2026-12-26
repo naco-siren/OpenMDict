@@ -983,7 +983,7 @@ open class PageContainerViewController: UIViewController {
     /// The find command: in regular width it shows or dismisses the search
     /// bar that highlights text in the pages; in compact width it toggles
     /// the pager's find navigator (iOS 16 and later).
-    @objc public func handleFindShortcut() {
+    @objc func handleFindShortcut() {
         if activeChild === grid {
             // Regular width: the search bar.
             if searchController.isActive {
@@ -1002,10 +1002,10 @@ open class PageContainerViewController: UIViewController {
 
     /// The previous-page command: the pager's previous page in compact
     /// width, or one screen up in the list layout.
-    @objc public func previousPageShortcut() { navigatePage(direction: -1) }
+    @objc func previousPageShortcut() { navigatePage(direction: -1) }
 
     /// The next-page command, as `previousPageShortcut()` the other way.
-    @objc public func nextPageShortcut() { navigatePage(direction: 1) }
+    @objc func nextPageShortcut() { navigatePage(direction: 1) }
 
     private func navigatePage(direction: Int) {
         // Compact: page through the pager.

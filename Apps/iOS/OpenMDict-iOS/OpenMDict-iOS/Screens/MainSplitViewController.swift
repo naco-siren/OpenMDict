@@ -4,7 +4,7 @@
 //
 //  The root of a window: PadReaderUI's split shell over OpenMDict's
 //  dictionaries, with the app's setup flow, its other modal screens, and
-//  the actions of the menu bar that AppDelegate builds.
+//  the app's own commands in the menu bar.
 //
 
 import UIKit
@@ -223,51 +223,7 @@ final class MainSplitViewController: ReaderSplitViewController {
         present(nav, animated: true)
     }
 
-    // MARK: - Keyboard Shortcut Handlers (registered via AppDelegate.buildMenu)
-
-    // MARK: Query Category
-
-    @objc func focusLookupShortcut() { focusQueryField() }
-
-    @objc func selectAllDictionaries() { searchInCollection(at: 0) }
-    @objc func selectGroup1() { searchInCollection(at: 1) }
-    @objc func selectGroup2() { searchInCollection(at: 2) }
-    @objc func selectGroup3() { searchInCollection(at: 3) }
-    @objc func selectGroup4() { searchInCollection(at: 4) }
-    @objc func selectGroup5() { searchInCollection(at: 5) }
-    @objc func selectGroup6() { searchInCollection(at: 6) }
-    @objc func selectGroup7() { searchInCollection(at: 7) }
-    @objc func selectGroup8() { searchInCollection(at: 8) }
-    @objc func selectGroup9() { searchInCollection(at: 9) }
-
-    @objc func selectDictionary1() { searchInSource(at: 0) }
-    @objc func selectDictionary2() { searchInSource(at: 1) }
-    @objc func selectDictionary3() { searchInSource(at: 2) }
-    @objc func selectDictionary4() { searchInSource(at: 3) }
-    @objc func selectDictionary5() { searchInSource(at: 4) }
-    @objc func selectDictionary6() { searchInSource(at: 5) }
-    @objc func selectDictionary7() { searchInSource(at: 6) }
-    @objc func selectDictionary8() { searchInSource(at: 7) }
-    @objc func selectDictionary9() { searchInSource(at: 8) }
-
-    // MARK: View Category
-
-    @objc func switchToColumnsLayout() { setPageLayout(.columns) }
-    @objc func switchToGridLayout() { setPageLayout(.grid) }
-    @objc func switchToListLayout() { setPageLayout(.list) }
-
-    @objc func zoomInShortcut() { zoomIn() }
-    @objc func zoomOutShortcut() { zoomOut() }
-    @objc func actualSizeShortcut() { resetZoom() }
-
-    @objc func toggleAppearanceShortcut() { toggleAppearance() }
-
-    // MARK: Bookmarks & History Category
-
-    @objc func showBookmarksShortcut() { showSavedEntries() }
-    @objc func showHistoryShortcut() { showHistory() }
-
-    // MARK: Window Category
+    // MARK: - Menu Commands (offered by OpenMDictMenu)
 
     /// Closes the most recent article. Without articles it closes the
     /// window, unless it is the only one.
@@ -287,15 +243,6 @@ final class MainSplitViewController: ReaderSplitViewController {
         )
     }
 
-    @objc func dismissShortcut() { dismissSearchOrModal() }
-
-    // MARK: Context Cycling (⌥⌘[/])
-
-    @objc func previousContextShortcut() { searchInNeighbour(.previous) }
-    @objc func nextContextShortcut() { searchInNeighbour(.next) }
-
-    // MARK: Utilities Category
-
     @objc func openSettingsShortcut() {
         if let url = URL(string: UIApplication.openSettingsURLString) {
             UIApplication.shared.open(url)
@@ -304,56 +251,5 @@ final class MainSplitViewController: ReaderSplitViewController {
 
     @objc func importPresetsShortcut() {
         presentPresetManager(reloadsWhenDone: true)
-    }
-
-    // MARK: canPerformAction
-
-    /// The shell answers for the shortcuts `shortcutCommand(for:)` names,
-    /// and for every action while a modal owns the screen (AI coach, setup,
-    /// etc.), so that background actions don't steal focus from the modal's
-    /// text input. The rest is UIKit's.
-    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        isEnabled(shortcutCommand(for: action)) ?? super.canPerformAction(action, withSender: sender)
-    }
-
-    /// The shortcut whose availability depends on the layout or on the
-    /// library, if `action` is one.
-    private func shortcutCommand(for action: Selector) -> ShortcutAvailability.Command? {
-        // Layout switching only applies in regular mode — compact uses a pager.
-        let layoutSelectors: [Selector] = [
-            #selector(switchToColumnsLayout),
-            #selector(switchToGridLayout),
-            #selector(switchToListLayout),
-        ]
-        if layoutSelectors.contains(action) {
-            return .setPageLayout
-        }
-
-        // ⌥⌘`: Select "All Dictionaries" — always available
-        if action == #selector(selectAllDictionaries) {
-            return .selectFirstCollection
-        }
-
-        // ⌥⌘1~9: User group selection — index 1…9 (groups[1]…groups[9])
-        let groupSelectors: [Selector] = [
-            #selector(selectGroup1), #selector(selectGroup2), #selector(selectGroup3),
-            #selector(selectGroup4), #selector(selectGroup5), #selector(selectGroup6),
-            #selector(selectGroup7), #selector(selectGroup8), #selector(selectGroup9),
-        ]
-        if let idx = groupSelectors.firstIndex(of: action) {
-            return .selectCollection(at: idx + 1)
-        }
-
-        // ⌃⌥⌘N: Dictionary selection — only enable if dict exists at that index in default group
-        let dictSelectors: [Selector] = [
-            #selector(selectDictionary1), #selector(selectDictionary2), #selector(selectDictionary3),
-            #selector(selectDictionary4), #selector(selectDictionary5), #selector(selectDictionary6),
-            #selector(selectDictionary7), #selector(selectDictionary8), #selector(selectDictionary9),
-        ]
-        if let idx = dictSelectors.firstIndex(of: action) {
-            return .selectSource(at: idx)
-        }
-
-        return nil
     }
 }

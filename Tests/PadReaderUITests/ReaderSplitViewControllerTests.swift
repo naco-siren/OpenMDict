@@ -613,6 +613,62 @@ struct ReaderSplitViewControllerTests {
         #expect(room.log.take().first == "box at 1 of shelf 1")
     }
 
+    @Test("Each numbered action picks the shelf or box of its number, and can run when there is one")
+    func numberedActions() {
+        let boxes = (1...9).map { "box-\($0)" }
+        let shelves = (0...9).map {
+            SourceCollection(id: "shelf-\($0)", name: "\($0)", isDefault: $0 == 0, sourceIDs: $0 == 0 ? boxes : [])
+        }
+        let room = FakeReadingRoom(shelves: shelves)
+        let (shell, window) = hosted(in: room)
+        defer { unhost(window) }
+
+        func run(_ action: Selector) -> String? {
+            shell.perform(action)
+            return room.log.take().first
+        }
+        let toShelves = [ReaderSplitViewController.firstCollectionAction] + ReaderSplitViewController.collectionActions
+        #expect(toShelves.map(run) == (0...9).map { "shelf at \($0)" })
+        #expect(ReaderSplitViewController.sourceActions.map(run) == (0...8).map { "box at \($0) of shelf 0" })
+
+        room.library.collections.removeLast()
+        room.library.collections[0].sourceIDs.removeLast()
+        #expect(toShelves.map(run) == (0...8).map { "shelf at \($0)" } + [nil])
+        #expect(ReaderSplitViewController.sourceActions.map(run) == (0...7).map { "box at \($0) of shelf 0" } + [nil])
+        for actions in [toShelves, ReaderSplitViewController.sourceActions] {
+            #expect(actions.map { shell.canPerformAction($0, withSender: nil) }
+                    == Array(repeating: true, count: actions.count - 1) + [false])
+        }
+    }
+
+    @Test("Each action of the menu runs its command")
+    func menuActions() {
+        let (shell, window) = hosted(pages: [page(harbour)])
+        defer { unhost(window) }
+        func run(_ action: Selector) -> [String] {
+            shell.perform(action)
+            return room.log.take()
+        }
+        #expect(run(#selector(ReaderSplitViewController.showGridLayout)) == ["pages layout \(PageLayoutMode.grid)"])
+        #expect(run(#selector(ReaderSplitViewController.showListLayout)) == ["pages layout \(PageLayoutMode.list)"])
+        #expect(run(#selector(ReaderSplitViewController.showColumnsLayout)) == ["pages layout \(PageLayoutMode.columns)"])
+        #expect(run(#selector(ReaderSplitViewController.zoomIn)) == ["pages zoom in"])
+        #expect(run(#selector(ReaderSplitViewController.zoomOut)) == ["pages zoom out"])
+        #expect(run(#selector(ReaderSplitViewController.resetZoom)) == ["pages reset zoom"])
+        #expect(run(#selector(ReaderSplitViewController.toggleAppearance)) == ["pages toggle appearance"])
+        _ = run(#selector(ReaderSplitViewController.showSavedEntries))
+        #expect(shell.columns == .savedEntries)
+        _ = run(#selector(ReaderSplitViewController.showHistory))
+        #expect(shell.columns == .history)
+        _ = run(#selector(ReaderSplitViewController.focusQueryField))
+        #expect(shell.columns == .query)
+        shell.search(in: .source(letters))
+        _ = run(#selector(ReaderSplitViewController.searchInNextScope))
+        #expect(shell.selection?.scope == .source(ledgers))
+        _ = run(#selector(ReaderSplitViewController.searchInPreviousScope))
+        #expect(shell.selection?.scope == .source(letters))
+    }
+
     @Test("Neighbours: shelves in a shelf, boxes in a box, and the first shelf for a scope that is gone")
     func neighbours() {
         let (shell, window) = hosted()
@@ -660,16 +716,29 @@ struct ReaderSplitViewControllerTests {
         #expect(shell.isEnabled(.selectCollection(at: 2)) == false)
         #expect(shell.isEnabled(.selectSource(at: 1)) == true)
         #expect(shell.isEnabled(nil) == nil)
+        let layouts = [#selector(ReaderSplitViewController.showColumnsLayout),
+                       #selector(ReaderSplitViewController.showGridLayout),
+                       #selector(ReaderSplitViewController.showListLayout)]
+        let zoom = #selector(ReaderSplitViewController.zoomIn)
+        func canRun(_ action: Selector) -> Bool { shell.canPerformAction(action, withSender: nil) }
+        #expect(layouts.allSatisfy(canRun))
+        #expect(canRun(zoom))
+        #expect(!canRun(#selector(UIResponderStandardEditActions.paste(_:))))
 
         shell.present(Sheet(), animated: false)
         #expect(shell.isEnabled(.selectFirstCollection) == false)
         #expect(shell.isEnabled(nil) == false)
-        shell.dismissSearchOrModal()
+        #expect(!canRun(zoom))
+        #expect(!canRun(ReaderSplitViewController.firstCollectionAction))
+        shell.perform(#selector(ReaderSplitViewController.dismissSearchOrModal))
         shell.finishDismissing()
         #expect(shell.isEnabled(nil) == nil)
+        #expect(canRun(zoom))
 
         setWidth(of: window, narrow: true)
         #expect(shell.isEnabled(.setPageLayout) == false)
+        #expect(!layouts.contains(where: canRun))
+        #expect(canRun(zoom))
     }
 
     @Test("Commands for pages go to the pages on screen")

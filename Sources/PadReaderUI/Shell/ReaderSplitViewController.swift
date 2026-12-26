@@ -461,7 +461,7 @@ open class ReaderSplitViewController: UISplitViewController {
     }
 
     /// Brings the query list in front and activates its field.
-    public func focusQueryField() {
+    @objc(focusQueryFieldShortcut) func focusQueryField() {
         leaveManagementIfNeeded()
         if isCollapsed {
             compactLayout.focusQueryField(typing: nil)
@@ -512,7 +512,7 @@ open class ReaderSplitViewController: UISplitViewController {
     // MARK: - Saved entries and history
 
     /// Shows the saved entries, read again.
-    public func showSavedEntries() {
+    @objc(showSavedEntriesShortcut) func showSavedEntries() {
         if isCollapsed {
             compactLayout.showSavedEntries()
         } else {
@@ -521,7 +521,7 @@ open class ReaderSplitViewController: UISplitViewController {
     }
 
     /// Shows the history, read again.
-    public func showHistory() {
+    @objc(showHistoryShortcut) func showHistory() {
         if isCollapsed {
             compactLayout.showHistory()
         } else {
@@ -837,12 +837,26 @@ open class ReaderSplitViewController: UISplitViewController {
 
     // MARK: - Commands
 
+    // The commands the main menu runs as they are have an Objective-C name
+    // that ends in "Shortcut", so that no responder of UIKit's is likely to
+    // have it and an action finds its way up to the shell.
+
+    /// Answers for the commands that depend on the layout or the library,
+    /// and with false for every action while a modal screen is shown. The
+    /// rest is UIKit's.
+    ///
+    /// An override for a command of the app's asks `super` first, so that
+    /// the command cannot run behind a modal screen either.
+    open override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        isEnabled(Self.command(for: action)) ?? super.canPerformAction(action, withSender: sender)
+    }
+
     /// Whether `command` can run now, or nil when the shell has no say and
     /// the platform's own answer stands. `nil` stands for any command that
     /// is not one of the rule's: it cannot run either while a modal screen
     /// is shown, which would otherwise lose the keyboard to what is behind
     /// it.
-    public func isEnabled(_ command: ShortcutAvailability.Command?) -> Bool? {
+    func isEnabled(_ command: ShortcutAvailability.Command?) -> Bool? {
         ShortcutAvailability.isEnabled(
             command,
             isModalShown: presentedViewController != nil,
@@ -854,7 +868,7 @@ open class ReaderSplitViewController: UISplitViewController {
 
     /// Searches in the collection at `index` of the sidebar's, the default
     /// one included. Does nothing when there is none.
-    public func searchInCollection(at index: Int) {
+    func searchInCollection(at index: Int) {
         guard sidebar.dataSource.collections.indices.contains(index),
               let selection = domain.selection(ofCollectionAt: index) else { return }
         leaveManagementIfNeeded()
@@ -863,7 +877,7 @@ open class ReaderSplitViewController: UISplitViewController {
 
     /// Searches in the source at `index` of the default collection. Does
     /// nothing when there is none.
-    public func searchInSource(at index: Int) {
+    func searchInSource(at index: Int) {
         let collections = sidebar.dataSource.collections
         guard let place = collections.firstIndex(where: \.isDefault),
               collections[place].sourceIDs.indices.contains(index),
@@ -874,7 +888,7 @@ open class ReaderSplitViewController: UISplitViewController {
 
     /// Searches in the collection or source before or after the one the
     /// columns search in.
-    public func searchInNeighbour(_ direction: ScopeCycle.Direction) {
+    func searchInNeighbour(_ direction: ScopeCycle.Direction) {
         leaveManagementIfNeeded()
         let step = ScopeCycle.step(from: selection?.scope, direction, in: sidebar.dataSource.collections)
         let next: (any ScopeSelection)? = switch step.kind {
@@ -889,15 +903,15 @@ open class ReaderSplitViewController: UISplitViewController {
     }
 
     /// Arranges the pages in another way. The compact layout has only one.
-    public func setPageLayout(_ mode: PageLayoutMode) {
+    func setPageLayout(_ mode: PageLayoutMode) {
         guard !isCollapsed else { return }
         pageContainer.switchLayout(to: mode)
     }
 
-    public func zoomIn() { visiblePageContainer.zoomIn() }
-    public func zoomOut() { visiblePageContainer.zoomOut() }
-    public func resetZoom() { visiblePageContainer.resetZoom() }
-    public func toggleAppearance() { visiblePageContainer.toggleAppearance() }
+    @objc(zoomInShortcut) func zoomIn() { visiblePageContainer.zoomIn() }
+    @objc(zoomOutShortcut) func zoomOut() { visiblePageContainer.zoomOut() }
+    @objc(actualSizeShortcut) func resetZoom() { visiblePageContainer.resetZoom() }
+    @objc(toggleAppearanceShortcut) func toggleAppearance() { visiblePageContainer.toggleAppearance() }
 
     /// Closes the page that was opened last.
     ///
@@ -910,8 +924,10 @@ open class ReaderSplitViewController: UISplitViewController {
     }
 
     /// Dismisses the search field that typed text goes to or, when there is
-    /// none, the modal screen the shell presents.
-    public func dismissSearchOrModal() {
+    /// none, the modal screen the shell presents. The main menu's command
+    /// reaches only the first, since none can run while a modal screen is
+    /// shown.
+    @objc(dismissShortcut) func dismissSearchOrModal() {
         let effects = keyboardFocus.dismissEffects()
         if effects.isEmpty {
             presentedViewController?.dismiss(animated: true)
