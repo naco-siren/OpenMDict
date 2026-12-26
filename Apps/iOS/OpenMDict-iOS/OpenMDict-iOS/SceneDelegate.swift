@@ -117,6 +117,16 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 Self.handleQuickAction(shortcutItem, in: window)
             }
         }
+
+        // Handle a file or an openmdict:// address that made this scene connect
+        // (cold launch, or a new window on iPad).
+        // For a scene that is already connected, scene(_:openURLContexts:) is called instead.
+        let urlContexts = connectionOptions.urlContexts
+        if !urlContexts.isEmpty {
+            splitVC.onFirstAppearance = { [weak self] in
+                self?.open(urlContexts)
+            }
+        }
     }
 
     func stateRestorationActivity(for scene: UIScene) -> NSUserActivity? {
@@ -149,9 +159,13 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        open(URLContexts)
+    }
+
+    private func open(_ urlContexts: Set<UIOpenURLContext>) {
         guard let splitVC = window?.rootViewController as? MainSplitViewController else { return }
 
-        for context in URLContexts {
+        for context in urlContexts {
             let url = context.url
 
             // Handle URL Scheme: openmdict://lookup?word=xxx[&dictId=yyy&dictName=zzz]

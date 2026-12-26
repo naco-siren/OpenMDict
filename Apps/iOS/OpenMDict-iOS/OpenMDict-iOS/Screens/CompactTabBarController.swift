@@ -728,7 +728,7 @@ class CompactTabBarController: UITabBarController {
             guard let self else { return }
             dictInfoVC.showImportMode()
             dictResourceEditorVC.showEmptyState()
-            managementNav.pushViewController(dictInfoVC, animated: true)
+            showOnManagementStack(dictInfoVC)
         }
 
         managementVC.onAddGroupSelected = { [weak self] in
@@ -737,7 +737,7 @@ class CompactTabBarController: UITabBarController {
             session.beginCreate()
             groupInfoVC.showCreatingMode(pendingName: session.pendingName ?? L10n.GroupInfo.newGroup)
             groupDictEditorVC.showCreatingEditor()
-            managementNav.pushViewController(groupInfoVC, animated: true)
+            showOnManagementStack(groupInfoVC)
         }
 
         managementVC.onDownloadPresetsSelected = { [weak self] in
@@ -792,7 +792,7 @@ class CompactTabBarController: UITabBarController {
         dictInfoVC.onManageResources = { [weak self] dictId in
             guard let self else { return }
             dictResourceEditorVC.showEditor(for: dictId)
-            managementNav.pushViewController(dictResourceEditorVC, animated: true)
+            showOnManagementStack(dictResourceEditorVC)
         }
 
         dictInfoVC.onMDXSelected = { [weak self] dictId in
@@ -849,7 +849,7 @@ class CompactTabBarController: UITabBarController {
 
         groupInfoVC.onManageDictionaries = { [weak self] groupId in
             guard let self else { return }
-            managementNav.pushViewController(groupDictEditorVC, animated: true)
+            showOnManagementStack(groupDictEditorVC)
         }
 
         groupInfoVC.onCreateComplete = { [weak self] groupId in
@@ -875,6 +875,19 @@ class CompactTabBarController: UITabBarController {
             guard let self else { return }
             managementOpenedFromSidebar = false  // deletion has its own nav logic
             managementNav.popToRootViewController(animated: true)
+        }
+    }
+
+    /// Show one of the shared management screens on the Management tab.
+    ///
+    /// These view controllers are single instances, and pushing one that is
+    /// already on the stack raises an exception. Go back to it in that case
+    /// (for example when a file is opened while the import form is showing).
+    private func showOnManagementStack(_ viewController: UIViewController) {
+        if managementNav.viewControllers.contains(viewController) {
+            managementNav.popToViewController(viewController, animated: true)
+        } else {
+            managementNav.pushViewController(viewController, animated: true)
         }
     }
 
