@@ -118,4 +118,12 @@ public protocol ReaderShellDomain: AnyObject {
     ///   the saved entries or the history.
     func recordOpened(_ page: PageItem, inSource sourceID: String, scope: LookupScope?)
 }
+
+extension ReaderShellDomain {
+    /// The shell's own place `destination` leads to, or nil when the app
+    /// opens it.
+    func place(of destination: SidebarDestination) -> ReaderPlace? {
+        ReaderPlace.allCases.first { destinationID(of: $0) == destination.id }
+    }
+}
 #endif

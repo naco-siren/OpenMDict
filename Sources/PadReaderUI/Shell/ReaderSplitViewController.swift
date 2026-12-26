@@ -58,16 +58,12 @@ open class ReaderSplitViewController: UISplitViewController {
     /// The layout of the window while it is narrow.
     public private(set) lazy var compactLayout: any ReaderCompactLayout = domain.makeCompactLayout()
 
-    // The app's flows make a new screen each time they are asked. Each
-    // screen is asked for once: `configureColumns(for:)` relies on the
-    // identity of what is in a column.
-    private(set) lazy var sourceScreen = domain.flows.resolveFlow(.sourceInfo, presentation: .column)
-    private(set) lazy var attachmentsScreen = domain.flows.resolveFlow(.attachments, presentation: .column)
-    private(set) lazy var collectionScreen = domain.flows.resolveFlow(.collectionInfo, presentation: .column)
-    private(set) lazy var membersScreen = domain.flows.resolveFlow(.collectionMembers, presentation: .column)
+    /// The management screens of the columns. `configureColumns(for:)`
+    /// relies on the identity of what is in a column.
+    private lazy var screens = ManagementScreens(flows: domain.flows, presentation: .column)
 
     /// Covers the window while a source is added.
-    private weak var workIndicator: WorkIndicatorViewController?
+    private let workIndicator = WorkIndicatorPresenter()
 
     private let events = ReaderSplitEvents()
 
@@ -294,7 +290,7 @@ open class ReaderSplitViewController: UISplitViewController {
     }
 
     private func open(_ destination: SidebarDestination) {
-        guard let place = ReaderPlace.allCases.first(where: { domain.destinationID(of: $0) == destination.id }) else {
+        guard let place = domain.place(of: destination) else {
             openDestination(destination)
             return
         }
@@ -352,16 +348,16 @@ open class ReaderSplitViewController: UISplitViewController {
     }
 
     private func followManagementScreens() {
-        sourceScreen.onFinished = { [weak self] outcome in
+        screens.source.onFinished = { [weak self] outcome in
             self?.sourceScreenReported(FlowReport(outcome))
         }
-        attachmentsScreen.onFinished = { [weak self] outcome in
+        screens.attachments.onFinished = { [weak self] outcome in
             self?.sideScreenReported(FlowReport(outcome))
         }
-        collectionScreen.onFinished = { [weak self] outcome in
+        screens.collection.onFinished = { [weak self] outcome in
             self?.collectionScreenReported(FlowReport(outcome))
         }
-        membersScreen.onFinished = { [weak self] outcome in
+        screens.members.onFinished = { [weak self] outcome in
             self?.sideScreenReported(FlowReport(outcome))
         }
     }
@@ -556,7 +552,7 @@ open class ReaderSplitViewController: UISplitViewController {
             compactLayout.openIncomingFile(url, in: slot)
         } else {
             showSourceForm(slot)
-            sourceScreen.handleIncomingFile(url)
+            screens.source.handleIncomingFile(url)
         }
         return true
     }
@@ -569,8 +565,7 @@ open class ReaderSplitViewController: UISplitViewController {
     private func showSourceForm(_ slot: FlowSlot) {
         enterManagement()
         configureColumns(for: .source)
-        sourceScreen.present(slot)
-        attachmentsScreen.present(.empty(.attachments))
+        screens.fillSourceForm(slot)
         selectRow(of: .addSource)
         show(.supplementary)
     }
@@ -578,8 +573,7 @@ open class ReaderSplitViewController: UISplitViewController {
     private func showSourceDetail(_ id: String) {
         enterManagement()
         configureColumns(for: .source)
-        sourceScreen.present(.sourceDetail(id))
-        attachmentsScreen.present(.attachments(id))
+        screens.fillSourceDetail(id)
         show(.supplementary)
     }
 
@@ -587,8 +581,7 @@ open class ReaderSplitViewController: UISplitViewController {
         enterManagement()
         domain.beginDraft(ofCollection: id)
         configureColumns(for: .collection)
-        collectionScreen.present(.collectionDetail(id))
-        membersScreen.present(.collectionMembers(id))
+        screens.fillCollectionDetail(id)
         show(.supplementary)
     }
 
@@ -596,8 +589,7 @@ open class ReaderSplitViewController: UISplitViewController {
         enterManagement()
         domain.beginDraft(ofCollection: nil)
         configureColumns(for: .collection)
-        collectionScreen.present(.newCollection(pendingName: domain.draftName))
-        membersScreen.present(.newCollectionMembers)
+        screens.fillCollectionForm(name: domain.draftName)
         selectRow(of: .newCollection)
         show(.supplementary)
     }
@@ -607,8 +599,7 @@ open class ReaderSplitViewController: UISplitViewController {
     private func showDefaultCollectionDetail(_ id: String) {
         enterManagement()
         configureColumns(for: .collection)
-        collectionScreen.present(.defaultCollectionDetail(id))
-        membersScreen.present(.collectionMemberOrder(id))
+        screens.fillDefaultCollectionDetail(id)
         show(.supplementary)
     }
 
@@ -624,8 +615,8 @@ open class ReaderSplitViewController: UISplitViewController {
         isManaging = false
 
         domain.discardDrafts()
-        collectionScreen.present(.empty(.collectionInfo))
-        membersScreen.present(.empty(.collectionMembers))
+        screens.collection.present(.empty(.collectionInfo))
+        screens.members.present(.empty(.collectionMembers))
 
         sidebar.isBrowsing = true
         sidebar.setNeedsUpdateAllCells()
@@ -672,32 +663,28 @@ open class ReaderSplitViewController: UISplitViewController {
 
         case .showSecondary:
             guard isCollapsed, let slot = report.slot else { return }
-            attachmentsScreen.present(slot)
+            screens.attachments.present(slot)
             show(.secondary)
 
         case .prepareSecondary:
             // The other column is in view, or is reached from this screen.
             guard let slot = report.slot else { return }
-            attachmentsScreen.present(slot)
+            screens.attachments.present(slot)
 
         case .workStarted:
-            let indicator = WorkIndicatorViewController(message: report.message ?? "")
-            workIndicator = indicator
-            present(indicator, animated: true)
+            workIndicator.show(report.message ?? "", over: self)
 
         case .workFailed:
-            workIndicator?.dismiss(animated: true)
-            workIndicator = nil
+            workIndicator.hide()
 
         case .sourceAdded:
             // The rest waits until the indicator is gone: the shell shows
             // nothing new under a modal screen.
-            workIndicator?.dismiss(animated: true) { [weak self] in
+            workIndicator.hide { [weak self] in
                 guard let self else { return }
                 sidebar.reloadData()
                 searchInChangedSource(report.id)
             }
-            workIndicator = nil
 
         case .sourceEdited:
             searchInChangedSource(report.id)
@@ -815,16 +802,16 @@ open class ReaderSplitViewController: UISplitViewController {
         case .query: queryList
         case .savedEntries: savedEntryList
         case .history: historyList
-        case .source: sourceScreen
-        case .collection: collectionScreen
+        case .source: screens.source
+        case .collection: screens.collection
         }
     }
 
     private func thirdColumn(of columns: ReaderColumns) -> UIViewController {
         switch columns {
         case .query, .savedEntries, .history: pageContainer
-        case .source: attachmentsScreen
-        case .collection: membersScreen
+        case .source: screens.attachments
+        case .collection: screens.members
         }
     }
 
