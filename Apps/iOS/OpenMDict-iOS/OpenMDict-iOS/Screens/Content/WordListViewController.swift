@@ -182,6 +182,10 @@ class WordListViewController: UIViewController {
     private var searchCancellables = Set<AnyCancellable>()
 
     private var displayState: DisplayState = .idle
+
+    /// Search bar focus that was asked for while this screen was not visible
+    private var focusOnAppearance: (() -> Void)?
+
     private var sections: [SectionData] = []
 
     /// Current displayed words (bound to SpellingLookupSession.$results)
@@ -534,6 +538,14 @@ class WordListViewController: UIViewController {
             refreshClipboard()
             rebuildSections()
         }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+
+        let focus = focusOnAppearance
+        focusOnAppearance = nil
+        focus?()
     }
 
     // MARK: - Display State Management
@@ -994,17 +1006,34 @@ class WordListViewController: UIViewController {
 
     /// Activate the search bar and show keyboard (called from keyboard shortcut ⌘L)
     func focusSearchBar() {
-        searchController.isActive = true
-        searchController.searchBar.becomeFirstResponder()
+        whenOnScreen { [weak self] in self?.activateSearchBar() }
     }
 
     /// Activate the search bar, inject initial text, and trigger search update.
     /// Used by pressesBegan auto-focus to forward the first typed character.
     func focusSearchBar(withInitialText text: String) {
+        whenOnScreen { [weak self] in
+            self?.activateSearchBar()
+            DispatchQueue.main.async {
+                self?.injectSearchText(text)
+            }
+        }
+    }
+
+    private func activateSearchBar() {
         searchController.isActive = true
         searchController.searchBar.becomeFirstResponder()
-        DispatchQueue.main.async { [weak self] in
-            self?.injectSearchText(text)
+    }
+
+    /// The search controller can't be activated while its bar is outside the
+    /// window, such as right after this screen is put back into its column.
+    /// In that case `focus` waits for the next `viewDidAppear`.
+    private func whenOnScreen(_ focus: @escaping () -> Void) {
+        if viewIfLoaded?.window != nil {
+            focusOnAppearance = nil
+            focus()
+        } else {
+            focusOnAppearance = focus
         }
     }
 
