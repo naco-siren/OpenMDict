@@ -686,7 +686,6 @@ struct SourceFolderStateTests {
         let p = FolderStateProbe(Self.scenario(age: 601))
         let decision = Self.framedLocal(folderExists: true, p)
         #expect(decision == .clearLeftoversThenConsiderFetch)
-        #expect(decision.considersFetch)
         #expect(p.fileSystemEvents == [.askedComplete, .askedComplete, .askedAttributes])
     }
 

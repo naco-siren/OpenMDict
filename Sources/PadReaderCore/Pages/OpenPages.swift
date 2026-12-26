@@ -191,8 +191,11 @@ public struct OpenPages<Page> {
     /// had, or `nil`, with nothing changed, when no open page has that id.
     /// Later pages with that id stay.
     ///
-    /// The current index always follows `OpenPageIndex.afterRemoving`,
-    /// whether or not the caller follows it.
+    /// The current index always follows the removal, whether or not the
+    /// caller follows it: it stays on the same page, or, when that page is
+    /// the one that went, on the page after it (the last page when there is
+    /// none). It is never negative, and 0 when no page is left; an index
+    /// beyond the end is not brought back in range.
     ///
     /// - Parameters:
     ///   - wanted: The id to look for.
@@ -310,9 +313,9 @@ extension OpenPages where Page: Equatable {
     /// index the page had, or `nil`, with nothing changed, when no open
     /// page is equal to it.
     ///
-    /// The current index follows `OpenPageIndex.afterRemoving` when
-    /// `tracksCurrent` is `true`, and is left as it is, in range or not,
-    /// when it is `false`.
+    /// When `tracksCurrent` is `true`, the current index follows the
+    /// removal as it does in ``removePage(withID:id:)``. When it is
+    /// `false`, the index is left as it is, in range or not.
     ///
     /// - Parameters:
     ///   - page: The page to close.

@@ -23,23 +23,23 @@
 
 import Foundation
 
-public struct RemoteDeleteEvaluation: Equatable, Sendable {
+struct RemoteDeleteEvaluation: Equatable, Sendable {
     /// Every loaded source whose metadata row is currently missing, with
     /// the time the absence was first observed.
-    public var pending: [String: Date]
+    var pending: [String: Date]
     /// Missing sources the caller should now verify against CloudKit.
-    public var candidates: Set<String>
+    var candidates: Set<String>
     /// Previously pending sources whose row is back. Nothing to do: they
     /// were never unloaded.
-    public var reappeared: Set<String>
+    var reappeared: Set<String>
     /// Missing sources that CloudKit cannot restore (never uploaded).
     /// These are never auto-deleted.
-    public var unrecoverable: Set<String>
+    var unrecoverable: Set<String>
     /// `true` when every missing source was held back because a mirroring
     /// reset is in progress.
-    public var heldForReset: Bool
+    var heldForReset: Bool
 
-    public init(
+    init(
         pending: [String: Date] = [:],
         candidates: Set<String> = [],
         reappeared: Set<String> = [],
@@ -54,7 +54,7 @@ public struct RemoteDeleteEvaluation: Equatable, Sendable {
     }
 }
 
-public enum RemoteDeletePolicy {
+enum RemoteDeletePolicy {
 
     /// - Parameters:
     ///   - loadedIds: Sources currently loaded in memory.
@@ -70,7 +70,7 @@ public enum RemoteDeletePolicy {
     ///     current when the caller last verified it against CloudKit. A
     ///     source is only re-verified once a newer import has completed.
     ///   - now: Current time (injected for tests).
-    public static func evaluate(
+    static func evaluate(
         loadedIds: Set<String>,
         metadataIds: Set<String>,
         previousPending: [String: Date],

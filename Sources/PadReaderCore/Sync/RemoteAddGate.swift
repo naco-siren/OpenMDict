@@ -46,14 +46,6 @@ public enum RemoteAddGate {
         /// The folder is incomplete but may still be written to (an import
         /// in progress): do nothing in this pass.
         case skip
-
-        /// `true` when the caller should go on to `fetch(...)`.
-        public var considersFetch: Bool {
-            switch self {
-            case .clearLeftoversThenConsiderFetch, .considerFetch: return true
-            case .loadLocal, .skip: return false
-            }
-        }
     }
 
     /// Classifies the local state of a source that has a metadata row but is
@@ -106,7 +98,7 @@ public enum RemoteAddGate {
     ///     are in the cloud. A source with no known status is not.
     ///   - transferInFlight: A fetch of this source is already running.
     ///   - backingOff: A previous fetch failed and must not be retried yet
-    ///     (see `isBackingOff(retryAfter:now:)`).
+    ///     (see ``RetryBackoff/isWaiting(_:now:)``).
     public static func fetch(
         isRecoverableFromCloud: Bool,
         transferInFlight: @autoclosure () -> Bool,
@@ -116,20 +108,5 @@ public enum RemoteAddGate {
         guard !transferInFlight() else { return .transferInFlight }
         if backingOff() { return .backingOff }
         return .fetch
-    }
-
-    /// Whether a failed fetch is still inside its backoff window.
-    ///
-    /// The window is open strictly before `retryAfter`: at exactly
-    /// `retryAfter` the fetch may be retried. A source with no recorded
-    /// failure (`nil`) is never backing off.
-    ///
-    /// - Parameters:
-    ///   - retryAfter: Earliest time the next attempt is allowed, if a
-    ///     failure is recorded.
-    ///   - now: Current time (injected for tests).
-    public static func isBackingOff(retryAfter: Date?, now: Date) -> Bool {
-        guard let retryAfter else { return false }
-        return retryAfter > now
     }
 }

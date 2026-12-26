@@ -92,20 +92,20 @@ public struct RetryBackoff: Equatable, Sendable {
     }
 
     /// Consecutive failures recorded for `key`; 0 when there are none.
-    public func failureCount(_ key: String) -> Int {
+    func failureCount(_ key: String) -> Int {
         failures[key]?.count ?? 0
     }
 
     /// When `key` may next be tried; `nil` when it has no recorded failure.
-    public func retryTime(_ key: String) -> Date? {
+    func retryTime(_ key: String) -> Date? {
         failures[key]?.retryAfter
     }
 
     /// The record kept for `key`; `nil` when it has no recorded failure.
-    public func failure(_ key: String) -> Failure? {
+    func failure(_ key: String) -> Failure? {
         failures[key]
     }
 
     /// `true` when no key has a recorded failure.
-    public var isEmpty: Bool { failures.isEmpty }
+    var isEmpty: Bool { failures.isEmpty }
 }

@@ -129,10 +129,10 @@ public struct RemoteDeleteTracker: Sendable {
     /// Per source: the import end that was current when it was last
     /// verified against CloudKit, so each is re-verified at most once per
     /// completed import.
-    public private(set) var verifiedAfter: [String: Date]
+    private(set) var verifiedAfter: [String: Date]
 
     /// Sources already reported as kept because they were never uploaded.
-    public private(set) var reportedUnrecoverable: Set<String>
+    private(set) var reportedUnrecoverable: Set<String>
 
     public init() {
         pending = [:]

@@ -27,11 +27,11 @@ public enum SourcePathRules {
     /// Longest source id accepted, in UTF-8 bytes. Leaves room for an app
     /// to derive record or file names from the id without passing the
     /// 255-byte limit of a file name.
-    public static let maximumSourceIDLength = 128
+    static let maximumSourceIDLength = 128
 
     /// Whether `name` is exactly one level of a path: not empty, not "."
     /// and not "..", and containing neither "/" nor a NUL byte.
-    public static func isSingleComponent(_ name: String) -> Bool {
+    static func isSingleComponent(_ name: String) -> Bool {
         let bytes = name.utf8
         guard !bytes.isEmpty, !bytes.contains(where: { $0 == 0x2F || $0 == 0 }) else {
             return false
@@ -42,8 +42,8 @@ public enum SourcePathRules {
     /// Whether `id` can name a source's folder directly inside the
     /// library's root.
     ///
-    /// An id is 1 to ``maximumSourceIDLength`` bytes, each an ASCII letter,
-    /// a digit, ".", "_" or "-", and the first is not ".".
+    /// An id is 1 to 128 bytes, each an ASCII letter, a digit, ".", "_" or
+    /// "-", and the first is not ".".
     ///
     /// The rule lists what is allowed rather than what is not. Besides
     /// ruling out an empty id, ".", ".." and "/", that leaves no room for
@@ -66,9 +66,9 @@ public enum SourcePathRules {
     }
 
     /// Whether `name` can name a file directly inside the folder it is
-    /// appended to. The same as ``isSingleComponent(_:)``: a leading dot,
-    /// spaces and any length are allowed, since files a reader picks can
-    /// have them.
+    /// appended to: not empty, not "." and not "..", and containing neither
+    /// "/" nor a NUL byte. A leading dot, spaces and any length are allowed,
+    /// since files a reader picks can have them.
     public static func isUsableFileName(_ name: String) -> Bool {
         isSingleComponent(name)
     }

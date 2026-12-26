@@ -397,7 +397,7 @@ final class DictionaryService: ObservableObject {
     ///      when it resets (expired history token, expired change token,
     ///      zone gone) and only then re-imports the zone. The dictionary
     ///      stays loaded and on disk until CloudKit itself confirms that
-    ///      its manifest record is gone (see `RemoteDeletePolicy`).
+    ///      its manifest record is gone (see `RemoteDeleteTracker`).
     ///   2. **Remote adds** — new metadata with no local files → download
     ///      from CloudKit + load into memory.
     ///   3. **Remote updates** — resource counts changed on another device
@@ -579,7 +579,7 @@ final class DictionaryService: ObservableObject {
     }
 
     /// Step 1 of `processRemoteChange`: loaded dictionaries without a
-    /// metadata row. See `RemoteDeletePolicy` for the rules; only a
+    /// metadata row. See `RemoteDeleteTracker` for the rules; only a
     /// dictionary whose manifest record is confirmed gone from CloudKit is
     /// deleted locally.
     private func handleMissingMetadata(loadedIds: Set<String>, metadataIds: Set<String>) async {

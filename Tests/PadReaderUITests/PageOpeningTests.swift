@@ -1,5 +1,5 @@
 import Testing
-import PadReaderCore
+@testable import PadReaderCore
 @testable import PadReaderUI
 
 /// Pins the two rules that change the list of open pages: `open` weighs a

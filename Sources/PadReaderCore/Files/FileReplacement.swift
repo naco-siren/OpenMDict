@@ -53,14 +53,14 @@ public enum FileReplacement {
     /// Where the new version of `file` is staged: `.<name>.updating` in the
     /// same folder, built as
     /// `file.deletingLastPathComponent().appendingPathComponent(".\(file.lastPathComponent).updating")`.
-    public static func stagedURL(for file: URL) -> URL {
+    static func stagedURL(for file: URL) -> URL {
         file.deletingLastPathComponent().appendingPathComponent(".\(file.lastPathComponent).updating")
     }
 
     /// Where the old version of `file` is kept after a swap:
     /// `.<name>.previous` in the same folder, built as
     /// `file.deletingLastPathComponent().appendingPathComponent(".\(file.lastPathComponent).previous")`.
-    public static func previousURL(for file: URL) -> URL {
+    static func previousURL(for file: URL) -> URL {
         file.deletingLastPathComponent().appendingPathComponent(".\(file.lastPathComponent).previous")
     }
 
@@ -179,9 +179,8 @@ public enum FileReplacement {
     ///    `".previous"`).
     /// 4. Anything else is `.notALeftover`.
     ///
-    /// Nothing checks that the name was made by `stagedURL(for:)` or
-    /// `previousURL(for:)`, so some names give answers a caller must be
-    /// ready for:
+    /// Nothing checks that the name was made by this type, so some names
+    /// give answers a caller must be ready for:
     ///
     /// - `".updating"` is `.staged`: the leading dot and the suffix may be
     ///   the same dot.

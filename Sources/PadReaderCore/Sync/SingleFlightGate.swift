@@ -27,10 +27,10 @@ public struct SingleFlightGate: Equatable, Sendable {
 
     /// `true` between a `begin()` that returned `true` and the next
     /// `finish()` or `reset()`.
-    public private(set) var isRunning: Bool
+    private(set) var isRunning: Bool
     /// `true` when at least one trigger arrived while a pass was running
     /// and the follow-up it asked for has not been handed out yet.
-    public private(set) var hasPendingRerun: Bool
+    private(set) var hasPendingRerun: Bool
 
     /// An idle gate: nothing running, nothing pending.
     public init() {

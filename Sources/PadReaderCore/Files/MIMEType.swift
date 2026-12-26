@@ -17,7 +17,7 @@ public enum MIMEType {
     public static let fallback = "application/octet-stream"
 
     /// MIME type for a file extension (without the dot, any case).
-    public static func forPathExtension(_ pathExtension: String) -> String {
+    static func forPathExtension(_ pathExtension: String) -> String {
         switch pathExtension.lowercased() {
         case "css":  return "text/css"
         case "js":   return "application/javascript"

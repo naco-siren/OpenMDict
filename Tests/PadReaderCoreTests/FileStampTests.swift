@@ -70,16 +70,8 @@ private struct FSTOracleService {
 
 // MARK: - The same three functions on the framework types
 
-/// How the stamp-guarded function writes: through `encoded()` and its own
-/// `Data.write`, or through `write(to:)`.
-enum FSTWriteForm: CaseIterable, Sendable {
-    case encodedThenDataWrite
-    case writeTo
-}
-
 private struct FSTNewService {
     var source: FSTSource
-    var form: FSTWriteForm = .encodedThenDataWrite
 
     func recorded() -> String? {
         guard let fileName = source.loadManifest(),
@@ -94,17 +86,10 @@ private struct FSTNewService {
     }
 
     func record(_ hash: String, stamp: FileStamp) {
-        switch form {
-        case .encodedThenDataWrite:
-            guard let fileName = source.loadManifest(),
-                  FileStamp.of(source.mainURL(fileName: fileName)) == stamp,
-                  let data = try? StampedContentHash(hash: hash, stamp: stamp).encoded() else { return }
-            try? data.write(to: source.hashURL, options: .atomic)
-        case .writeTo:
-            guard let fileName = source.loadManifest(),
-                  FileStamp.of(source.mainURL(fileName: fileName)) == stamp else { return }
-            StampedContentHash(hash: hash, stamp: stamp).write(to: source.hashURL)
-        }
+        guard let fileName = source.loadManifest(),
+              FileStamp.of(source.mainURL(fileName: fileName)) == stamp,
+              let data = try? StampedContentHash(hash: hash, stamp: stamp).encoded() else { return }
+        try? data.write(to: source.hashURL, options: .atomic)
     }
 }
 
@@ -160,14 +145,14 @@ private struct FSTPair {
     var old: FSTOracleService
     var new: FSTNewService
 
-    init(in base: URL, named name: String, form: FSTWriteForm = .encodedThenDataWrite) throws {
+    init(in base: URL, named name: String) throws {
         let root = base.appendingPathComponent(name, isDirectory: true)
         let oldFolder = root.appendingPathComponent("old", isDirectory: true)
         let newFolder = root.appendingPathComponent("new", isDirectory: true)
         try FileManager.default.createDirectory(at: oldFolder, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: newFolder, withIntermediateDirectories: true)
         old = FSTOracleService(source: FSTSource(folder: oldFolder))
-        new = FSTNewService(source: FSTSource(folder: newFolder), form: form)
+        new = FSTNewService(source: FSTSource(folder: newFolder))
     }
 
     private var folders: [URL] { [old.source.folder, new.source.folder] }
@@ -305,8 +290,8 @@ final class FileStampTests {
         try? FileManager.default.removeItem(at: base)
     }
 
-    private func pair(_ name: String = "pair", form: FSTWriteForm = .encodedThenDataWrite) throws -> FSTPair {
-        try FSTPair(in: base, named: name, form: form)
+    private func pair(_ name: String = "pair") throws -> FSTPair {
+        try FSTPair(in: base, named: name)
     }
 
     private func scratch(_ name: String) throws -> URL {
@@ -522,9 +507,8 @@ final class FileStampTests {
         #expect(record.hash(ifCurrentFor: FileStamp(size: 3, modified: fstWhole)) == fstHashUpper)
     }
 
-    @Test("A stamp whose date is not finite cannot be encoded, by either type, and write reports false")
-    func nonFiniteStampIsNotWritten() throws {
-        let folder = try scratch("non-finite")
+    @Test("A stamp whose date is not finite cannot be encoded, by either type")
+    func nonFiniteStampIsNotEncoded() throws {
         for modified in [Double.nan, Double.infinity, -Double.infinity] {
             let stamp = FileStamp(size: 1, modified: modified)
             let record = StampedContentHash(hash: fstHashLower, stamp: stamp)
@@ -532,45 +516,22 @@ final class FileStampTests {
             #expect(throws: (any Error).self) {
                 try JSONEncoder().encode(FSTOracleRecord(sha256: fstHashLower, stamp: fstOracle(stamp)))
             }
-            let url = folder.appendingPathComponent("record-\(modified).json")
-            let written = record.write(to: url)
-            #expect(!written)
-            #expect(!FileManager.default.fileExists(atPath: url.path))
         }
     }
 
-    // MARK: read(at:) and write(to:)
+    // MARK: read(at:)
 
-    @Test("write then read gives the record back; write replaces what was there and leaves nothing else behind")
-    func writeThenRead() throws {
+    @Test("read gives back the record whose encoding is in the file, and the new one once that is replaced")
+    func readWhatWasWritten() throws {
         let folder = try scratch("write-read")
         let url = folder.appendingPathComponent(".record.json")
         let first = StampedContentHash(hash: fstHashUpper, stamp: FileStamp(size: 9, modified: fstFraction))
-        let wroteFirst = first.write(to: url)
-        #expect(wroteFirst)
+        try first.encoded().write(to: url, options: .atomic)
         #expect(StampedContentHash.read(at: url) == first)
-        // The file holds one encoding of the record. The encoder does not
-        // promise an order for the keys, so the bytes are compared by
-        // what they decode to and by their length, which no order changes.
-        let onDisk = try Data(contentsOf: url)
-        #expect(try JSONDecoder().decode(StampedContentHash.self, from: onDisk) == first)
-        #expect(try onDisk.count == first.encoded().count)
 
         let second = StampedContentHash(hash: fstOtherHash, stamp: FileStamp(size: 10, modified: fstLater))
-        let wroteSecond = second.write(to: url)
-        #expect(wroteSecond)
+        try second.encoded().write(to: url, options: .atomic)
         #expect(StampedContentHash.read(at: url) == second)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == [".record.json"])
-    }
-
-    @Test("write into a folder that does not exist reports false and creates nothing")
-    func writeWithoutFolder() throws {
-        let folder = try scratch("write-no-folder")
-        let url = folder.appendingPathComponent("absent/.record.json")
-        let record = StampedContentHash(hash: fstHashLower, stamp: FileStamp(size: 9, modified: fstWhole))
-        let written = record.write(to: url)
-        #expect(!written)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
     }
 
     @Test("read gives nil for nothing, a folder, an empty file, other bytes and JSON of another shape")
@@ -614,9 +575,9 @@ final class FileStampTests {
 
     // MARK: The three functions, old against new
 
-    @Test("No record: nothing is reported, and recording then reports the lowercased hash", arguments: FSTWriteForm.allCases)
-    func noRecordThenRecord(form: FSTWriteForm) throws {
-        let pair = try pair("no-record-\(form)", form: form)
+    @Test("No record: nothing is reported, and recording then reports the lowercased hash")
+    func noRecordThenRecord() throws {
+        let pair = try pair("no-record")
         pair.putMain(size: 100, modified: fstWhole)
         #expect(pair.agree("before") == nil)
         #expect(pair.recordExists() == (false, false))
@@ -626,9 +587,9 @@ final class FileStampTests {
         #expect(pair.recordExists() == (true, true))
     }
 
-    @Test("A record that cannot be decoded reports nothing and is replaced by the next recording", arguments: FSTWriteForm.allCases)
-    func corruptRecord(form: FSTWriteForm) throws {
-        let pair = try pair("corrupt-\(form)", form: form)
+    @Test("A record that cannot be decoded reports nothing and is replaced by the next recording")
+    func corruptRecord() throws {
+        let pair = try pair("corrupt")
         pair.putMain(size: 100, modified: fstWhole)
         for text in fstBrokenRecords {
             pair.plantRecord(Data(text.utf8))
@@ -638,9 +599,9 @@ final class FileStampTests {
         }
     }
 
-    @Test("A folder where the record should be: nothing is reported, and both sides do the same when recording", arguments: FSTWriteForm.allCases)
-    func directoryAtRecordPath(form: FSTWriteForm) throws {
-        let pair = try pair("record-directory-\(form)", form: form)
+    @Test("A folder where the record should be: nothing is reported, and both sides do the same when recording")
+    func directoryAtRecordPath() throws {
+        let pair = try pair("record-directory")
         pair.putMain(size: 100, modified: fstWhole)
         pair.plantDirectoryAtRecord()
         #expect(pair.agree("planted") == nil)
@@ -648,9 +609,9 @@ final class FileStampTests {
         pair.agree("after recording")
     }
 
-    @Test("A record for an older stamp reports nothing: size changed, date changed, both", arguments: FSTWriteForm.allCases)
-    func staleRecord(form: FSTWriteForm) throws {
-        let pair = try pair("stale-\(form)", form: form)
+    @Test("A record for an older stamp reports nothing: size changed, date changed, both")
+    func staleRecord() throws {
+        let pair = try pair("stale")
 
         pair.putMain(size: 100, modified: fstWhole)
         pair.record(fstHashLower)
@@ -688,9 +649,9 @@ final class FileStampTests {
         #expect(pair.agree() == fstHashUpper)
     }
 
-    @Test("Main file missing: nothing is reported, nothing is recorded, and an existing record is left alone", arguments: FSTWriteForm.allCases)
-    func mainFileMissing(form: FSTWriteForm) throws {
-        let pair = try pair("missing-\(form)", form: form)
+    @Test("Main file missing: nothing is reported, nothing is recorded, and an existing record is left alone")
+    func mainFileMissing() throws {
+        let pair = try pair("missing")
 
         // Never there.
         pair.record(fstHashLower)
@@ -715,9 +676,9 @@ final class FileStampTests {
         #expect(pair.agree("put back") == fstHashLower)
     }
 
-    @Test("Manifest missing: nothing is reported or recorded, whatever is on disk", arguments: FSTWriteForm.allCases)
-    func manifestMissing(form: FSTWriteForm) throws {
-        var pair = try pair("no-manifest-\(form)", form: form)
+    @Test("Manifest missing: nothing is reported or recorded, whatever is on disk")
+    func manifestMissing() throws {
+        var pair = try pair("no-manifest")
         pair.putMain(size: 100, modified: fstWhole)
         pair.record(fstHashLower)
         #expect(pair.agree("with manifest") == fstHashLower)
@@ -736,9 +697,9 @@ final class FileStampTests {
         #expect(pair.agree("other name") == nil)
     }
 
-    @Test("File replaced between the stamp and the write: the stamp-guarded function does not write", arguments: FSTWriteForm.allCases)
-    func replacedWhileHashing(form: FSTWriteForm) throws {
-        let pair = try pair("replaced-\(form)", form: form)
+    @Test("File replaced between the stamp and the write: the stamp-guarded function does not write")
+    func replacedWhileHashing() throws {
+        let pair = try pair("replaced")
         pair.putMain(size: 100, modified: fstWhole)
         let taken = try #require(pair.stamps().new)
         #expect(fstPlain(pair.stamps().old) == taken)
@@ -784,9 +745,9 @@ final class FileStampTests {
         #expect(pair.agree() == fstHashLower)
     }
 
-    @Test("Sub-second modification dates: the record matches the exact date and no other", arguments: FSTWriteForm.allCases)
-    func subSecondDates(form: FSTWriteForm) throws {
-        let pair = try pair("sub-second-\(form)", form: form)
+    @Test("Sub-second modification dates: the record matches the exact date and no other")
+    func subSecondDates() throws {
+        let pair = try pair("sub-second")
         for modified in [fstFraction, 1_700_000_000.123456, 1_700_000_000.999999, 1_234_567_890.000001] {
             pair.removeRecord()
             pair.putMain(size: 100, modified: modified)
@@ -804,9 +765,9 @@ final class FileStampTests {
         }
     }
 
-    @Test("A folder at the main file's path is stamped and recorded like a file, by both sides", arguments: FSTWriteForm.allCases)
-    func directoryAtMainPath(form: FSTWriteForm) throws {
-        let pair = try pair("main-directory-\(form)", form: form)
+    @Test("A folder at the main file's path is stamped and recorded like a file, by both sides")
+    func directoryAtMainPath() throws {
+        let pair = try pair("main-directory")
         pair.putDirectoryAtMain(modified: fstWhole)
         #expect(pair.agree("before") == nil)
         pair.record(fstHashUpper)
@@ -819,9 +780,9 @@ final class FileStampTests {
         pair.agree("file instead")
     }
 
-    @Test("The source's folder is gone: nothing is reported, nothing is created", arguments: FSTWriteForm.allCases)
-    func folderGone(form: FSTWriteForm) throws {
-        let pair = try pair("folder-gone-\(form)", form: form)
+    @Test("The source's folder is gone: nothing is reported, nothing is created")
+    func folderGone() throws {
+        let pair = try pair("folder-gone")
         pair.putMain(size: 100, modified: fstWhole)
         pair.record(fstHashLower)
         pair.removeFolders()
@@ -834,9 +795,9 @@ final class FileStampTests {
     }
 
     @Test("A fixed sequence of 600 mixed steps leaves both sides with the same answers and the same disk",
-          arguments: FSTWriteForm.allCases, [0x0F11_E57A_4D00_0001 as UInt64, 0x0F11_E57A_4D00_0002, 0x0F11_E57A_4D00_0003])
-    func mixedSequence(form: FSTWriteForm, seed: UInt64) throws {
-        var pair = try pair("mixed-\(form)-\(seed)", form: form)
+          arguments: [0x0F11_E57A_4D00_0001 as UInt64, 0x0F11_E57A_4D00_0002, 0x0F11_E57A_4D00_0003])
+    func mixedSequence(seed: UInt64) throws {
+        var pair = try pair("mixed-\(seed)")
         var random = FSTSplitMix64(state: seed)
         // Few sizes and dates, so that stamps often match by chance.
         let sizes = [0, 1, 7, 4096]

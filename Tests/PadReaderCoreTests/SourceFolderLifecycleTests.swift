@@ -322,7 +322,6 @@ final class SourceFolderLifecycleTests {
         #expect(lib.isComplete(id))
         #expect(lib.hasAnySource)
         #expect(lib.localDecision(id, now: now) == .loadLocal)
-        #expect(!lib.localDecision(id, now: now).considersFetch)
     }
 
     @Test("Sweeping the staging folder removes staged fetches and no installed source")
@@ -378,7 +377,6 @@ final class SourceFolderLifecycleTests {
         try lib.setModified(now.addingTimeInterval(-601), of: dir)
         #expect(lib.isAbandoned(id, now: now))
         #expect(lib.localDecision(id, now: now) == .clearLeftoversThenConsiderFetch)
-        #expect(lib.localDecision(id, now: now).considersFetch)
 
         // A folder dated in the future is not abandoned.
         try lib.setModified(now.addingTimeInterval(86_400), of: dir)

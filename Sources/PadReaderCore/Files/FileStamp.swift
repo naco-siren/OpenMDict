@@ -19,15 +19,14 @@
 //  the same modification date have equal stamps. A stamp says "very likely
 //  unchanged", not "identical".
 //
-//  What stays with the caller: where the record file is, which file it
-//  describes, and when to hash. Nothing here creates a folder, removes a
-//  file or logs.
+//  What stays with the caller: where the record file is, writing it, which
+//  file it describes, and when to hash. Nothing here writes or removes a
+//  file, or logs.
 //
 //  The rules, which callers rely on:
 //
 //  - `FileStamp.of` makes exactly one file-system call. `read(at:)` makes
-//    one read; `write(to:)` makes one write, through a temporary file that
-//    is then renamed over the old one.
+//    one read.
 //  - Stamps are compared with `==` on both members. The modification date
 //    is kept as the `Double` the system reports, fraction included, and is
 //    never rounded: a date that differs by a fraction of a second is a
@@ -121,30 +120,15 @@ public struct StampedContentHash: Codable, Equatable, Sendable {
         return record
     }
 
-    // MARK: - Writing
+    // MARK: - Encoding
 
     /// The bytes of the record's file: `JSONEncoder()` with its default
     /// settings. Throws only for a stamp whose modification date is not a
     /// finite number, which JSON cannot hold.
+    ///
+    /// Write them with `Data.write(to:options: .atomic)`, so that a kill
+    /// leaves either the old record or the new one, never a part of one.
     public func encoded() throws -> Data {
         try JSONEncoder().encode(self)
-    }
-
-    /// Writes the record to the file at `url`, replacing what is there.
-    ///
-    /// Two steps, the second only when the first succeeded: `encoded()`,
-    /// then `Data.write(to:options: .atomic)`. No folder is created.
-    ///
-    /// - Returns: `true` when the file was written. `false` when encoding
-    ///   or the write threw; the item at the path is then left as it was.
-    @discardableResult
-    public func write(to url: URL) -> Bool {
-        guard let data = try? encoded() else { return false }
-        do {
-            try data.write(to: url, options: .atomic)
-            return true
-        } catch {
-            return false
-        }
     }
 }

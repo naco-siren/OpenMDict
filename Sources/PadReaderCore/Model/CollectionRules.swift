@@ -3,8 +3,8 @@
 //  PadReaderCore
 //
 //  The rules for editing the list of collections and the members of one
-//  collection: which names are free, which collections the user may rename,
-//  delete or move, and which stored members a device can show.
+//  collection: which names are free, how the user's order is applied, and
+//  which stored members a device can show.
 //
 //  Why these are rules rather than plain array edits:
 //
@@ -71,8 +71,8 @@ public enum CollectionRules {
     ///
     /// This does not check that `id` names a collection the user may rename.
     /// A caller for which a missing or default collection is a silent no-op
-    /// must make that check first (see ``userCollectionIndex(of:in:)``) and
-    /// only then call this.
+    /// must first look for a collection with that id that is not the
+    /// default, and only then call this.
     ///
     /// - Parameters:
     ///   - proposed: The name as typed.
@@ -93,30 +93,6 @@ public enum CollectionRules {
     }
 
     // MARK: - The list of collections
-
-    /// Position of the collection the user may edit under `id`: the first
-    /// one with that id that is not the default. `nil` when there is none,
-    /// which callers treat as "nothing to do".
-    public static func userCollectionIndex(
-        of id: String,
-        in collections: [(id: String, isDefault: Bool)]
-    ) -> Int? {
-        collections.firstIndex(where: { $0.id == id && !$0.isDefault })
-    }
-
-    /// Positions of the collections that remain after the user deletes the
-    /// one named `id`, in their current order.
-    ///
-    /// Every user collection with that id is removed. A default collection
-    /// is never removed, so asking to delete it returns every position.
-    public static func indicesAfterDeleting(
-        _ id: String,
-        from collections: [(id: String, isDefault: Bool)]
-    ) -> [Int] {
-        collections.indices.filter { index in
-            !(collections[index].id == id && !collections[index].isDefault)
-        }
-    }
 
     /// The new arrangement of the collections after the user reorders the
     /// ones they made, as positions into `collections`.
@@ -141,30 +117,7 @@ public enum CollectionRules {
         return defaults + reordered
     }
 
-    /// ``reorderedIndices(of:userOrder:)`` expressed as ids, for callers
-    /// whose collection ids are unique.
-    public static func reordered(
-        currentIDs: [(id: String, isDefault: Bool)],
-        userOrder: [String]
-    ) -> [String] {
-        reorderedIndices(of: currentIDs, userOrder: userOrder).map { currentIDs[$0].id }
-    }
-
     // MARK: - Members of one collection
-
-    /// The members after adding `member` at the end, or `nil` when it is
-    /// already a member and nothing must change (nor be persisted).
-    public static func appending(_ member: String, to members: [String]) -> [String]? {
-        guard !members.contains(member) else { return nil }
-        return members + [member]
-    }
-
-    /// The members after removing every occurrence of `member`. The input is
-    /// returned unchanged when it is not a member; callers still treat that
-    /// as an edit.
-    public static func removing(_ member: String, from members: [String]) -> [String] {
-        members.filter { $0 != member }
-    }
 
     /// The stored members a device can show: those whose source is loaded.
     /// Stored order is kept, and a member stored twice is returned twice.

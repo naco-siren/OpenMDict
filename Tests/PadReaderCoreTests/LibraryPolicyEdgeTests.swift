@@ -246,59 +246,6 @@ struct LibraryPolicyEdgeCollectionRulesTests {
         #expect(conflict != CollectionRules.NameConflict(name: "latin"))
     }
 
-    @Test("Deleting an id shared by a default and a user collection removes only the user one")
-    func deleteSharedId() {
-        let list: [(id: String, isDefault: Bool)] = [
-            (id: "x", isDefault: true),
-            (id: "x", isDefault: false),
-            (id: "y", isDefault: false),
-        ]
-        #expect(CollectionRules.indicesAfterDeleting("x", from: list) == [0, 2])
-        #expect(CollectionRules.userCollectionIndex(of: "x", in: list) == 1)
-    }
-
-    @Test("userCollectionIndex and indicesAfterDeleting agree on every short list")
-    func deleteAgreesWithLookup() {
-        let cells: [(id: String, isDefault: Bool)] = [
-            (id: "a", isDefault: false),
-            (id: "a", isDefault: true),
-            (id: "b", isDefault: false),
-            (id: "b", isDefault: true),
-        ]
-        var lists: [[(id: String, isDefault: Bool)]] = [[]]
-        var frontier: [[(id: String, isDefault: Bool)]] = [[]]
-        for _ in 0..<3 {
-            var next: [[(id: String, isDefault: Bool)]] = []
-            for list in frontier {
-                for cell in cells {
-                    next.append(list + [cell])
-                }
-            }
-            lists += next
-            frontier = next
-        }
-        #expect(lists.count == 85)
-
-        var failures: [String] = []
-        for list in lists {
-            for target in ["a", "b", "c"] {
-                let survivors = CollectionRules.indicesAfterDeleting(target, from: list)
-                let first = CollectionRules.userCollectionIndex(of: target, in: list)
-                let removed = Set(list.indices).subtracting(survivors)
-                let consistent = survivors == survivors.sorted()
-                    && Set(survivors).count == survivors.count
-                    && (first == nil) == removed.isEmpty
-                    && removed.min() == first
-                    && removed.allSatisfy { list[$0].id == target && !list[$0].isDefault }
-                    && survivors.allSatisfy { list[$0].id != target || list[$0].isDefault }
-                if !consistent {
-                    failures.append("\(list) delete \(target): survivors \(survivors), first \(String(describing: first))")
-                }
-            }
-        }
-        #expect(failures.isEmpty, "\(failures.prefix(3))")
-    }
-
     @Test("Reordering without a default, with only defaults, and with ids that are not unique")
     func reorderedEdges() {
         let noDefault: [(id: String, isDefault: Bool)] = [
@@ -324,21 +271,6 @@ struct LibraryPolicyEdgeCollectionRulesTests {
         ]
         #expect(CollectionRules.reorderedIndices(of: shared, userOrder: ["x"]) == [0, 1])
         #expect(CollectionRules.reorderedIndices(of: shared, userOrder: ["x", "x"]) == [0, 1, 1])
-        #expect(CollectionRules.reordered(currentIDs: shared, userOrder: ["x"]) == ["all", "x"])
-        #expect(CollectionRules.reordered(currentIDs: [], userOrder: ["x"]) == [])
-    }
-
-    @Test("Member edits: existing duplicates survive an append, the empty id is an ordinary id, remove-then-append moves to the end")
-    func memberEdits() {
-        #expect(CollectionRules.appending("b", to: ["a", "a"]) == ["a", "a", "b"])
-        #expect(CollectionRules.appending("", to: ["a"]) == ["a", ""])
-        #expect(CollectionRules.appending("", to: ["", "a"]) == nil)
-        #expect(CollectionRules.removing("", from: ["", "a", ""]) == ["a"])
-
-        let moved = CollectionRules.appending("a", to: CollectionRules.removing("a", from: ["a", "b", "c"]))
-        #expect(moved == ["b", "c", "a"])
-        let undone = CollectionRules.removing("z", from: CollectionRules.appending("z", to: ["a", "b"]) ?? [])
-        #expect(undone == ["a", "b"])
     }
 
     @Test("A stored member that is neither loaded nor known is neither visible nor preserved")
@@ -557,8 +489,8 @@ struct LibraryPolicyEdgeRetryBackoffTests {
         #expect(failure == RetryBackoff.Failure(count: 3, retryAfter: edgeT0))
     }
 
-    @Test("isWaiting is the same question as RemoteAddGate.isBackingOff on the stored retry time")
-    func waitingAgreesWithAddGate() {
+    @Test("A key is waiting strictly before its stored retry time, and never without one")
+    func waitingFollowsRetryTime() {
         var backoff = Self.appBackoff()
         backoff.recordFailure("once", now: edgeT0)
         backoff.recordFailure("twice", now: edgeT0)
@@ -571,7 +503,7 @@ struct LibraryPolicyEdgeRetryBackoffTests {
             for offset in offsets {
                 let now = edgeAt(offset)
                 #expect(backoff.isWaiting(key, now: now)
-                        == RemoteAddGate.isBackingOff(retryAfter: backoff.retryTime(key), now: now),
+                        == (backoff.retryTime(key).map { $0 > now } ?? false),
                         "\(key) at \(offset)")
             }
         }
@@ -683,35 +615,6 @@ struct LibraryPolicyEdgeBootstrapGuardTests {
 
 @Suite
 struct LibraryPolicyEdgeRemoteAddGateTests {
-
-    @Test("A local decision goes on to the fetch question exactly when nothing usable is, or will be left, on disk")
-    func considersFetchMatchesLocalState() {
-        for folderExists in [false, true] {
-            for complete in [false, true] {
-                for abandoned in [false, true] {
-                    let decision = RemoteAddGate.local(
-                        folderExists: folderExists, isComplete: complete, isAbandoned: abandoned
-                    )
-                    let expected = !folderExists || (!complete && abandoned)
-                    #expect(decision.considersFetch == expected,
-                            "exists=\(folderExists) complete=\(complete) abandoned=\(abandoned)")
-                    // Leftovers are only ever cleared from a folder that exists.
-                    if decision == .clearLeftoversThenConsiderFetch {
-                        #expect(folderExists && !complete && abandoned)
-                    }
-                }
-            }
-        }
-    }
-
-    @Test("isBackingOff at the ends of time")
-    func backingOffExtremes() {
-        #expect(RemoteAddGate.isBackingOff(retryAfter: Date.distantFuture, now: edgeT0))
-        #expect(!RemoteAddGate.isBackingOff(retryAfter: Date.distantPast, now: edgeT0))
-        #expect(!RemoteAddGate.isBackingOff(retryAfter: nil, now: Date.distantPast))
-        #expect(!RemoteAddGate.isBackingOff(retryAfter: nil, now: Date.distantFuture))
-        #expect(!RemoteAddGate.isBackingOff(retryAfter: Date.distantFuture, now: Date.distantFuture))
-    }
 
     @Test("Fetch gate driven by a RetryBackoff: blocked until the retry time, open at it, open at once after a success")
     func fetchWithBackoffState() {

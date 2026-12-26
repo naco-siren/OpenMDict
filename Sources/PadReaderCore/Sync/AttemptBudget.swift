@@ -49,12 +49,12 @@ public struct AttemptBudget: Equatable, Sendable {
     }
 
     /// Attempts granted for `key` so far (0 ... `limit`).
-    public func attempts(_ key: String) -> Int {
+    func attempts(_ key: String) -> Int {
         spent[key, default: 0]
     }
 
     /// `true` when the next `spend(key)` would be refused.
-    public func isExhausted(_ key: String) -> Bool {
+    func isExhausted(_ key: String) -> Bool {
         spent[key, default: 0] >= limit
     }
 

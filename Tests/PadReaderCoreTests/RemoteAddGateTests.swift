@@ -53,6 +53,7 @@ private final class AddProbe {
     func isAbandoned() -> Bool { record(.askedAbandoned); return scenario.abandoned }
     func isInFlight() -> Bool { record(.askedInFlight); return scenario.inFlight }
     func failureRetryAfter() -> Date? { record(.askedFailure); return scenario.retryAfter }
+    func isBackingOff() -> Bool { failureRetryAfter().map { $0 > scenario.now } ?? false }
 
     func count(_ event: AddEvent) -> Int { events.filter { $0 == event }.count }
 }
@@ -121,7 +122,7 @@ private func gatedRemoteAdd(_ s: AddScenario, _ p: AddProbe) {
     let decision = RemoteAddGate.fetch(
         isRecoverableFromCloud: syncStatus == .synced,
         transferInFlight: p.isInFlight(),
-        backingOff: RemoteAddGate.isBackingOff(retryAfter: p.failureRetryAfter(), now: s.now)
+        backingOff: p.isBackingOff()
     )
     switch decision {
     case .notUploadedYet: p.record(.skippedNotUploaded)
@@ -197,14 +198,6 @@ struct RemoteAddGateTests {
         #expect(p.events == [.askedComplete, .askedAbandoned])
     }
 
-    @Test("local: only the two fetch-bound decisions go on to the fetch question")
-    func considersFetch() {
-        #expect(RemoteAddGate.LocalDecision.considerFetch.considersFetch)
-        #expect(RemoteAddGate.LocalDecision.clearLeftoversThenConsiderFetch.considersFetch)
-        #expect(!RemoteAddGate.LocalDecision.loadLocal.considersFetch)
-        #expect(!RemoteAddGate.LocalDecision.skip.considersFetch)
-    }
-
     // MARK: fetch
 
     @Test("fetch: every combination returns the expected decision and asks only what it needs")
@@ -228,7 +221,7 @@ struct RemoteAddGateTests {
             let decision = RemoteAddGate.fetch(
                 isRecoverableFromCloud: recoverable,
                 transferInFlight: p.isInFlight(),
-                backingOff: RemoteAddGate.isBackingOff(retryAfter: p.failureRetryAfter(), now: Self.t0)
+                backingOff: p.isBackingOff()
             )
             #expect(decision == expected, "recoverable=\(recoverable) \(p.scenario)")
             #expect(p.count(.askedInFlight) == inFlightAsked, "recoverable=\(recoverable) \(p.scenario)")
@@ -242,20 +235,9 @@ struct RemoteAddGateTests {
         _ = RemoteAddGate.fetch(
             isRecoverableFromCloud: true,
             transferInFlight: p.isInFlight(),
-            backingOff: RemoteAddGate.isBackingOff(retryAfter: p.failureRetryAfter(), now: Self.t0)
+            backingOff: p.isBackingOff()
         )
         #expect(p.events == [.askedInFlight, .askedFailure])
-    }
-
-    // MARK: isBackingOff
-
-    @Test("isBackingOff: the window is open strictly before the retry time")
-    func backoffBoundary() {
-        #expect(!RemoteAddGate.isBackingOff(retryAfter: nil, now: Self.t0))
-        #expect(RemoteAddGate.isBackingOff(retryAfter: Self.t0.addingTimeInterval(0.001), now: Self.t0))
-        #expect(RemoteAddGate.isBackingOff(retryAfter: Self.t0.addingTimeInterval(1800), now: Self.t0))
-        #expect(!RemoteAddGate.isBackingOff(retryAfter: Self.t0, now: Self.t0))
-        #expect(!RemoteAddGate.isBackingOff(retryAfter: Self.t0.addingTimeInterval(-1), now: Self.t0))
     }
 
     // MARK: the two steps together

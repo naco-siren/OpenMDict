@@ -33,7 +33,7 @@
 
 import Foundation
 
-public enum OpenPageIndex {
+enum OpenPageIndex {
 
     /// The current index after the one page at `removed` was taken out.
     ///
@@ -56,7 +56,7 @@ public enum OpenPageIndex {
     ///   - current: The current index before the removal.
     ///   - remainingCount: How many pages are left, counted after the
     ///     removal.
-    public static func afterRemoving(at removed: Int, current: Int, remainingCount: Int) -> Int {
+    static func afterRemoving(at removed: Int, current: Int, remainingCount: Int) -> Int {
         var index = current
         if removed < index {
             index -= 1
@@ -72,7 +72,7 @@ public enum OpenPageIndex {
     /// The values are not range checked: a `limit` of zero or less asks for
     /// `count - limit` pages, which is more than a list of `count` pages
     /// holds when `limit` is negative.
-    public static func excess(count: Int, limit: Int) -> Int {
+    static func excess(count: Int, limit: Int) -> Int {
         count > limit ? count - limit : 0
     }
 

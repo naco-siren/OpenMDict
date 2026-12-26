@@ -145,9 +145,7 @@ final class CollectionLifecycleHarness {
     }
 
     func rename(id: String, to newName: String) throws {
-        guard let index = CollectionRules.userCollectionIndex(
-            of: id, in: collections.map { (id: $0.id, isDefault: $0.isDefault) }
-        ) else { return }
+        guard let index = collections.firstIndex(where: { $0.id == id && !$0.isDefault }) else { return }
         let trimmed = try CollectionRules.validatedName(
             newName, forCollection: id,
             among: collections.map { (id: $0.id, name: $0.name, isDefault: $0.isDefault) }
@@ -158,10 +156,7 @@ final class CollectionLifecycleHarness {
     }
 
     func delete(id: String) {
-        let current = collections
-        collections = CollectionRules.indicesAfterDeleting(
-            id, from: current.map { (id: $0.id, isDefault: $0.isDefault) }
-        ).map { current[$0] }
+        collections.removeAll { $0.id == id && !$0.isDefault }
         persist()
     }
 
@@ -174,20 +169,16 @@ final class CollectionLifecycleHarness {
     }
 
     func addMember(_ sourceID: String, to id: String) {
-        guard let index = CollectionRules.userCollectionIndex(
-            of: id, in: collections.map { (id: $0.id, isDefault: $0.isDefault) }
-        ) else { return }
-        guard let members = CollectionRules.appending(sourceID, to: collections[index].sourceIDs) else { return }
-        collections[index].sourceIDs = members
+        guard let index = collections.firstIndex(where: { $0.id == id && !$0.isDefault }) else { return }
+        guard !collections[index].sourceIDs.contains(sourceID) else { return }
+        collections[index].sourceIDs.append(sourceID)
         collections[index].modifiedAt = stamp
         persist()
     }
 
     func removeMember(_ sourceID: String, from id: String) {
-        guard let index = CollectionRules.userCollectionIndex(
-            of: id, in: collections.map { (id: $0.id, isDefault: $0.isDefault) }
-        ) else { return }
-        collections[index].sourceIDs = CollectionRules.removing(sourceID, from: collections[index].sourceIDs)
+        guard let index = collections.firstIndex(where: { $0.id == id && !$0.isDefault }) else { return }
+        collections[index].sourceIDs.removeAll { $0 == sourceID }
         collections[index].modifiedAt = stamp
         persist()
     }

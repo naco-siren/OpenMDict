@@ -103,45 +103,7 @@ struct CollectionRulesTests {
         }
     }
 
-    // MARK: userCollectionIndex
-
-    @Test("Only a non-default collection is found; the first match wins")
-    func userCollectionIndexTable() {
-        let list: [(id: String, isDefault: Bool)] = [
-            (id: "all", isDefault: true),
-            (id: "u1", isDefault: false),
-            (id: "u2", isDefault: false),
-            (id: "u1", isDefault: false),
-            (id: "x", isDefault: true),
-            (id: "x", isDefault: false),
-        ]
-        #expect(CollectionRules.userCollectionIndex(of: "u1", in: list) == 1)
-        #expect(CollectionRules.userCollectionIndex(of: "u2", in: list) == 2)
-        #expect(CollectionRules.userCollectionIndex(of: "all", in: list) == nil)
-        #expect(CollectionRules.userCollectionIndex(of: "missing", in: list) == nil)
-        // A default collection with the id is skipped, a later user one found.
-        #expect(CollectionRules.userCollectionIndex(of: "x", in: list) == 5)
-        #expect(CollectionRules.userCollectionIndex(of: "u1", in: []) == nil)
-    }
-
-    // MARK: indicesAfterDeleting
-
-    @Test("Deleting removes every user collection with the id and never a default one")
-    func indicesAfterDeletingTable() {
-        let list: [(id: String, isDefault: Bool)] = [
-            (id: "all", isDefault: true),
-            (id: "u1", isDefault: false),
-            (id: "u2", isDefault: false),
-            (id: "u1", isDefault: false),
-        ]
-        #expect(CollectionRules.indicesAfterDeleting("u2", from: list) == [0, 1, 3])
-        #expect(CollectionRules.indicesAfterDeleting("u1", from: list) == [0, 2])
-        #expect(CollectionRules.indicesAfterDeleting("all", from: list) == [0, 1, 2, 3])
-        #expect(CollectionRules.indicesAfterDeleting("missing", from: list) == [0, 1, 2, 3])
-        #expect(CollectionRules.indicesAfterDeleting("u1", from: []) == [])
-    }
-
-    // MARK: reordered
+    // MARK: reorderedIndices
 
     static let four: [(id: String, isDefault: Bool)] = [
         (id: "all", isDefault: true),
@@ -152,22 +114,20 @@ struct CollectionRulesTests {
 
     @Test("Defaults first in their current order, then the user's order")
     func reorderedTable() {
-        let cases: [(userOrder: [String], ids: [String], indices: [Int])] = [
-            (["u3", "u1", "u2"], ["all", "u3", "u1", "u2"], [0, 3, 1, 2]),
-            (["u1", "u2", "u3"], ["all", "u1", "u2", "u3"], [0, 1, 2, 3]),
+        let cases: [(userOrder: [String], indices: [Int])] = [
+            (["u3", "u1", "u2"], [0, 3, 1, 2]),
+            (["u1", "u2", "u3"], [0, 1, 2, 3]),
             // Unknown ids are skipped.
-            (["u2", "gone", "u1", "u3"], ["all", "u2", "u1", "u3"], [0, 2, 1, 3]),
+            (["u2", "gone", "u1", "u3"], [0, 2, 1, 3]),
             // A user collection the order does not mention is dropped.
-            (["u2"], ["all", "u2"], [0, 2]),
-            ([], ["all"], [0]),
+            (["u2"], [0, 2]),
+            ([], [0]),
             // A repeated id is repeated.
-            (["u1", "u1"], ["all", "u1", "u1"], [0, 1, 1]),
+            (["u1", "u1"], [0, 1, 1]),
             // The default's id in the user order makes it appear twice.
-            (["u1", "all"], ["all", "u1", "all"], [0, 1, 0]),
+            (["u1", "all"], [0, 1, 0]),
         ]
         for c in cases {
-            #expect(CollectionRules.reordered(currentIDs: Self.four, userOrder: c.userOrder) == c.ids,
-                    "userOrder \(c.userOrder)")
             #expect(CollectionRules.reorderedIndices(of: Self.four, userOrder: c.userOrder) == c.indices,
                     "userOrder \(c.userOrder)")
         }
@@ -182,7 +142,6 @@ struct CollectionRulesTests {
             (id: "d2", isDefault: true),
         ]
         #expect(CollectionRules.reorderedIndices(of: list, userOrder: ["u2", "u1"]) == [1, 3, 2, 0])
-        #expect(CollectionRules.reordered(currentIDs: list, userOrder: ["u2", "u1"]) == ["d1", "d2", "u2", "u1"])
         #expect(CollectionRules.reorderedIndices(of: [], userOrder: ["u1"]) == [])
     }
 
@@ -197,25 +156,6 @@ struct CollectionRulesTests {
     }
 
     // MARK: members
-
-    @Test("Adding appends once; an existing member means no change at all")
-    func appendingTable() {
-        #expect(CollectionRules.appending("c", to: ["a", "b"]) == ["a", "b", "c"])
-        #expect(CollectionRules.appending("a", to: []) == ["a"])
-        #expect(CollectionRules.appending("a", to: ["a", "b"]) == nil)
-        #expect(CollectionRules.appending("b", to: ["a", "b", "b"]) == nil)
-        // Ids are compared exactly.
-        #expect(CollectionRules.appending("A", to: ["a"]) == ["a", "A"])
-    }
-
-    @Test("Removing drops every occurrence and keeps the order of the rest")
-    func removingTable() {
-        #expect(CollectionRules.removing("b", from: ["a", "b", "c"]) == ["a", "c"])
-        #expect(CollectionRules.removing("b", from: ["b", "a", "b", "c", "b"]) == ["a", "c"])
-        #expect(CollectionRules.removing("x", from: ["a", "b"]) == ["a", "b"])
-        #expect(CollectionRules.removing("x", from: []) == [])
-        #expect(CollectionRules.removing("a", from: ["a"]) == [])
-    }
 
     @Test("Visible members are the stored ones that are loaded, in stored order, duplicates kept")
     func visibleMembersTable() {
@@ -413,9 +353,10 @@ private final class RefService {
     }
 }
 
-/// The same state edited only through `CollectionRules`, the way the service
-/// is meant to call it. The rows are objects, as the app's collections are:
-/// a reorder that names one id twice lists the same object twice, and a
+/// The same state with names and order taken from `CollectionRules`, the way
+/// the service is meant to call it. Deletions and member edits need no rule
+/// and are plain array edits. The rows are objects, as the app's collections
+/// are: a reorder that names one id twice lists the same object twice, and a
 /// later edit of it shows at both places.
 private final class NewRow {
     let tag: Int
@@ -458,7 +399,7 @@ private struct NewService {
     }
 
     mutating func rename(id: String, newName: String) throws -> Bool {
-        guard let index = CollectionRules.userCollectionIndex(of: id, in: flags) else {
+        guard let index = rows.firstIndex(where: { $0.id == id && !$0.isDefault }) else {
             return false
         }
         let validated = try CollectionRules.validatedName(newName, forCollection: id, among: named)
@@ -467,8 +408,7 @@ private struct NewService {
     }
 
     mutating func delete(id: String) {
-        let current = rows
-        rows = CollectionRules.indicesAfterDeleting(id, from: flags).map { current[$0] }
+        rows.removeAll { $0.id == id && !$0.isDefault }
     }
 
     mutating func reorder(userOrder: [String]) {
@@ -477,21 +417,21 @@ private struct NewService {
     }
 
     mutating func addMember(collectionID: String, member: String) -> Bool {
-        guard let index = CollectionRules.userCollectionIndex(of: collectionID, in: flags) else {
+        guard let index = rows.firstIndex(where: { $0.id == collectionID && !$0.isDefault }) else {
             return false
         }
-        guard let members = CollectionRules.appending(member, to: rows[index].memberIDs) else {
+        guard !rows[index].memberIDs.contains(member) else {
             return false
         }
-        rows[index].memberIDs = members
+        rows[index].memberIDs.append(member)
         return true
     }
 
     mutating func removeMember(collectionID: String, member: String) -> Bool {
-        guard let index = CollectionRules.userCollectionIndex(of: collectionID, in: flags) else {
+        guard let index = rows.firstIndex(where: { $0.id == collectionID && !$0.isDefault }) else {
             return false
         }
-        rows[index].memberIDs = CollectionRules.removing(member, from: rows[index].memberIDs)
+        rows[index].memberIDs.removeAll { $0 == member }
         return true
     }
 
@@ -628,19 +568,14 @@ struct CollectionRulesDifferentialTests {
         #expect(misses > 20)
     }
 
-    @Test("reorderedIndices and reordered agree with the original")
+    @Test("reorderedIndices agrees with the original")
     func reorderedDifferential() {
         var rng = LCG(seed: 0x5EED_0003)
         for round in 0..<500 {
             var state = Self.makeState(&rng)
             let userOrder = Self.ids(&rng, from: Self.collectionIDs + ["missing"], upTo: 7)
-            let idsBefore = state.new.flags
 
             state.ref.reorderUserGroups(newOrder: userOrder)
-            let expectedIDs = state.ref.groups.map(\.id)
-            #expect(CollectionRules.reordered(currentIDs: idsBefore, userOrder: userOrder) == expectedIDs,
-                    "round \(round) userOrder \(userOrder)")
-
             state.new.reorder(userOrder: userOrder)
             #expect(Self.snapshot(state.new) == Self.snapshot(state.ref),
                     "round \(round) userOrder \(userOrder)")
