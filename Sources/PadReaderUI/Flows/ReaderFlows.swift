@@ -51,7 +51,7 @@ extension ReaderFlows {
     /// `collectionManagement` when it is not nil; any other role the app
     /// does not register gets the placeholder. Like `makeFlow`, every call
     /// builds a new instance.
-    public func resolveFlow(
+    func resolveFlow(
         _ role: FlowRole,
         presentation: ManagementPresentation
     ) -> any ManagementFlow {

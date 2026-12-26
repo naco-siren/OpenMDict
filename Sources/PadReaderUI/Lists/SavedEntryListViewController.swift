@@ -10,9 +10,9 @@
 //
 //  Why: an app lists what its user saved the same way whatever its
 //  content. It supplies the rows and removals through a
-//  SavedEntryListProvider, its wording through SavedEntryListStrings, and
-//  what a tap opens through `onSelect`. The order lasts as long as the
-//  list; choosing an order starts it newest or most opened first.
+//  SavedEntryListProvider and its wording through SavedEntryListStrings;
+//  the shells open what is tapped. The order lasts as long as the list;
+//  choosing an order starts it newest or most opened first.
 //
 
 #if os(iOS)
@@ -53,8 +53,8 @@ open class SavedEntryListViewController: UIViewController {
     // MARK: - Callbacks
 
     /// Called after a tap on a row, with the row, whether or not its source
-    /// is available; the app decides what to open.
-    public var onSelect: ((EntryRow) -> Void)?
+    /// is available; the shells open only those of a source that is.
+    var onSelect: ((EntryRow) -> Void)?
 
     // MARK: - State
 
@@ -139,7 +139,7 @@ open class SavedEntryListViewController: UIViewController {
 
     /// Reads the rows again and redraws the list. Loads the view first, so
     /// a list can be refreshed before it is shown.
-    public func reload() {
+    func reload() {
         // The data source is made when the view loads.
         loadViewIfNeeded()
 

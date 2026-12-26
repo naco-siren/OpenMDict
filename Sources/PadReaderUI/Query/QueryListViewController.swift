@@ -30,7 +30,7 @@ open class QueryListViewController: UIViewController {
     /// Called with the entry a tap on a found or history row opens.
     public var onOpen: ((QueryOpening) -> Void)?
     /// Called when the user asks for the whole history.
-    public var onViewAllHistory: (() -> Void)?
+    var onViewAllHistory: (() -> Void)?
     /// Called when the query field becomes active.
     var onSearchActivated: (() -> Void)?
     /// Called when the query field stops being active.
@@ -619,14 +619,14 @@ open class QueryListViewController: UIViewController {
     }
 
     /// Activates the field and shows the keyboard.
-    public func focusSearchBar() {
+    func focusSearchBar() {
         searchController.isActive = true
         searchController.searchBar.becomeFirstResponder()
     }
 
     /// Activates the field, shows the keyboard, and puts `text` in the
     /// field a main-queue turn later, when it is ready to take it.
-    public func focusSearchBar(withInitialText text: String) {
+    func focusSearchBar(withInitialText text: String) {
         focusSearchBar()
         DispatchQueue.main.async { [weak self] in
             self?.setSearchText(text)
@@ -663,7 +663,7 @@ open class QueryListViewController: UIViewController {
     /// Empties the field, deactivates it and clears the session. Used when
     /// another list takes over: an active search cannot move between two
     /// search controllers.
-    public func resetSearchState() {
+    func resetSearchState() {
         searchController.searchBar.text = nil
         if searchController.isActive {
             searchController.isActive = false

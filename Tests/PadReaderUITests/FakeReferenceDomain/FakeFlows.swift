@@ -1,7 +1,7 @@
 #if os(iOS)
 import UIKit
 import PadReaderCore
-import PadReaderUI
+@testable import PadReaderUI
 
 // The fake domain's management screens, and a shell that holds them the way
 // an app's shells do.

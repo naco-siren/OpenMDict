@@ -9,8 +9,8 @@
 //
 //  Why: an app lists what its user opened the same way whatever its
 //  content. It supplies the rows and removals through a
-//  HistoryListProvider, its wording through HistoryListStrings, and what a
-//  tap opens through `onSelect`.
+//  HistoryListProvider and its wording through HistoryListStrings; the
+//  shells open what is tapped.
 //
 
 #if os(iOS)
@@ -26,8 +26,8 @@ open class HistoryListViewController: UIViewController {
     // MARK: - Callbacks
 
     /// Called after a tap on a row, with the row, whether or not its source
-    /// is available; the app decides what to open.
-    public var onSelect: ((EntryRow) -> Void)?
+    /// is available; the shells open only those of a source that is.
+    var onSelect: ((EntryRow) -> Void)?
 
     // MARK: - State
 
@@ -108,7 +108,7 @@ open class HistoryListViewController: UIViewController {
 
     /// Reads the rows again and redraws the list. Loads the view first, so
     /// a list can be refreshed before it is shown.
-    public func reload() {
+    func reload() {
         // The data source is made when the view loads.
         loadViewIfNeeded()
 

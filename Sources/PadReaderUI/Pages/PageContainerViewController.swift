@@ -77,16 +77,16 @@ open class PageContainerViewController: UIViewController {
     /// Where the user was searching when the pages shown were opened from a
     /// search; pages opened from links and jump searches are recorded under
     /// it. nil when no search is in force.
-    public var lookupScope: LookupScope?
+    var lookupScope: LookupScope?
 
     /// Called when the last page closes: closed by the user, taken off by a
     /// lower page limit, moved to another window, or a restored page whose
     /// source is gone. Not called by `restorePages(_:currentIndex:)`.
-    public var onPagesEmptied: (() -> Void)?
+    var onPagesEmptied: (() -> Void)?
 
     /// Called with the selection when a jump search finds nothing in the
     /// source of the page it was made in.
-    public var onJumpSearchFallback: ((String) -> Void)?
+    var onJumpSearchFallback: ((String) -> Void)?
 
     /// Called when the search bar that highlights text in the pages appears.
     var onSearchActivated: (() -> Void)?
@@ -165,13 +165,13 @@ open class PageContainerViewController: UIViewController {
     }
 
     /// The open pages, front first.
-    public var allPages: [PageItem] { pages }
+    var allPages: [PageItem] { pages }
 
     /// The index of the page the reader is on: the page under the middle of
     /// the grid, or 0 when no page is there (unlike the grid's own
     /// `visiblePageIndex`, which is nil then); the pager's page; or, while
     /// no child is shown, the index the pager will open at.
-    public var currentPageIndex: Int {
+    var currentPageIndex: Int {
         if activeChild === grid {
             return grid.visiblePageIndex ?? 0
         } else if activeChild === pager {
@@ -689,7 +689,7 @@ open class PageContainerViewController: UIViewController {
     /// under its id is weighed against it, a waiting page has its source
     /// watched, the list is trimmed to the limit, the child shows the
     /// front page, and the container donates the page's activity.
-    public func openPage(_ page: PageItem, animated: Bool) {
+    func openPage(_ page: PageItem, animated: Bool) {
         let opened = PageOpening.open(page, in: &openPages, resetsCurrent: activeChild !== grid)
         // The page that ends up in the list: the incoming one, or the one
         // already open under the same id when that one shows more.
@@ -724,7 +724,7 @@ open class PageContainerViewController: UIViewController {
     /// pages handed over by the window's other container. Watches every
     /// source a page waits on, and once the view is loaded fills the pages
     /// whose source is ready and redraws.
-    public func restorePages(_ newPages: [PageItem], currentIndex: Int) {
+    func restorePages(_ newPages: [PageItem], currentIndex: Int) {
         writeLog("[\(instanceID)] restorePages: \(newPages.count) pages, currentIndex=\(currentIndex), isViewLoaded=\(isViewLoaded), activeChild=\(activeChild === grid ? "grid" : activeChild === pager ? "pager" : "nil")")
         // The watches of the pages being replaced do not apply to the new ones.
         sourceWatch.stopAll()

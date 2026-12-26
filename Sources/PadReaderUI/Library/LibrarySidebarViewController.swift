@@ -13,8 +13,8 @@
 //
 //  Why: what is in the library, how far each source has come and what a
 //  destination opens is the app's. It supplies a LibrarySidebarDataSource,
-//  the wording and the symbols, subclasses the sidebar to say which
-//  destinations there are, and is told by callbacks what the user picked.
+//  the wording and the symbols, and subclasses the sidebar to say which
+//  destinations there are; the shells follow what the user picks.
 //
 
 #if os(iOS)
@@ -30,9 +30,9 @@ open class LibrarySidebarViewController: UIViewController {
     // MARK: - Callbacks
 
     /// The user selected the collection with this id.
-    public var onCollectionSelected: ((String) -> Void)?
+    var onCollectionSelected: ((String) -> Void)?
     /// The user selected the source with this id, which is ready.
-    public var onSourceSelected: ((String) -> Void)?
+    var onSourceSelected: ((String) -> Void)?
     /// The user tapped a destination. The sidebar opens nothing itself.
     public var onDestinationSelected: ((SidebarDestination) -> Void)?
     /// The user asked for the details of the collection with this id.
@@ -394,7 +394,7 @@ open class LibrarySidebarViewController: UIViewController {
 
     /// Selects the collection or source of `scope` without calling back,
     /// also before the view loads.
-    public func setActive(_ scope: LookupScope) {
+    func setActive(_ scope: LookupScope) {
         if let id = scope.collectionID {
             setActiveCollection(id)
         } else if let id = scope.sourceID {

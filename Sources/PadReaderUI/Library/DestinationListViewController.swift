@@ -21,7 +21,7 @@ open class DestinationListViewController: UIViewController {
     open var destinations: [SidebarDestination] { [] }
 
     /// Called after a tap on a row, which is not kept selected.
-    public var onSelect: ((SidebarDestination) -> Void)?
+    var onSelect: ((SidebarDestination) -> Void)?
 
     private let listTitle: String
     private let selection = EntryListSelection()

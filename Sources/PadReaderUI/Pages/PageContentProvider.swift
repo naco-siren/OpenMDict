@@ -135,7 +135,7 @@ extension PageContentProvider {
     /// check the page once soon after it is arranged, not only on a later
     /// change, because a source that already has no entry gives no further
     /// signal.
-    public func page(for entry: EntryReference, sourceTitle: String) -> PageItem {
+    func page(for entry: EntryReference, sourceTitle: String) -> PageItem {
         var waiting = PageItem(entry: entry, sourceTitle: sourceTitle)
         guard let answer = pageContent(for: entry) else { return waiting }
         // `html` is non-nil exactly for loaded content; the content is not

@@ -2,7 +2,7 @@
 import Testing
 import UIKit
 import PadReaderCore
-import PadReaderUI
+@testable import PadReaderUI
 
 /// Pins how a shell gets its management screens from the factory: the
 /// order the screens resolve in, that each shell caches its own instances,
