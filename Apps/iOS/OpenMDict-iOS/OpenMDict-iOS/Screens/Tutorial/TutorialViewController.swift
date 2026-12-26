@@ -571,17 +571,8 @@ final class TutorialViewController: UIViewController {
         let mgmtVC = CompactManagementViewController()
         embeddedMgmtVC = mgmtVC
 
-        // All taps are no-ops — step 0 uses tapCoachingButton
-        let noop: () -> Void = {}
-        mgmtVC.onImportSelected = noop
-        mgmtVC.onAddGroupSelected = noop
-        mgmtVC.onDownloadPresetsSelected = noop
-        mgmtVC.onChangeAppIconSelected = noop
-        mgmtVC.onTroubleshootSelected = noop
-        mgmtVC.onAICoachSelected = noop
-        mgmtVC.onAppSettingsSelected = noop
-        mgmtVC.onNewUserGuideSelected = noop
-
+        // Its rows have no handler, so a tap does nothing: step 0 uses
+        // tapCoachingButton.
         let navWrapper = UINavigationController(rootViewController: mgmtVC)
         navWrapper.navigationBar.prefersLargeTitles = true
         embeddedGuideNav = navWrapper
@@ -600,22 +591,16 @@ final class TutorialViewController: UIViewController {
             guard editing else { return }
             self?.handleUserAction(.tapEditButton)
         }
-        sidebarVC.onDictionaryInfoSelected = { [weak self] _ in
+        sidebarVC.onSourceInfoSelected = { [weak self] _ in
             self?.handleUserAction(.tapDictInfoButton)
         }
-
-        // All other callbacks are no-ops
-        sidebarVC.onGroupSelected = { _ in }
-        sidebarVC.onDictionarySelected = { _ in }
-        sidebarVC.onImportDictionarySelected = {}
-        sidebarVC.onAddGroupSelected = {}
-        sidebarVC.onBookmarksSelected = {}
-        sidebarVC.onLookupHistorySelected = {}
-        sidebarVC.onManagePresetsSelected = {}
-        sidebarVC.onNewUserGuideSelected = {}
-        sidebarVC.onChangeAppIconSelected = {}
-        sidebarVC.onTroubleshootSelected = {}
-        sidebarVC.onAICoachSelected = {}
+        // Of the other rows only the settings row leads anywhere, and only
+        // while no coaching mark covers the sidebar.
+        sidebarVC.onDestinationSelected = { destination in
+            guard OpenMDictDestination(rawValue: destination.id) == .settings,
+                  let url = URL(string: UIApplication.openSettingsURLString) else { return }
+            UIApplication.shared.open(url)
+        }
 
         return sidebarVC
     }
@@ -900,7 +885,7 @@ final class TutorialViewController: UIViewController {
         }
 
         // Wire group info button to advance step
-        sidebarVC.onGroupInfoSelected = { [weak self] _ in
+        sidebarVC.onCollectionInfoSelected = { [weak self] _ in
             self?.handleUserAction(.tapGroupInfoButton)
         }
 

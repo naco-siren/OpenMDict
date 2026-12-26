@@ -29,11 +29,4 @@ final class BookmarkListViewController: SavedEntryListViewController {
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
-
-    /// Called with the tapped row, whether or not its dictionary is on this
-    /// device; the shells open the article only when it is.
-    var onBookmarkSelected: ((EntryRow) -> Void)? {
-        get { onSelect }
-        set { onSelect = newValue }
-    }
 }

@@ -3,11 +3,9 @@
 //  OpenMDict-iOS
 //
 //  OpenMDict's wording for PadReaderUI's bookmarks and lookup history
-//  lists, from the existing L10n strings, and the names the shells use for
-//  a row's word, dictionary and availability.
+//  lists, from the existing L10n strings.
 //
 
-import PadReaderCore
 import PadReaderUI
 
 extension SavedEntryListStrings {
@@ -50,13 +48,4 @@ extension HistoryListStrings {
             dateTitle: { $0.openMDictTitle }
         )
     }
-}
-
-/// The shells' names for a row: its word (the entry's key), its
-/// dictionary's id and name, and whether that dictionary is on this device.
-extension EntryRow {
-    nonisolated var word: String { entry.key }
-    nonisolated var dictId: String { entry.sourceID }
-    nonisolated var dictName: String { sourceTitle }
-    nonisolated var isDictAvailable: Bool { isSourceAvailable }
 }

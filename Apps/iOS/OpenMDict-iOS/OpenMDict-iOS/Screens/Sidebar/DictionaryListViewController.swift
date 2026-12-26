@@ -13,34 +13,6 @@ import UIKit
 
 class DictionaryListViewController: LibrarySidebarViewController {
 
-    // MARK: - Callbacks
-
-    var onGroupSelected: ((MDicts) -> Void)?
-    var onDictionarySelected: ((MDict) -> Void)?
-    var onImportDictionarySelected: (() -> Void)?
-    /// Receives the dictionary's id.
-    var onDictionaryInfoSelected: ((String) -> Void)? {
-        get { onSourceInfoSelected }
-        set { onSourceInfoSelected = newValue }
-    }
-    /// Receives the group's id.
-    var onGroupInfoSelected: ((String) -> Void)? {
-        get { onCollectionInfoSelected }
-        set { onCollectionInfoSelected = newValue }
-    }
-    var onAddGroupSelected: (() -> Void)?
-    var onBookmarksSelected: (() -> Void)?
-    var onLookupHistorySelected: (() -> Void)?
-    var onManagePresetsSelected: (() -> Void)?
-    var onNewUserGuideSelected: (() -> Void)?
-    var onChangeAppIconSelected: (() -> Void)?
-    /// "Article Search Indexing" tapped (row only shown on iOS 26+).
-    var onArticleIndexSelected: (() -> Void)?
-    var onTroubleshootSelected: (() -> Void)?
-    var onAICoachSelected: (() -> Void)?
-    /// The article-embedding throughput test, offered in DEBUG builds only.
-    var onArticleEmbedPOCSelected: (() -> Void)?
-
     // MARK: - Data Providers
 
     private let library: OpenMDictSidebarLibrary
@@ -78,16 +50,6 @@ class DictionaryListViewController: LibrarySidebarViewController {
     init() {
         library = OpenMDictSidebarLibrary()
         super.init(dataSource: library, strings: .openMDict, symbols: .openMDict)
-
-        onCollectionSelected = { [weak self] id in
-            guard let self, let group = dictionaryProvider.group(id: id) else { return }
-            onGroupSelected?(group)
-        }
-        onSourceSelected = { [weak self] id in
-            guard let self, let dict = dictionaryProvider.dict(id: id) else { return }
-            onDictionarySelected?(dict)
-        }
-        onDestinationSelected = { [weak self] in self?.open($0) }
     }
 
     required init?(coder: NSCoder) {
@@ -121,27 +83,6 @@ class DictionaryListViewController: LibrarySidebarViewController {
         } else if let dict = dictionaryProvider.dict(id: id) {
             let message = dict.state == .loading ? L10n.loading : L10n.Sidebar.dictionaryNotLoaded
             print("⚠️ \(message): \(dict.metadata?.title ?? dict.id)")
-        }
-    }
-
-    private func open(_ destination: SidebarDestination) {
-        guard let place = OpenMDictDestination(rawValue: destination.id) else { return }
-        switch place {
-        case .aiCoach: onAICoachSelected?()
-        case .bookmarks: onBookmarksSelected?()
-        case .lookupHistory: onLookupHistorySelected?()
-        case .addGroup: onAddGroupSelected?()
-        case .importDictionary: onImportDictionarySelected?()
-        case .managePresets: onManagePresetsSelected?()
-        case .newUserGuide: onNewUserGuideSelected?()
-        case .iCloudTroubleshoot: onTroubleshootSelected?()
-        case .changeAppIcon: onChangeAppIconSelected?()
-        case .articleIndex: onArticleIndexSelected?()
-        case .articleEmbedPOC: onArticleEmbedPOCSelected?()
-        case .settings:
-            if let url = URL(string: UIApplication.openSettingsURLString) {
-                UIApplication.shared.open(url)
-            }
         }
     }
 
