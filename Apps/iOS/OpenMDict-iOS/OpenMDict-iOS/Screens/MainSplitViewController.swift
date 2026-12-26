@@ -87,6 +87,11 @@ class MainSplitViewController: UISplitViewController {
     /// (open in new window, drag & drop, handoff) rather than cold start / state restoration.
     /// Consumed on first compact entry to keep articles visible instead of popping to root.
     var isUserInitiatedScene = false
+
+    /// Runs once after the view has appeared for the first time.
+    /// Set by SceneDelegate for work that needs to know whether the layout is
+    /// compact or regular, which is not settled while the scene connects.
+    var onFirstAppearance: (() -> Void)?
     
     // MARK: - Constants
     
@@ -169,6 +174,11 @@ class MainSplitViewController: UISplitViewController {
         } else if !detailContainer.allArticles.isEmpty {
             debugLog("📱 viewDidAppear: showing secondary with \(detailContainer.allArticles.count) articles")
             show(.secondary)
+        }
+
+        if let work = onFirstAppearance {
+            onFirstAppearance = nil
+            DispatchQueue.main.async { work() }
         }
     }
     
