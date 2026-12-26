@@ -361,7 +361,7 @@ struct ReaderSplitViewControllerTests {
 
     // MARK: - Queries
 
-    @Test("Text from outside goes into the field; the query list comes back only for the field's own command")
+    @Test("Text from outside and the field's own command bring the query list back")
     func queries() {
         let (shell, window) = hosted()
         defer { unhost(window) }
@@ -373,8 +373,15 @@ struct ReaderSplitViewControllerTests {
         tap(Domain.flags)
         _ = room.log.take()
         shell.search(for: "harbour")
-        #expect(room.log.take() == ["show second", "list focus 'harbour'"])
-        #expect(shell.columns == .savedEntries)
+        #expect(room.log.take() == toQuery + ["show second", "list focus 'harbour'"])
+        #expect(shell.columns == .query)
+        shell.showHistory()
+        _ = room.log.take()
+        room.pageContainer.onJumpSearchFallback?("fog")
+        #expect(room.log.take() == toQuery + ["show second", "list focus 'fog'"])
+
+        shell.showSavedEntries()
+        _ = room.log.take()
         shell.focusQueryField()
         #expect(room.log.take() == toQuery + ["show second", "list focus"])
         shell.focusQueryField()

@@ -214,6 +214,8 @@ open class QueryListViewController: UIViewController {
     /// The clipboard's text, read when the field became active; always nil
     /// where the system asks the user first.
     private var clipboardText: String?
+    /// Activating the field, asked for while the list was off screen.
+    private var focusOnAppearance: (() -> Void)?
 
     private var sessionSubscriptions = Set<AnyCancellable>()
     private var historySubscription: AnyCancellable?
@@ -348,6 +350,13 @@ open class QueryListViewController: UIViewController {
             refreshClipboard()
             rebuildSections()
         }
+    }
+
+    public override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        let focus = focusOnAppearance
+        focusOnAppearance = nil
+        focus?()
     }
 
     // MARK: - Context and scopes
@@ -622,18 +631,38 @@ open class QueryListViewController: UIViewController {
         searchController.searchBar.text = text
     }
 
-    /// Activates the field and shows the keyboard.
+    /// Activates the field and shows the keyboard, or does so when the list
+    /// next appears.
     func focusSearchBar() {
+        whenOnScreen { [weak self] in self?.activateField() }
+    }
+
+    /// Activates the field, shows the keyboard, and puts `text` in the
+    /// field a main-queue turn later, when it is ready to take it. All of
+    /// it waits for the list to appear when it is off screen.
+    func focusSearchBar(withInitialText text: String) {
+        whenOnScreen { [weak self] in
+            self?.activateField()
+            DispatchQueue.main.async {
+                self?.setSearchText(text)
+            }
+        }
+    }
+
+    private func activateField() {
         searchController.isActive = true
         searchController.searchBar.becomeFirstResponder()
     }
 
-    /// Activates the field, shows the keyboard, and puts `text` in the
-    /// field a main-queue turn later, when it is ready to take it.
-    func focusSearchBar(withInitialText text: String) {
-        focusSearchBar()
-        DispatchQueue.main.async { [weak self] in
-            self?.setSearchText(text)
+    /// A search controller cannot be activated while its bar is in no
+    /// window, as right after the list is put back into its column. `focus`
+    /// then waits for `viewDidAppear`; of several the last one counts.
+    private func whenOnScreen(_ focus: @escaping () -> Void) {
+        if viewIfLoaded?.window != nil {
+            focusOnAppearance = nil
+            focus()
+        } else {
+            focusOnAppearance = focus
         }
     }
 

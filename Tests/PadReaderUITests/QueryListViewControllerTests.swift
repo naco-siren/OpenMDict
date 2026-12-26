@@ -744,6 +744,47 @@ struct QueryListViewControllerTests {
         try await PageInspection.waitUntil { calls == ["active", "inactive"] }
     }
 
+    @Test("A focus asked for off screen waits until the list appears, and the last one counts")
+    func focusWaits() async throws {
+        let desk = makeDesk(FakeHistory(rows: [harbour]))
+        desk.focusSearchBar(withInitialText: "harbour")
+        desk.focusSearchBar(withInitialText: "fog")
+        await mainQueueTurn()
+        #expect(!desk.isViewLoaded)
+
+        let window = host(desk)
+        defer { unhost(window) }
+        try await PageInspection.waitUntil { desk.isSearchBarActive && desk.searchController.searchBar.text == "fog" }
+
+        // It was used up: appearing again does not activate the field.
+        desk.resetSearchState()
+        desk.beginAppearanceTransition(false, animated: false)
+        desk.endAppearanceTransition()
+        desk.beginAppearanceTransition(true, animated: false)
+        desk.endAppearanceTransition()
+        await mainQueueTurn()
+        #expect(!desk.isSearchBarActive)
+        #expect(desk.searchController.searchBar.text?.isEmpty != false)
+    }
+
+    @Test("A list that was taken off screen waits as well, though its view is loaded")
+    func focusWaitsAfterRemoval() async throws {
+        let desk = makeDesk(FakeHistory(rows: [harbour]))
+        let window = host(desk)
+        defer { unhost(window) }
+        let stack = try #require(desk.navigationController)
+        stack.setViewControllers([UIViewController()], animated: false)
+        try await PageInspection.waitUntil { desk.view.window == nil }
+
+        desk.focusSearchBar(withInitialText: "fog")
+        await mainQueueTurn()
+        #expect(!desk.isSearchBarActive)
+        #expect(desk.searchController.searchBar.text?.isEmpty != false)
+
+        stack.setViewControllers([desk], animated: false)
+        try await PageInspection.waitUntil { desk.isSearchBarActive && desk.searchController.searchBar.text == "fog" }
+    }
+
     @Test("An active field shows the clipboard, then what is found; leaving it or a reset brings the history back")
     func activationShows() async throws {
         let titles = ScriptedQuerySession()

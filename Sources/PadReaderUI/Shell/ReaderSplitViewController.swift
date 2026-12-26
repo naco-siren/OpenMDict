@@ -446,16 +446,16 @@ open class ReaderSplitViewController: UISplitViewController {
     // MARK: - Queries and pages
 
     /// Brings the query list in front and searches for `text`, which is put
-    /// in the field.
-    ///
-    /// Beside the sidebar the saved entries or the history stay in their
-    /// column: the query list gets the text there without being on screen.
+    /// in the field, whatever the columns show.
     public func search(for text: String) {
         if isCollapsed {
             compactLayout.focusQueryField(typing: text)
             return
         }
         leaveManagementIfNeeded()
+        if columns != .query {
+            configureColumns(for: .query)
+        }
         show(.supplementary)
         queryList.focusSearchBar(withInitialText: text)
     }
