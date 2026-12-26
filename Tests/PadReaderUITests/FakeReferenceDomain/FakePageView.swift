@@ -33,7 +33,8 @@ extension FakeReferenceDomain {
             linkPolicy: archivePolicy,
             linkRouting: routing,
             strings: pageViewStrings,
-            showsEnhanceControl: showsEnhanceControl
+            showsEnhanceControl: showsEnhanceControl,
+            openCountColor: { $0 < 10 ? .label : .systemTeal }
         )
     }
 }

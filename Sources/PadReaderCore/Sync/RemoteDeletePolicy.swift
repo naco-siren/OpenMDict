@@ -9,10 +9,9 @@
 //  Why: `NSPersistentCloudKitContainer` can reset its mirror at any time
 //  (expired persistent-history token, expired server change token, zone
 //  deleted, account change). A reset purges every mirrored row locally and
-//  re-imports the zone afterwards. On 2026-10-08 an iPad that had been idle
-//  for three months went through exactly that, and an app that equated
-//  "row gone" with "remote delete" removed all eleven of its sources from
-//  disk and then re-downloaded them.
+//  re-imports the zone afterwards. A device that was idle for some months can
+//  go through all of that. An app that takes "row gone" for "remote delete"
+//  then removes every source from disk, only to download them all again.
 //
 //  The policy therefore only nominates *candidates* for deletion. The caller
 //  must still confirm each candidate against CloudKit itself (a record the

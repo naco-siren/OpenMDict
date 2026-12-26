@@ -37,7 +37,8 @@ extension PageView.Features {
 
 extension PageView.Configuration {
     /// OpenMDict's configuration: its link schemes and router, strings,
-    /// page ids, fragment markup, the `.dir` flags and its settings.
+    /// page ids, fragment markup, the `.dir` flags, its settings and the
+    /// colours of its lookup count.
     init(features: PageView.Features, webViewConfiguration: WKWebViewConfiguration,
          headerHeight: CGFloat = 64, cornerRadius: CGFloat = 0,
          titleFont: UIFont = .systemFont(ofSize: 17, weight: .semibold),
@@ -47,8 +48,21 @@ extension PageView.Configuration {
                   strings: .openMDict, domIDs: ArticleHTMLRenderer.domIDs, markup: .fragment,
                   colorPreservingSelectors: [".dir"],
                   showsEnhanceControl: { UserDefaults.shared.showEnhanceDarkMode },
+                  openCountColor: Self.lookupCountColor(_:),
                   headerHeight: headerHeight, cornerRadius: cornerRadius,
                   titleFont: titleFont, subtitleFont: subtitleFont)
+    }
+
+    /// A word looked up many times is one the reader keeps forgetting, so
+    /// the count goes from faint over brown and orange to red.
+    private static func lookupCountColor(_ count: Int) -> UIColor {
+        switch count {
+        case 15...:   return .systemRed
+        case 10..<15: return .systemOrange
+        case 6..<10:  return .systemBrown
+        case 3..<6:   return .secondaryLabel
+        default:      return .tertiaryLabel
+        }
     }
 
     /// Compact pager pages (ArticleViewController) — 64pt header, no rounded corners.

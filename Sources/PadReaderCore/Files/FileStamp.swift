@@ -34,11 +34,10 @@
 //  - A record read from a file is used as it was written. In particular the
 //    hash is returned with the letter case found in the file; only
 //    `init(hash:stamp:)` lowercases.
-//  - The JSON form of both types is fixed, because records written by
-//    earlier builds are on users' devices: a record is an object with the
-//    keys "sha256" (a string) and "stamp" (an object with the keys "size",
-//    an integer, and "modified", a number of seconds since 1970). The key
-//    "sha256" is kept for every kind of hash.
+//  - The JSON form of both types is a stored format and never changes: a
+//    record is an object with the keys "sha256" (a string) and "stamp" (an
+//    object with the keys "size", an integer, and "modified", a number of
+//    seconds since 1970). The key is "sha256" for every kind of hash.
 //
 
 import Foundation
@@ -81,8 +80,8 @@ public struct StampedContentHash: Codable, Equatable, Sendable {
     /// The stamp the file had when it was hashed.
     public let stamp: FileStamp
 
-    /// The names in the JSON form. They are what earlier builds wrote and
-    /// must not change.
+    /// The names in the JSON form. Records on disk have them, so they never
+    /// change.
     private enum CodingKeys: String, CodingKey {
         case hash = "sha256"
         case stamp

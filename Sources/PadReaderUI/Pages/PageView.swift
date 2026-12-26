@@ -187,7 +187,7 @@ public final class PageView: UIView {
 
         // Header
         headerView.translatesAutoresizingMaskIntoConstraints = false
-        headerView.backgroundColor = Self.baseLevelColor(configuration.headerBackgroundColor)
+        headerView.backgroundColor = Self.baseLevelColor(.tertiarySystemFill)
         containerView.addSubview(headerView)
 
         // Bookmark button (leading) — added to headerStack below, not headerView directly

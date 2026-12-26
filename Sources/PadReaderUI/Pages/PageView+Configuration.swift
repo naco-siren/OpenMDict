@@ -85,8 +85,6 @@ extension PageView {
         public var cornerRadius: CGFloat
         /// The colour behind the page.
         public var backgroundColor: UIColor
-        /// The header's colour.
-        public var headerBackgroundColor: UIColor
         /// The title's font.
         public var titleFont: UIFont
         /// The source title's font.
@@ -102,19 +100,10 @@ extension PageView {
             markup: PageMarkup = .fragment,
             colorPreservingSelectors: [String] = [],
             showsEnhanceControl: @escaping @MainActor () -> Bool = { true },
-            openCountColor: @escaping @MainActor (Int) -> UIColor = { count in
-                switch count {
-                case 15...:   return .systemRed
-                case 10..<15: return .systemOrange
-                case 6..<10:  return .systemBrown
-                case 3..<6:   return .secondaryLabel
-                default:      return .tertiaryLabel
-                }
-            },
+            openCountColor: @escaping @MainActor (Int) -> UIColor = { _ in .secondaryLabel },
             headerHeight: CGFloat = 64,
             cornerRadius: CGFloat = 0,
             backgroundColor: UIColor = .secondarySystemGroupedBackground,
-            headerBackgroundColor: UIColor = .tertiarySystemFill,
             titleFont: UIFont = .systemFont(ofSize: 17, weight: .semibold),
             subtitleFont: UIFont = .systemFont(ofSize: 11)
         ) {
@@ -131,7 +120,6 @@ extension PageView {
             self.headerHeight = headerHeight
             self.cornerRadius = cornerRadius
             self.backgroundColor = backgroundColor
-            self.headerBackgroundColor = headerBackgroundColor
             self.titleFont = titleFont
             self.subtitleFont = subtitleFont
         }

@@ -21,7 +21,7 @@ struct NeutralityTests {
         // content formats
         "mdict", "mdx", "mdd", "docset", "dsidx",
         // what one product or the other calls its content
-        "dictionar", "headword", "lemma", "inflect", "pronunciation",
+        "dictionar", "headword", "lemma", "inflect", "pronunciation", "article",
     ]
 
     /// Lowercased words that must not appear as whole words, in any letter
@@ -29,6 +29,9 @@ struct NeutralityTests {
     /// banned word goes here rather than in `bannedVocabulary`, because as a
     /// substring it would also catch ordinary words such as "predict".
     static let bannedWords = ["dict"]
+
+    /// A date in a source file tells of something that happened to one app.
+    static let datePattern = #"\b20\d\d-\d\d-\d\d\b"#
 
     static let frameworkTargets = FrameworkSources.targets
 
@@ -117,7 +120,7 @@ struct NeutralityTests {
         #expect(!FrameworkSources.swiftFiles(in: target).isEmpty)
     }
 
-    @Test("Framework sources use format-neutral vocabulary", arguments: frameworkTargets)
+    @Test("Framework sources use format-neutral vocabulary and tell no dated history", arguments: frameworkTargets)
     func neutralVocabulary(target: String) throws {
         var violations: [String] = []
         for file in FrameworkSources.swiftFiles(in: target) {
@@ -129,6 +132,9 @@ struct NeutralityTests {
                 }
                 for word in Self.bannedWords(in: line) {
                     violations.append("\(file.lastPathComponent):\(index + 1) contains the word \"\(word)\"")
+                }
+                if line.range(of: Self.datePattern, options: .regularExpression) != nil {
+                    violations.append("\(file.lastPathComponent):\(index + 1) contains a date")
                 }
             }
         }

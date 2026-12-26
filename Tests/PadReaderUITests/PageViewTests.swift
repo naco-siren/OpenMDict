@@ -117,16 +117,10 @@ struct PageViewTests {
         #expect(config.markup == .fragment)
         #expect(config.colorPreservingSelectors == [])
         #expect(config.showsEnhanceControl())
-        #expect(config.openCountColor(15) == .systemRed)
-        #expect(config.openCountColor(10) == .systemOrange)
-        #expect(config.openCountColor(6) == .systemBrown)
-        #expect(config.openCountColor(3) == .secondaryLabel)
-        #expect(config.openCountColor(2) == .tertiaryLabel)
-        #expect(config.openCountColor(0) == .tertiaryLabel)
+        #expect(config.openCountColor(1) == .secondaryLabel)
         #expect(config.headerHeight == 64)
         #expect(config.cornerRadius == 0)
         #expect(config.backgroundColor == .secondarySystemGroupedBackground)
-        #expect(config.headerBackgroundColor == .tertiarySystemFill)
         #expect(config.titleFont == .systemFont(ofSize: 17, weight: .semibold))
         #expect(config.subtitleFont == .systemFont(ofSize: 11))
     }
@@ -177,12 +171,12 @@ struct PageViewTests {
 
         view.setOpenCount(5)
         #expect(label.text == "Read 5 times")
-        #expect(label.textColor == .secondaryLabel)
+        #expect(label.textColor == .label)
         #expect(!label.isHidden && !row.isHidden)
 
         view.setOpenCount(15)
         #expect(label.text == "Read 15 times")
-        #expect(label.textColor == .systemRed)
+        #expect(label.textColor == .systemTeal)
 
         view.setOpenCount(nil)
         #expect(label.isHidden && row.isHidden)

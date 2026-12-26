@@ -67,6 +67,7 @@ struct QueryListViewControllerTests {
 
         override func load(_ selection: any ScopeSelection) { loaded.append(selection) }
         override var context: QueryListContext? { place }
+        override var noContextSymbol: String { "archivebox" }
         override var scopes: [QueryScopeDescriptor] { offered }
         override func session(for scopeID: String, replacing current: (any QuerySession)?) -> (any QuerySession)? {
             asked.append("\(scopeID) after '\(current?.currentQuery ?? "none")'")
@@ -170,6 +171,13 @@ struct QueryListViewControllerTests {
     private func emptyTexts(_ desk: FindingDesk) -> [String]? {
         #expect(desk.tableView.isHidden == !desk.emptyStateView.isHidden)
         return desk.emptyStateView.isHidden ? nil : PageInspection.texts(desk.emptyStateView)
+    }
+
+    private func emptySymbol(_ desk: FindingDesk) -> String? {
+        func images(in view: UIView) -> [UIImage] {
+            view.subviews.flatMap { [($0 as? UIImageView)?.image].compactMap { $0 } + images(in: $0) }
+        }
+        return images(in: desk.emptyStateView).lazy.compactMap(PageInspection.symbolName).first
     }
 
     private func tap(_ desk: FindingDesk, _ section: Int, _ row: Int) {
@@ -811,6 +819,7 @@ struct QueryListViewControllerTests {
         #expect(emptyTexts(desk) == nil)
         desk.setSearchText("w")
         #expect(emptyTexts(desk) == ["Pick a shelf"])
+        #expect(emptySymbol(desk) == "archivebox")
         desk.syncWithSession()
         #expect(picture(desk) == ["Papers: A Reply in Winter"])
     }

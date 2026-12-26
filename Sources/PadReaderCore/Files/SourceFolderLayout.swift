@@ -25,10 +25,8 @@
 //  itself ends in a slash, or is `.` or `..`). So the URL of a file that is
 //  really a file never ends in a slash, and the two forms can give
 //  different `absoluteString` values for one and the same path. URLs are
-//  compared and used as keys by their string, so each function keeps
-//  exactly the form the calling code has always used, and the tests compare
-//  every function with the original code both with and without an item on
-//  disk.
+//  compared and used as keys by their string, so the form each
+//  function returns is part of its contract and does not change.
 //
 //  Nothing here creates, checks or removes anything; the functions only
 //  build URLs. Ids and names are used as given: a slash in one adds further

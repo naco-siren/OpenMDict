@@ -176,6 +176,8 @@ class WordListViewController: QueryListViewController {
         QueryListContext(resolvedContext)
     }
 
+    override var noContextSymbol: String { "text.book.closed" }
+
     override func emptyState() -> EmptyStateView.Configuration? {
         if isTutorialMode { return nil }
         // Until every enabled dictionary is indexed there is nothing to

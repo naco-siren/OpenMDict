@@ -85,6 +85,10 @@ open class QueryListViewController: UIViewController {
         found.filter { !$0.rows.isEmpty }
     }
 
+    /// The SF Symbol `emptyState()` shows while there is no context. An app
+    /// names one that stands for its kind of source.
+    open var noContextSymbol: String { "magnifyingglass" }
+
     /// What to show in place of the rows, or nil to show the rows. Asked
     /// after every change to what the list shows.
     open func emptyState() -> EmptyStateView.Configuration? {
@@ -678,7 +682,7 @@ open class QueryListViewController: UIViewController {
     // MARK: - Empty state
 
     private var noContextState: EmptyStateView.Configuration {
-        .compact(icon: "text.book.closed", title: strings.noContext, message: nil)
+        .compact(icon: noContextSymbol, title: strings.noContext, message: nil)
     }
 
     private var noHistoryState: EmptyStateView.Configuration {
