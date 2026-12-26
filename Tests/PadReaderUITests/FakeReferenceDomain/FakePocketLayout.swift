@@ -189,14 +189,21 @@ final class FakeStack: UINavigationController {
     var name = ""
     var tell: ((String) -> Void)?
 
-    override func pushViewController(_ controller: UIViewController, animated: Bool) {
-        let what = switch controller {
+    private func describe(_ controller: UIViewController) -> String {
+        switch controller {
         case let screen as FakeRoomScreen: screen.role.rawValue
         case is PageContainerViewController: "pages"
         default: "\(type(of: controller))"
         }
-        tell?("\(name): push \(what)\(animated ? " animated" : "")")
+    }
+
+    override func pushViewController(_ controller: UIViewController, animated: Bool) {
+        tell?("\(name): push \(describe(controller))\(animated ? " animated" : "")")
         super.pushViewController(controller, animated: animated)
+    }
+    override func popToViewController(_ controller: UIViewController, animated: Bool) -> [UIViewController]? {
+        tell?("\(name): pop to \(describe(controller))\(animated ? " animated" : "")")
+        return super.popToViewController(controller, animated: animated)
     }
     override func popToRootViewController(animated: Bool) -> [UIViewController]? {
         tell?("\(name): pop to root\(animated ? " animated" : "")")

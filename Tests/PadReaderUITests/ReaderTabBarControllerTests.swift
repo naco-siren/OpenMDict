@@ -460,6 +460,33 @@ struct ReaderTabBarControllerTests {
         #expect(room.log.take() == ["sourceInfo takes box-9.delivery"])
     }
 
+    @Test("A screen that is already on the stack is gone back to, not pushed again")
+    func screensOnTheStack() async {
+        let pocket = pocket()
+        pocket.openIncomingFile(note, in: .addSource())
+        await mainQueueTurn()
+        report(.showSecondary(.attachments("new")), from: .sourceInfo)
+        _ = room.log.take()
+        report(.showSecondary(.attachments("new")), from: .sourceInfo)
+        #expect(room.log.take() == ["attachments shows attachments new", "desk: pop to attachments animated"])
+        for _ in 1...2 {
+            pocket.openIncomingFile(note, in: .addSource())
+            #expect(room.log.take() == ["tab management", "sourceInfo shows addSource", "attachments shows empty",
+                                        "desk: pop to sourceInfo animated"])
+            await mainQueueTurn()
+            #expect(room.log.take() == ["sourceInfo takes box-9.delivery"])
+        }
+
+        pocket.stack("desk").popToRootViewController(animated: false)
+        pocket.managementList.onSelect?(Domain.carpenter)
+        report(.showSecondary(.collectionMembers(shelf)), from: .collectionInfo)
+        _ = room.log.take()
+        report(.showSecondary(.collectionMembers(shelf)), from: .collectionInfo)
+        #expect(room.log.take() == ["desk: pop to collectionMembers animated"])
+        pocket.managementList.onSelect?(Domain.carpenter)
+        #expect(room.log.take().last == "desk: pop to collectionInfo animated")
+    }
+
     @Test("A file that comes before the view loads is handed to the form, which is not pushed")
     func earlyFile() async {
         room.tellsPocketDetails = true

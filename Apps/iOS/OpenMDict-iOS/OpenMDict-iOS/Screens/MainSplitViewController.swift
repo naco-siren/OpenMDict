@@ -16,6 +16,11 @@ final class MainSplitViewController: ReaderSplitViewController {
 
     private let library: OpenMDictShellDomain
 
+    /// Runs once after the view has appeared for the first time.
+    /// Set by SceneDelegate for work that needs to know whether the layout is
+    /// compact or regular, which is not settled while the scene connects.
+    var onFirstAppearance: (() -> Void)?
+
     // MARK: - Initialization
 
     init(restoring state: SceneState) {
@@ -28,6 +33,17 @@ final class MainSplitViewController: ReaderSplitViewController {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    // MARK: - Lifecycle
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+
+        if let work = onFirstAppearance {
+            onFirstAppearance = nil
+            DispatchQueue.main.async { work() }
+        }
     }
 
     // MARK: - Destinations

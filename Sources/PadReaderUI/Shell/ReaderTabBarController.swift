@@ -378,13 +378,27 @@ class ReaderTabBarController: UITabBarController {
     /// The one way the form that adds a source gets on the stack.
     private func pushSourceForm(_ slot: FlowSlot) {
         screens.fillSourceForm(slot)
-        managementStack.pushViewController(screens.source, animated: true)
+        showOnManagementStack(screens.source)
     }
 
     private func pushCollectionForm() {
         domain.beginDraft(ofCollection: nil)
         screens.fillCollectionForm(name: domain.draftName)
-        managementStack.pushViewController(screens.collection, animated: true)
+        showOnManagementStack(screens.collection)
+    }
+
+    /// Shows one of the four management screens over the management list.
+    ///
+    /// There is one of each, and UIKit raises an exception when a screen is
+    /// pushed that is already on the stack, as when a file is opened with
+    /// the app while the form that adds a source is showing. The stack goes
+    /// back to the screen then.
+    private func showOnManagementStack(_ screen: UIViewController) {
+        if managementStack.viewControllers.contains(screen) {
+            managementStack.popToViewController(screen, animated: true)
+        } else {
+            managementStack.pushViewController(screen, animated: true)
+        }
     }
 
     private func showSourceDetail(_ id: String) {
@@ -429,7 +443,7 @@ class ReaderTabBarController: UITabBarController {
         case .showSecondary:
             guard let slot = report.slot else { return }
             screens.attachments.present(slot)
-            managementStack.pushViewController(screens.attachments, animated: true)
+            showOnManagementStack(screens.attachments)
 
         case .prepareSecondary:
             guard let slot = report.slot else { return }
@@ -464,7 +478,7 @@ class ReaderTabBarController: UITabBarController {
 
         case .showSecondary:
             // The members were given their slot with the collection.
-            managementStack.pushViewController(screens.members, animated: true)
+            showOnManagementStack(screens.members)
 
         case .collectionCreated:
             returnsToQueryAfterEditing = false
