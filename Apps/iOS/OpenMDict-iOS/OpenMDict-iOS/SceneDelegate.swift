@@ -198,10 +198,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window?.overrideUserInterfaceStyle = mode.userInterfaceStyle
 
         // Auto-focus search bar when returning to foreground in compact mode
-        if let splitVC = window?.rootViewController as? MainSplitViewController,
-           splitVC.isCollapsed {
-            splitVC.compactTabBarController?.focusLookupSearchBarIfVisible()
-        }
+        (window?.rootViewController as? MainSplitViewController)?.focusQueryFieldAutomatically()
 
         // M15: re-arm article-embedding indexing on every foreground entry.
         // Two steps that MUST be sequenced (async because step 1 has to

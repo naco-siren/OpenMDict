@@ -7,10 +7,11 @@
 //  screens edit, and the lookup history.
 //
 
-import Foundation
+import Combine
 import OpenMDictKit
 import PadReaderCore
 import PadReaderUI
+import UIKit
 
 /// One per window. It keeps what the window's screens share: the search
 /// session and the page provider.
@@ -18,8 +19,8 @@ final class OpenMDictShellDomain: ReaderShellDomain {
 
     let flows: any ReaderFlows
 
-    /// The session of the columns' word list. The compact layout takes it
-    /// over with the window's state.
+    /// The session of the columns' word list. The compact layout's list
+    /// takes it over with the window's state.
     private(set) lazy var searchSession = DictionaryService.shared.createSpellingLookupSession()
 
     /// Answers every page container of the window.
@@ -36,13 +37,18 @@ final class OpenMDictShellDomain: ReaderShellDomain {
     }
 
     func makeQueryList() -> QueryListViewController {
-        let list = WordListViewController()
-        list.searchSession = searchSession
-        return list
+        WordListViewController()
     }
 
-    func makePageContainer() -> PageContainerViewController {
-        DetailContainerViewController(pageProvider: pages)
+    /// The compact layout's word list searches with a session of its own
+    /// until the columns first hand over to it.
+    func attachSession(to list: QueryListViewController, isShared: Bool) {
+        (list as? WordListViewController)?.searchSession =
+            isShared ? searchSession : DictionaryService.shared.createSpellingLookupSession()
+    }
+
+    func makePageContainer(servesCompactLayout: Bool) -> PageContainerViewController {
+        DetailContainerViewController(pageProvider: pages, isCompactLayoutInstance: servesCompactLayout)
     }
 
     func makeSavedEntryList() -> SavedEntryListViewController {
@@ -53,14 +59,43 @@ final class OpenMDictShellDomain: ReaderShellDomain {
         LookupHistoryListViewController()
     }
 
-    func makeCompactLayout() -> any ReaderCompactLayout {
-        CompactTabBarController(flows: flows, pageProvider: pages, tabs: .openMDict, windowSession: searchSession)
+    func makeManagementList() -> DestinationListViewController {
+        CompactManagementViewController()
+    }
+
+    // MARK: - Tabs
+
+    let tabLayout = ReaderTabLayout(tabs: [.query, .savedEntries, .history, .management])
+
+    /// Where the system has no filled symbol the tab keeps the plain one.
+    func makeTabBarItem(for tab: ReaderTab) -> UITabBarItem {
+        let (title, symbol) = switch tab {
+        case .query: (L10n.TabBar.lookup, "character.book.closed")
+        case .savedEntries: (L10n.TabBar.bookmarks, "bookmark")
+        case .history: (L10n.TabBar.history, "clock.arrow.circlepath")
+        case .management: (L10n.TabBar.management, "gearshape.2")
+        }
+        return UITabBarItem(title: title, image: UIImage(systemName: symbol),
+                            selectedImage: UIImage(systemName: symbol + ".fill"))
+    }
+
+    /// The switch in the app's Settings; AppDelegate registers its default.
+    var focusesQueryFieldAutomatically: Bool {
+        UserDefaults.standard.bool(forKey: "searchAutoFocus")
     }
 
     // MARK: - Library
 
     var initialSelection: (any ScopeSelection)? {
         DictionaryService.shared.defaultGroup.map(OpenMDictScope.group)
+    }
+
+    /// The "all" group, which has every dictionary. The groups are read
+    /// from disk, or arrive from iCloud, after launch.
+    var initialSelectionUpdates: AnyPublisher<any ScopeSelection, Never> {
+        DictionaryService.shared.$groups
+            .compactMap { $0.first { $0.isDefault }.map(OpenMDictScope.group) }
+            .eraseToAnyPublisher()
     }
 
     func selection(for scope: LookupScope) -> (any ScopeSelection)? {
@@ -111,6 +146,10 @@ final class OpenMDictShellDomain: ReaderShellDomain {
 
     func discardDrafts() {
         DictionaryService.shared.importSession.reset()
+        discardCollectionDraft()
+    }
+
+    func discardCollectionDraft() {
         DictionaryService.shared.groupSession.reset()
     }
 

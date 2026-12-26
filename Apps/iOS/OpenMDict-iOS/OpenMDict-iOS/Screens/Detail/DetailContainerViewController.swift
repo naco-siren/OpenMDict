@@ -14,11 +14,11 @@ import UIKit
 
 final class DetailContainerViewController: PageContainerViewController {
 
-    /// `pageProvider` is the scene's, shared with the shells and the
-    /// window's other containers. `isCompactLayoutInstance` is true only for
-    /// CompactTabBarController's lookup container: it starts at, and stores,
-    /// the compact layout's zoom, and claims keyboard shortcuts while the
-    /// split view is collapsed.
+    /// `pageProvider` is the scene's, shared with the window's other
+    /// containers. `isCompactLayoutInstance` is true only for the container
+    /// of the compact layout's Lookup tab: it starts at, and stores, the
+    /// compact layout's zoom, and claims keyboard shortcuts while the split
+    /// view is collapsed.
     init(pageProvider: any PageContentProvider, isCompactLayoutInstance: Bool = false) {
         super.init(provider: pageProvider, environment: OpenMDictPageEnvironment(),
                    pageLimit: UserDefaults.standard.articlesCapacity.limit,

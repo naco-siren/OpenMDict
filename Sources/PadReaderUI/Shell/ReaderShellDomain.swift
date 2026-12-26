@@ -2,7 +2,7 @@
 //  ReaderShellDomain.swift
 //  PadReaderUI
 //
-//  What the split shell asks of an app: the screens of its columns, its
+//  What the split shell asks of an app: the screens of both layouts, its
 //  library as something to search in, the drafts its management screens
 //  edit, and where an opened entry is recorded.
 //
@@ -13,11 +13,13 @@
 //
 
 #if os(iOS)
+import Combine
 import PadReaderCore
 import UIKit
 
-/// A place the split shell shows itself when the sidebar's row for it is
-/// tapped, and whose row it selects.
+/// A place the split shell shows itself when its row in the sidebar or in
+/// the list of the management tab is tapped. The columns also select the
+/// sidebar's row for it.
 public enum ReaderPlace: CaseIterable, Sendable {
     /// The entries the user saved.
     case savedEntries
@@ -31,15 +33,18 @@ public enum ReaderPlace: CaseIterable, Sendable {
 
 /// The app behind one window's split shell, which holds it strongly.
 ///
-/// Each `make` method is called once per window: the first three while the
-/// shell is created, the sidebar first, then the query list, then the pages;
-/// the others while its view loads. The screens may share state that the
-/// domain keeps.
+/// A window has two layouts, the columns and the compact one, and each has
+/// screens of its own. So the sidebar, the query list, the two entry lists,
+/// the pages and the management screens are asked for once for each. Those
+/// of the columns come while the shell is created, the sidebar first, then
+/// the query list, then the pages, and the others while its view loads; so
+/// do those of the compact layout, also in a wide window; its sidebar and
+/// its management screens may come later, when its own view loads. The
+/// screens may share state that the domain keeps.
 ///
 /// Then the shell sets the callbacks of these screens for what the user
 /// taps, for the last page that closes and for what a management screen
-/// reports. They replace any that were set in a `make` method. The callbacks
-/// of the compact layout's own list and pages are the layout's to set.
+/// reports. They replace any that were set in a `make` method.
 @MainActor
 public protocol ReaderShellDomain: AnyObject {
 
@@ -47,15 +52,48 @@ public protocol ReaderShellDomain: AnyObject {
 
     /// The library sidebar.
     func makeSidebar() -> LibrarySidebarViewController
-    /// The query list of the columns. The compact layout has its own.
+    /// A query list that has no session yet: `attachSession(to:isShared:)`
+    /// follows.
     func makeQueryList() -> QueryListViewController
-    /// The pages of the columns. The compact layout has its own.
-    func makePageContainer() -> PageContainerViewController
+    /// - Parameter servesCompactLayout: Whether these are the pages of the
+    ///   compact layout's query tab. False for the pages of the columns,
+    ///   and for those the compact layout asks for each time an entry is
+    ///   opened from its saved entries or its history.
+    func makePageContainer(servesCompactLayout: Bool) -> PageContainerViewController
     func makeSavedEntryList() -> SavedEntryListViewController
     func makeHistoryList() -> HistoryListViewController
-    func makeCompactLayout() -> any ReaderCompactLayout
+    /// The list of the compact layout's management tab: the destinations
+    /// that have no tab of their own.
+    func makeManagementList() -> DestinationListViewController
     /// Makes the management screens.
     var flows: any ReaderFlows { get }
+
+    /// Gives `list` the session it searches with. An app whose query lists
+    /// make their own does nothing here.
+    ///
+    /// The list of the columns gets the window's shared session as soon as
+    /// it is made. The list of the compact layout gets one of its own when
+    /// the layout's view loads, unless the columns have handed over to it
+    /// by then, and the shared one each time they do.
+    func attachSession(to list: QueryListViewController, isShared: Bool)
+
+    // MARK: Tabs
+
+    // What leads to a tab that is left out leaves the user in place; the
+    // list of that tab is still made and read. An app that offers details
+    // or forms, or adds sources from files, needs the management tab: they
+    // are pushed there.
+
+    /// The tabs of the compact layout, `ReaderTab.query` among them.
+    var tabLayout: ReaderTabLayout { get }
+    /// The title and the symbols of `tab`. Called once for each tab of the
+    /// layout, and for the management tab also when it is left out.
+    func makeTabBarItem(for tab: ReaderTab) -> UITabBarItem
+    /// Whether the compact layout activates its query field without a tap:
+    /// when it appears, when the app asks through
+    /// `ReaderSplitViewController.focusQueryFieldAutomatically()`, and when
+    /// a tap on the query tab leads back from its pages. Read each time.
+    var focusesQueryFieldAutomatically: Bool { get }
 
     // MARK: Library
 
@@ -66,6 +104,12 @@ public protocol ReaderShellDomain: AnyObject {
     /// What a window searches in that does not know better; nil while the
     /// library has nothing to search.
     var initialSelection: (any ScopeSelection)? { get }
+    /// Sends the initial selection whenever the library changes and has
+    /// one, and the present one at once. A compact layout that finds
+    /// nothing to search waits for the first value. It searches in that
+    /// very value, a main-queue turn later, unless something was selected
+    /// meanwhile.
+    var initialSelectionUpdates: AnyPublisher<any ScopeSelection, Never> { get }
     /// The source or collection of `scope`, or nil when the library holds
     /// none with that id now.
     func selection(for scope: LookupScope) -> (any ScopeSelection)?
@@ -79,8 +123,8 @@ public protocol ReaderShellDomain: AnyObject {
 
     // MARK: Sidebar
 
-    /// The id of the sidebar's destination for `place`, or nil when the
-    /// app offers none.
+    /// The id of the destination for `place`, in the sidebar and in the
+    /// list of the management tab, or nil when the app offers none.
     func destinationID(of place: ReaderPlace) -> String?
 
     // MARK: Management
@@ -97,10 +141,18 @@ public protocol ReaderShellDomain: AnyObject {
     /// The name the new collection starts with.
     var draftName: String { get }
     /// Drops everything that was begun and not saved. Called when the user
-    /// leaves the management screens. Not called when one of them has added
-    /// or edited a source or created a collection while the window is
-    /// narrow.
+    /// leaves the management screens of the columns. Not called when one of
+    /// them has added or edited a source or created a collection while the
+    /// window is narrow.
     func discardDrafts()
+    /// Drops the draft of a collection and nothing else: a source that is
+    /// being added is kept. Called when the collection screen of the
+    /// compact layout reports that it was dismissed, and when the user
+    /// leaves the details of a source or a collection there, which are
+    /// opened from its sidebar. Not called when the user goes back from the
+    /// form of a new collection: that draft stays until the next one begins
+    /// or `discardDrafts()` is called.
+    func discardCollectionDraft()
     /// What the source screen shows for a file that was opened with the
     /// app, or nil when the app adds no sources from such a file. The slot
     /// does not name the file: the screen is handed it once it shows.
@@ -109,7 +161,7 @@ public protocol ReaderShellDomain: AnyObject {
     // MARK: Records
 
     /// The user opened `page`, an entry of the source `sourceID`, from a
-    /// list of the shell's columns or through a link into the app. What is
+    /// list of either layout or through a link into the app. What is
     /// opened from within a page is reported to
     /// `PageContainerViewController.recordOpenedFromPage(_:inSource:scope:)`.
     ///

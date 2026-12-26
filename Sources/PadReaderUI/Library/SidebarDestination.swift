@@ -41,18 +41,24 @@ public struct SidebarDestination: Identifiable, Hashable, Sendable {
     /// while the sidebar is being edited or the section is empty: where the
     /// user adds what that section lists. `.destinations` has no effect.
     public let inlineSection: LibrarySidebarSection?
+    /// Whether the place is outside the app, such as the system's settings.
+    /// A sidebar that slides over a compact layout then stays open for the
+    /// user to come back to; it closes for every other place.
+    public let isOutsideApp: Bool
 
     public init(
         id: String,
         title: String,
         symbol: String,
         staysSelected: Bool = false,
-        inlineSection: LibrarySidebarSection? = nil
+        inlineSection: LibrarySidebarSection? = nil,
+        isOutsideApp: Bool = false
     ) {
         self.id = id
         self.title = title
         self.symbol = symbol
         self.staysSelected = staysSelected
         self.inlineSection = inlineSection
+        self.isOutsideApp = isOutsideApp
     }
 }

@@ -41,28 +41,11 @@ struct ReaderSplitViewControllerTests {
                      sourceTitle: Domain.letters.title)
     }
 
-    /// Has the cover the shell puts over its window tell the shell's fake
-    /// that it goes: UIKit finishes no presentation in a package test
-    /// bundle, so nothing would follow it. This lasts for the test process,
-    /// so any other cover is dismissed as UIKit does it.
-    private static let coversReportGoing: Void = {
-        typealias Dismiss = @convention(c) (UIViewController, Selector, Bool, (@convention(block) () -> Void)?) -> Void
-        let selector = #selector(UIViewController.dismiss(animated:completion:))
-        let method = class_getInstanceMethod(UIViewController.self, selector)!
-        let dismiss = unsafeBitCast(method_getImplementation(method), to: Dismiss.self)
-        let report: @convention(block) (UIViewController, Bool, (() -> Void)?) -> Void = { cover, animated, completion in
-            guard !FakeRoomShell.dismissed(cover, completion: completion) else { return }
-            dismiss(cover, selector, animated, completion)
-        }
-        class_addMethod(WorkIndicatorViewController.self, selector, imp_implementationWithBlock(report),
-                        method_getTypeEncoding(method))
-    }()
-
     private final class Sheet: UIViewController {
         private(set) var timesDismissed = 0
         override func dismiss(animated: Bool, completion: (() -> Void)? = nil) {
             timesDismissed += 1
-            FakeRoomShell.dismissed(self, completion: completion)
+            FakeModalScreens.dismissed(self, completion: completion)
         }
     }
 
@@ -167,7 +150,7 @@ struct ReaderSplitViewControllerTests {
     @Test("The screens are made in order, fill the columns, and search in the first shelf")
     func starting() {
         let shell = FakeRoomShell(room: room)
-        #expect(room.log.take() == ["make sidebar", "make query list", "make pages"])
+        #expect(room.log.take() == ["make sidebar", "make query list", "list gets the shared session", "make pages"])
 
         shell.loadViewIfNeeded()
         #expect(room.log.take() == [
@@ -204,7 +187,7 @@ struct ReaderSplitViewControllerTests {
         let other = FakeRoomShell(room: gone, restoring: SceneState(pages: [], collectionID: "shelf-burnt", layoutMode: 99))
         other.loadViewIfNeeded()
         #expect(isSpot(other.selection, gone.spot(.collection(all))))
-        #expect(other.pageContainer.currentLayoutMode == FakeReadingRoom().makePageContainer().currentLayoutMode)
+        #expect(other.pageContainer.currentLayoutMode == FakeReadingRoom().makePageContainer(servesCompactLayout: false).currentLayoutMode)
     }
 
     @Test("An empty archive selects nothing until it is filled and asked again")
@@ -556,7 +539,7 @@ struct ReaderSplitViewControllerTests {
         defer { unhost(window) }
         tap(Domain.delivery)
         _ = room.log.take()
-        Self.coversReportGoing
+        FakeModalScreens.coversReportGoing
         report(.workStarted(message: "Carrying the box"), from: .sourceInfo)
         let cover = try #require(shell.presentedViewController as? WorkIndicatorViewController)
         #expect(shell.presentedWithAnimation == true)
@@ -573,7 +556,7 @@ struct ReaderSplitViewControllerTests {
 
         tap(Domain.delivery)
         _ = room.log.take()
-        Self.coversReportGoing
+        FakeModalScreens.coversReportGoing
         report(.workStarted(message: "Carrying the box"), from: .sourceInfo)
         let second = shell.presentedViewController
         report(.workFailed(message: "Dropped it"), from: .sourceInfo)
@@ -721,6 +704,7 @@ struct ReaderSplitViewControllerTests {
         setWidth(of: window, narrow: false)
         shell.showPage(page(harbour), animated: false)
         setWidth(of: window, narrow: true)
+        #expect(shell.closeFrontPage())
         let onTop = Domain.letters.papers[2]
         room.compactLayout.pages.openPage(page(onTop), animated: false)
         _ = room.log.take()
@@ -847,7 +831,7 @@ struct ReaderSplitViewControllerTests {
         shell.focusQueryField()
         _ = room.log.take()
         #expect(type("b") == ["pocket list focus 'b'"])
-        room.compactLayout.isQueryListFrontmost = false
+        room.compactLayout.pretendsToShowList = false
         #expect(type("b").isEmpty)
     }
 
@@ -897,8 +881,8 @@ struct ReaderSplitViewControllerTests {
         // the columns.
         shell.pageContainer.setLayoutMode(.list)
 
-        room.compactLayout.state = ReaderHandOff(selection: room.spot(.collection(shelf)), pages: [page(harbour)],
-                                                 currentPageIndex: 0, tab: .history)
+        room.compactLayout.pretended = ReaderHandOff(selection: room.spot(.collection(shelf)), pages: [page(harbour)],
+                                                     currentPageIndex: 0, tab: .history)
         #expect(shell.sceneState.collectionID == shelf)
         #expect(shell.sceneState.pages.map(\.entry.key) == [harbour.key])
         #expect(shell.sceneState.layoutMode == PageLayoutMode.list.rawValue)
@@ -943,7 +927,7 @@ struct ReaderSplitViewControllerTests {
         #expect(room.log.take() == ["sidebar reload", "sidebar browsing true", "sidebar cells"] + back)
 
         manage(Domain.delivery)
-        Self.coversReportGoing
+        FakeModalScreens.coversReportGoing
         report(.workStarted(message: "Carrying the box"), from: .sourceInfo)
         report(.sourceAdded(id: letters), from: .sourceInfo)
         shell.finishDismissing()
@@ -959,6 +943,39 @@ struct ReaderSplitViewControllerTests {
         shell.focusQueryField()
         #expect(room.log.take() == leaves + back + deselects + ["pocket focus empty"])
         #expect(!shell.isManaging)
+    }
+
+    @Test("A destination tapped in the compact layout reaches the app with the stack to push on")
+    func compactDestinations() throws {
+        final class Shell: ReaderSplitViewController {
+            var opened: [(String, UINavigationController?)] = []
+            override func openDestination(_ destination: SidebarDestination, pushingOn stack: UINavigationController?) {
+                opened.append((destination.id, stack))
+            }
+        }
+        let shell = Shell(domain: room, restoring: SceneState(pages: [], collectionID: "", layoutMode: 0))
+        shell.loadViewIfNeeded()
+        shell.compactLayout.loadViewIfNeeded()
+        shell.compactLayout.librarySidebar.onDestinationSelected?(Domain.hours)
+        shell.compactLayout.managementList.onSelect?(Domain.hours)
+        shell.sidebar.onDestinationSelected?(Domain.hours)
+        #expect(shell.opened.map(\.0) == ["hours", "hours", "hours"])
+        let stack = try #require(shell.compactLayout.managementList.navigationController)
+        #expect(shell.opened.map { $0.1 === stack } == [true, true, false])
+        #expect(shell.opened.last?.1 == nil)
+    }
+
+    @Test("The field is activated without a tap in a narrow window only")
+    func focusByItself() {
+        let (shell, window) = hosted()
+        defer { unhost(window) }
+        room.focusesQueryFieldAutomatically = true
+        shell.focusQueryFieldAutomatically()
+        #expect(room.log.take().isEmpty)
+        setWidth(of: window, narrow: true)
+        _ = room.log.take()
+        shell.focusQueryFieldAutomatically()
+        #expect(room.log.take() == ["pocket focus by itself"])
     }
 
     // MARK: - Hand-over
@@ -1051,6 +1068,20 @@ struct ReaderSplitViewControllerTests {
         #expect(room.log.take().isEmpty)
     }
 
+    @Test("What the user did in the narrow window is there in the wide one")
+    func roundTrip() {
+        let (shell, window) = hosted(pages: [page(harbour)])
+        defer { unhost(window) }
+        setWidth(of: window, narrow: true)
+        shell.search(in: .source(letters))
+        shell.openEntry(opening(Domain.letters.papers[2]))
+        shell.showHistory()
+        setWidth(of: window, narrow: false)
+        #expect(isSpot(shell.selection, room.spot(.source(letters))))
+        #expect(shell.pageContainer.allPages.map(\.entry.key) == [Domain.letters.papers[2].key, harbour.key])
+        #expect(shell.columns == .history)
+    }
+
     @Test("A wide window shows what the compact layout showed last")
     func takingBack() {
         let (shell, window) = hosted(pages: [page(harbour)])
@@ -1058,7 +1089,7 @@ struct ReaderSplitViewControllerTests {
         let spot = room.spot(.source(ledgers))
         func goThrough(_ tab: ReaderTab?, selection: FakeSpot?, pages: [PageItem] = []) -> [String] {
             setWidth(of: window, narrow: true)
-            room.compactLayout.state = ReaderHandOff(selection: selection, pages: pages, currentPageIndex: 0, tab: tab)
+            room.compactLayout.pretended = ReaderHandOff(selection: selection, pages: pages, currentPageIndex: 0, tab: tab)
             _ = room.log.take()
             setWidth(of: window, narrow: false)
             return room.log.take()
@@ -1146,6 +1177,25 @@ struct ReaderSplitViewControllerTests {
         #expect(weakShell == nil)
         #expect(weakRoom == nil)
         #expect(weakPocket == nil)
+    }
+
+    @Test("A shell and the compact layout it makes itself do not keep each other")
+    func lifetimeOfPlainShell() async throws {
+        weak var weakShell: ReaderSplitViewController?
+        weak var weakLayout: ReaderTabBarController?
+        autoreleasepool {
+            let shell = ReaderSplitViewController(
+                domain: FakeReadingRoom(), restoring: SceneState(pages: [], collectionID: "", layoutMode: 0))
+            shell.loadViewIfNeeded()
+            shell.compactLayout.loadViewIfNeeded()
+            weakShell = shell
+            weakLayout = shell.compactLayout
+        }
+        for _ in 0..<40 where weakShell != nil || weakLayout != nil {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        #expect(weakShell == nil)
+        #expect(weakLayout == nil)
     }
 }
 #endif

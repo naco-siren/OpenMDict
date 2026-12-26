@@ -36,9 +36,13 @@ open class ReaderSplitViewController: UISplitViewController {
     /// presents its setup here.
     open func offerSetup() {}
 
-    /// Called when the user taps a destination of the sidebar that the
-    /// domain does not name as one of the shell's own places.
-    open func openDestination(_ destination: SidebarDestination) {}
+    /// Called when the user taps a destination that the domain does not
+    /// name as one of the shell's own places.
+    ///
+    /// - Parameter stack: The stack of the management tab when the compact
+    ///   layout asks, for a screen that belongs there; a push does not
+    ///   select the tab. Nil when the columns ask.
+    open func openDestination(_ destination: SidebarDestination, pushingOn stack: UINavigationController?) {}
 
     /// Receives the shell's diagnostics with the file and line that wrote
     /// them; nil drops them unbuilt. It must not change the shell.
@@ -56,7 +60,7 @@ open class ReaderSplitViewController: UISplitViewController {
     private(set) lazy var historyList = domain.makeHistoryList()
 
     /// The layout of the window while it is narrow.
-    public private(set) lazy var compactLayout: any ReaderCompactLayout = domain.makeCompactLayout()
+    private(set) lazy var compactLayout = makeCompactLayout()
 
     /// The management screens of the columns. `configureColumns(for:)`
     /// relies on the identity of what is in a column.
@@ -131,7 +135,8 @@ open class ReaderSplitViewController: UISplitViewController {
         self.domain = domain
         sidebar = domain.makeSidebar()
         queryList = domain.makeQueryList()
-        pageContainer = domain.makePageContainer()
+        domain.attachSession(to: queryList, isShared: true)
+        pageContainer = domain.makePageContainer(servesCompactLayout: false)
         restoredScope = state.collectionID.isEmpty ? nil : .collection(state.collectionID)
         super.init(style: .tripleColumn)
         events.shell = self
@@ -249,6 +254,13 @@ open class ReaderSplitViewController: UISplitViewController {
 
     // MARK: - Setup
 
+    /// Package tests put a recording layout here.
+    func makeCompactLayout() -> ReaderTabBarController {
+        ReaderTabBarController(domain: domain) { [weak self] destination, stack in
+            self?.openDestination(destination, pushingOn: stack)
+        }
+    }
+
     private func setUpColumns() {
         preferredDisplayMode = .twoDisplaceSecondary
         preferredSplitBehavior = .displace
@@ -291,7 +303,7 @@ open class ReaderSplitViewController: UISplitViewController {
 
     private func open(_ destination: SidebarDestination) {
         guard let place = domain.place(of: destination) else {
-            openDestination(destination)
+            openDestination(destination, pushingOn: nil)
             return
         }
         switch place {
@@ -460,6 +472,14 @@ open class ReaderSplitViewController: UISplitViewController {
         }
         show(.supplementary)
         queryList.focusSearchBar()
+    }
+
+    /// Activates the query field of a narrow window that shows its query
+    /// list, if the domain wants that without a tap. In a wide window it
+    /// does nothing. For an app whose window comes back to the foreground.
+    public func focusQueryFieldAutomatically() {
+        guard isCollapsed else { return }
+        compactLayout.focusQueryFieldAutomatically()
     }
 
     /// Opens the page of an entry that was found, or that a link into the

@@ -16,11 +16,10 @@ import PadReaderCore
 import PadReaderData
 import PadReaderUI
 
-/// One per scene: OpenMDictShellDomain creates it and hands it to
-/// CompactTabBarController and every page container of the window, so that
-/// one object answers them all. It keeps the instance number of each
-/// dictionary it has listed, so a page container can tell a replaced
-/// dictionary from the one it watched.
+/// One per scene: OpenMDictShellDomain creates it and hands it to every
+/// page container of the window, so that one object answers them all. It
+/// keeps the instance number of each dictionary it has listed, so a page
+/// container can tell a replaced dictionary from the one it watched.
 final class OpenMDictPageProvider: PageContentProvider {
 
     /// The dictionary object an id was last listed with, and its instance

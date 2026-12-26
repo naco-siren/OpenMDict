@@ -1,19 +1,31 @@
 #if os(iOS)
+import Combine
 import UIKit
 import PadReaderCore
 @testable import PadReaderUI
 
 // The archive behind one window: a reading room whose screens, drafts and
-// logbook note everything the split shell asks of them, in one order.
+// logbook note everything the shells ask of them, in one order.
 
 /// What happened in a reading room, in order.
 @MainActor
 final class FakeLogbook {
     private var notes: [String] = []
+    private var isQuiet = false
 
     var last: String? { notes.last }
 
-    func note(_ text: String) { notes.append(text) }
+    func note(_ text: String) {
+        if !isQuiet { notes.append(text) }
+    }
+
+    /// Notes nothing that happens in `work`.
+    func quietly<T>(_ work: () -> T) -> T {
+        let wasQuiet = isQuiet
+        isQuiet = true
+        defer { isQuiet = wasQuiet }
+        return work()
+    }
 
     /// The notes since the last call.
     func take() -> [String] {
@@ -46,60 +58,110 @@ final class FakeReadingRoom: ReaderShellDomain, ReaderFlows {
 
     // MARK: Screens
 
+    // The screens of the columns. The compact layout, the archive's pocket
+    // edition, has its own.
     private(set) var sidebar: FakeRoomSidebar!
     private(set) var queryList: FakeRoomQueryList!
     private(set) var pageContainer: FakeRoomPages!
     private(set) var savedEntryList: FakeRoomSavedEntries!
     private(set) var historyList: FakeRoomHistory!
-    private(set) var compactLayout: FakePocketLayout!
     private(set) var screens: [FlowRole: FakeRoomScreen] = [:]
 
+    /// Weak, as it holds the room; its shell or its test keeps it.
+    weak var compactLayout: FakePocketLayout!
+    private(set) var pushedScreens: [FlowRole: FakeRoomScreen] = [:]
+    /// The pages of single entries, in the order they were asked for.
+    private(set) var looseSheets: [FakeRoomPages] = []
+
+    /// Whether the pocket is asking for its screens now.
+    var isFittingPocket = false
+    /// Whether what the pocket does is noted step by step, or, as the split
+    /// shell sees it, as one line for each call.
+    var tellsPocketDetails = false
+
+    private func name(_ screen: String) -> String { isFittingPocket ? "pocket " + screen : screen }
+
     func makeSidebar() -> LibrarySidebarViewController {
-        log.note("make sidebar")
-        sidebar = FakeRoomSidebar(dataSource: library, strings: FakeReferenceDomain.sidebarStrings,
-                                  symbols: FakeReferenceDomain.sidebarSymbols)
-        sidebar.log = log
-        return sidebar
+        log.note("make \(name("sidebar"))")
+        let made = FakeRoomSidebar(dataSource: library, strings: FakeReferenceDomain.sidebarStrings,
+                                   symbols: FakeReferenceDomain.sidebarSymbols)
+        made.log = log
+        made.name = name("sidebar")
+        if !isFittingPocket { sidebar = made }
+        return made
     }
 
     func makeQueryList() -> QueryListViewController {
-        log.note("make query list")
-        queryList = FakeRoomQueryList(name: "list", log: log)
-        return queryList
+        log.note("make \(name("query list"))")
+        let made = FakeRoomQueryList(name: name("list"), log: log)
+        if !isFittingPocket { queryList = made }
+        return made
     }
 
-    func makePageContainer() -> PageContainerViewController {
-        log.note("make pages")
-        pageContainer = FakeRoomPages(name: "pages", provider: provider, log: log)
-        return pageContainer
+    func makePageContainer(servesCompactLayout: Bool) -> PageContainerViewController {
+        let isLoose = !servesCompactLayout && compactLayout != nil
+        let made = FakeRoomPages(name: isLoose ? "loose sheet" : name("pages"), provider: provider, log: log,
+                                 servesCompactLayout: servesCompactLayout)
+        log.note("make \(isLoose ? "loose sheet" : name("pages"))")
+        if isLoose {
+            looseSheets.append(made)
+        } else if !servesCompactLayout {
+            pageContainer = made
+        }
+        return made
     }
 
     func makeSavedEntryList() -> SavedEntryListViewController {
-        log.note("make saved entries")
-        savedEntryList = FakeRoomSavedEntries(provider: savedEntries)
-        savedEntryList.log = log
-        return savedEntryList
+        log.note("make \(name("saved entries"))")
+        let made = FakeRoomSavedEntries(provider: savedEntries)
+        made.log = log
+        made.name = name("saved entries")
+        if !isFittingPocket { savedEntryList = made }
+        return made
     }
 
     func makeHistoryList() -> HistoryListViewController {
-        log.note("make history")
-        historyList = FakeRoomHistory(provider: history)
-        historyList.log = log
-        return historyList
+        log.note("make \(name("history"))")
+        let made = FakeRoomHistory(provider: history)
+        made.log = log
+        made.name = name("history")
+        if !isFittingPocket { historyList = made }
+        return made
     }
 
-    func makeCompactLayout() -> any ReaderCompactLayout {
-        log.note("make compact layout")
-        compactLayout = FakePocketLayout(provider: provider, log: log)
-        return compactLayout
+    func makeManagementList() -> DestinationListViewController {
+        log.note("make \(name("desk"))")
+        return FakeRoomDesk(title: "Desk")
     }
+
+    func attachSession(to list: QueryListViewController, isShared: Bool) {
+        let name = (list as? FakeRoomQueryList)?.name ?? "?"
+        log.note("\(name) gets \(isShared ? "the shared" : "its own") session")
+    }
+
+    // MARK: Tabs
+
+    /// Not in the order any app has them, so an index in place of a name is
+    /// noticed.
+    var tabLayout = ReaderTabLayout(tabs: [.history, .query, .management, .savedEntries])
+
+    func makeTabBarItem(for tab: ReaderTab) -> UITabBarItem {
+        log.note("make item \(tab)")
+        return UITabBarItem(title: "\(tab)", image: nil, selectedImage: nil)
+    }
+
+    var focusesQueryFieldAutomatically = false
 
     var flows: any ReaderFlows { self }
 
     func makeFlow(_ role: FlowRole, presentation: ManagementPresentation) -> (any ManagementFlow)? {
         log.note("make \(role.rawValue) \(presentation)")
         let screen = FakeRoomScreen(role: role, presentation: presentation, log: log)
-        screens[role] = screen
+        if presentation == .pushed {
+            pushedScreens[role] = screen
+        } else {
+            screens[role] = screen
+        }
         return screen
     }
 
@@ -121,8 +183,18 @@ final class FakeReadingRoom: ReaderShellDomain, ReaderFlows {
         spots["\(scope)"] = nil
     }
 
+    /// Where a window starts when that is not the first shelf.
+    var startingPoint: LookupScope?
+
     var initialSelection: (any ScopeSelection)? {
-        library.collections.first.map { spot(.collection($0.id)) }
+        startingPoint.map(spot) ?? library.collections.first.map { spot(.collection($0.id)) }
+    }
+
+    /// Sends what a bare archive can be searched in once it is filled.
+    let arrivals = PassthroughSubject<FakeSpot, Never>()
+
+    var initialSelectionUpdates: AnyPublisher<any ScopeSelection, Never> {
+        arrivals.map { $0 }.eraseToAnyPublisher()
     }
 
     func selection(for scope: LookupScope) -> (any ScopeSelection)? {
@@ -172,6 +244,11 @@ final class FakeReadingRoom: ReaderShellDomain, ReaderFlows {
         log.note("discard drafts")
     }
 
+    func discardCollectionDraft() {
+        draftName = "Unnamed"
+        log.note("discard shelf draft")
+    }
+
     /// Boxes arrive on a delivery note.
     func flowSlot(forIncomingFile url: URL) -> FlowSlot? {
         url.pathExtension == "delivery" ? .addSource() : nil
@@ -193,6 +270,7 @@ final class FakeReadingRoom: ReaderShellDomain, ReaderFlows {
 @MainActor
 final class FakeRoomSidebar: LibrarySidebarViewController {
     var log: FakeLogbook?
+    var name = "sidebar"
 
     override var destinations: [SidebarDestination] {
         [FakeReferenceDomain.flags,
@@ -201,38 +279,44 @@ final class FakeRoomSidebar: LibrarySidebarViewController {
     }
 
     override var isBrowsing: Bool {
-        didSet { log?.note("sidebar browsing \(isBrowsing)") }
+        didSet { log?.note("\(name) browsing \(isBrowsing)") }
     }
     /// The sidebar asks this of itself, too; the shell does after a change
     /// of `isBrowsing`.
     override func setNeedsUpdateAllCells() {
         super.setNeedsUpdateAllCells()
-        guard log?.last?.hasPrefix("sidebar browsing") == true else { return }
-        log?.note("sidebar cells")
+        guard log?.last?.hasPrefix("\(name) browsing") == true else { return }
+        log?.note("\(name) cells")
     }
     override func reloadData() {
         super.reloadData()
-        log?.note("sidebar reload")
+        log?.note("\(name) reload")
     }
     override func setActive(_ scope: LookupScope) {
-        log?.note("sidebar active \(FakeReadingRoom.name(scope))")
+        log?.note("\(name) active \(FakeReadingRoom.name(scope))")
         super.setActive(scope)
     }
     override func selectDestination(_ id: String) {
-        log?.note("sidebar row \(id)")
+        log?.note("\(name) row \(id)")
         super.selectDestination(id)
     }
     override func deselect(_ items: [LibrarySidebarItem]) {
-        log?.note("sidebar deselect \(items.map { "\($0.id)@\($0.section)" })")
+        log?.note("\(name) deselect \(items.map { "\($0.id)@\($0.section)" })")
         super.deselect(items)
     }
+}
+
+/// The desk in the pocket: the reading room's places as a list.
+@MainActor
+final class FakeRoomDesk: DestinationListViewController {
+    override var destinations: [SidebarDestination] { FakeReferenceDomain.destinations }
 }
 
 /// A query list whose field is only pretended to be active, so a test says
 /// what the two fields are doing.
 @MainActor
 final class FakeRoomQueryList: QueryListViewController {
-    private let name: String
+    let name: String
     private let log: FakeLogbook
     /// The spots it was told to search, in order.
     private(set) var loaded: [FakeSpot] = []
@@ -278,10 +362,11 @@ final class FakeRoomPages: PageContainerViewController {
     /// The index of the page a test says the reader is on.
     var readerIsOn: Int?
 
-    init(name: String, provider: any PageContentProvider, log: FakeLogbook) {
+    init(name: String, provider: any PageContentProvider, log: FakeLogbook, servesCompactLayout: Bool) {
         self.name = name
         logbook = log
-        super.init(provider: provider, environment: FakePageEnvironment(), pageLimit: 10, appearance: .system)
+        super.init(provider: provider, environment: FakePageEnvironment(), pageLimit: 10, appearance: .system,
+                   servesCompactLayout: servesCompactLayout)
     }
 
     @available(*, unavailable)
@@ -320,6 +405,7 @@ final class FakeRoomPages: PageContainerViewController {
 @MainActor
 final class FakeRoomSavedEntries: SavedEntryListViewController {
     var log: FakeLogbook?
+    var name = "saved entries"
     private var isLoading = false
     override func viewDidLoad() {
         isLoading = true
@@ -328,7 +414,7 @@ final class FakeRoomSavedEntries: SavedEntryListViewController {
     }
     /// Not noted while the view loads: that is the list's own doing.
     override func reload() {
-        if !isLoading { log?.note("saved entries reload") }
+        if !isLoading { log?.note("\(name) reload") }
         super.reload()
     }
 }
@@ -336,6 +422,7 @@ final class FakeRoomSavedEntries: SavedEntryListViewController {
 @MainActor
 final class FakeRoomHistory: HistoryListViewController {
     var log: FakeLogbook?
+    var name = "history"
     private var isLoading = false
     override func viewDidLoad() {
         isLoading = true
@@ -344,7 +431,7 @@ final class FakeRoomHistory: HistoryListViewController {
     }
     /// Not noted while the view loads: that is the list's own doing.
     override func reload() {
-        if !isLoading { log?.note("history reload") }
+        if !isLoading { log?.note("\(name) reload") }
         super.reload()
     }
 }
@@ -378,58 +465,55 @@ final class FakeRoomScreen: UIViewController, ManagementFlow {
     }
 }
 
-/// The layout for a narrow window: it does nothing but note and keep.
+/// The modal screen of one presenter. UIKit finishes no presentation in a
+/// package test bundle, so whoever presents there keeps its modal screen
+/// itself.
 @MainActor
-final class FakePocketLayout: UIViewController, ReaderCompactLayout {
-    private let log: FakeLogbook
-    let list: FakeRoomQueryList
-    let pages: FakeRoomPages
-    /// What it hands over.
-    var state = ReaderHandOff(selection: nil, pages: [], currentPageIndex: 0, tab: .query)
-    /// What it took over last.
-    private(set) var takenOver: ReaderHandOff?
-    var isQueryListFrontmost = true
+final class FakeModalScreens {
+    private(set) var screen: UIViewController?
+    private(set) var presentedWithAnimation: Bool?
+    private var afterDismissing: (() -> Void)?
+    /// The one whose modal screen came last.
+    private weak static var latest: FakeModalScreens?
 
-    init(provider: any PageContentProvider, log: FakeLogbook) {
-        self.log = log
-        list = FakeRoomQueryList(name: "pocket list", log: log)
-        pages = FakeRoomPages(name: "pocket pages", provider: provider, log: log)
-        super.init(nibName: nil, bundle: nil)
+    func present(_ controller: UIViewController, animated: Bool, completion: (() -> Void)?) {
+        screen = controller
+        presentedWithAnimation = animated
+        Self.latest = self
+        completion?()
     }
 
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    /// `controller` was told to go. Returns `false` when no presenter here
+    /// has it as its modal screen.
+    @discardableResult
+    static func dismissed(_ controller: UIViewController, completion: (() -> Void)?) -> Bool {
+        guard let latest, latest.screen === controller else { return false }
+        latest.afterDismissing = completion
+        return true
+    }
 
-    var queryList: QueryListViewController { list }
-    var pageContainer: PageContainerViewController { pages }
+    /// The modal screen is gone, a while after it was told to go.
+    func finishDismissing() {
+        screen = nil
+        afterDismissing?()
+        afterDismissing = nil
+    }
 
-    func takeOver(_ state: ReaderHandOff) {
-        takenOver = state
-        self.state = state
-        let scope = state.selection.map { FakeReadingRoom.name($0.scope) } ?? "nothing"
-        let tab = state.tab.map { "\($0)" } ?? "no tab"
-        log.note("pocket takes over \(scope), \(state.pages.map(\.entry.key)) at \(state.currentPageIndex), \(tab)")
-    }
-    func handOver() -> ReaderHandOff {
-        log.note("pocket hands over")
-        return state
-    }
-    func showQueryList() { log.note("pocket query list") }
-    func search(in selection: any ScopeSelection) {
-        log.note("pocket search \(FakeReadingRoom.name(selection.scope))")
-        state = ReaderHandOff(selection: selection, pages: state.pages, currentPageIndex: state.currentPageIndex,
-                              tab: .query)
-    }
-    func focusQueryField(typing text: String?) { log.note("pocket focus \(text.map { "'\($0)'" } ?? "empty")") }
-    func openEntry(_ opening: QueryOpening) { log.note("pocket entry \(opening.entry.key)") }
-    func showPage(_ page: PageItem, animated: Bool) {
-        log.note("pocket page \(page.entry.key)\(animated ? " animated" : "")")
-    }
-    func showSavedEntries() { log.note("pocket saved entries") }
-    func showHistory() { log.note("pocket history") }
-    func openIncomingFile(_ url: URL, in slot: FlowSlot) {
-        log.note("pocket file \(url.lastPathComponent) in \(slot.kind.rawValue)")
-    }
+    /// Has a work indicator tell the fakes that it goes, as nothing would
+    /// follow it otherwise. This lasts for the test process, so any other
+    /// indicator is dismissed as UIKit does it.
+    static let coversReportGoing: Void = {
+        typealias Dismiss = @convention(c) (UIViewController, Selector, Bool, (@convention(block) () -> Void)?) -> Void
+        let selector = #selector(UIViewController.dismiss(animated:completion:))
+        let method = class_getInstanceMethod(UIViewController.self, selector)!
+        let dismiss = unsafeBitCast(method_getImplementation(method), to: Dismiss.self)
+        let report: @convention(block) (UIViewController, Bool, (() -> Void)?) -> Void = { cover, animated, completion in
+            guard !FakeModalScreens.dismissed(cover, completion: completion) else { return }
+            dismiss(cover, selector, animated, completion)
+        }
+        class_addMethod(WorkIndicatorViewController.self, selector, imp_implementationWithBlock(report),
+                        method_getTypeEncoding(method))
+    }()
 }
 
 // MARK: - The shell
@@ -438,17 +522,29 @@ final class FakePocketLayout: UIViewController, ReaderCompactLayout {
 /// or show, and the hooks.
 @MainActor
 final class FakeRoomShell: ReaderSplitViewController {
-    private let book: FakeLogbook
+    private let room: FakeReadingRoom
+    private var book: FakeLogbook { room.log }
 
     init(room: FakeReadingRoom, restoring state: SceneState = SceneState(pages: [], collectionID: "", layoutMode: 0)) {
-        book = room.log
+        self.room = room
         super.init(domain: room, restoring: state)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override func offerSetup() { book.note("offer setup") }
-    override func openDestination(_ destination: SidebarDestination) { book.note("open \(destination.id)") }
+    override func openDestination(_ destination: SidebarDestination, pushingOn stack: UINavigationController?) {
+        book.note("open \(destination.id)\(stack == nil ? "" : " in the pocket")")
+    }
+
+    override func makeCompactLayout() -> ReaderTabBarController {
+        book.note("make compact layout")
+        let open: (SidebarDestination, UINavigationController) -> Void = { [weak self] destination, stack in
+            self?.openDestination(destination, pushingOn: stack)
+        }
+        return room.tellsPocketDetails ? FakePocketLayout(room: room, openDestination: open)
+            : book.quietly { FakePocketLayout(room: room, openDestination: open) }
+    }
 
     override func setViewController(_ controller: UIViewController?, for column: UISplitViewController.Column) {
         book.note("\(Self.name(column)) = \(controller.map(name(of:)) ?? "nil")")
@@ -466,39 +562,14 @@ final class FakeRoomShell: ReaderSplitViewController {
 
     // MARK: Modal screens
 
-    // UIKit finishes no presentation in a package test bundle, so the shell
-    // keeps its modal screen itself.
+    private let modals = FakeModalScreens()
+    var presentedWithAnimation: Bool? { modals.presentedWithAnimation }
 
-    private var modal: UIViewController?
-    private(set) var presentedWithAnimation: Bool?
-    private var afterDismissing: (() -> Void)?
-
-    override var presentedViewController: UIViewController? { modal }
+    override var presentedViewController: UIViewController? { modals.screen }
     override func present(_ controller: UIViewController, animated: Bool, completion: (() -> Void)? = nil) {
-        modal = controller
-        presentedWithAnimation = animated
-        Self.presenting = self
-        completion?()
+        modals.present(controller, animated: animated, completion: completion)
     }
-
-    /// The shell whose modal screen came last.
-    private weak static var presenting: FakeRoomShell?
-
-    /// `controller` was told to go. Returns `false` when no shell here has
-    /// it as its modal screen.
-    @discardableResult
-    static func dismissed(_ controller: UIViewController, completion: (() -> Void)?) -> Bool {
-        guard let presenting, presenting.modal === controller else { return false }
-        presenting.afterDismissing = completion
-        return true
-    }
-
-    /// The modal screen is gone, a while after it was told to go.
-    func finishDismissing() {
-        modal = nil
-        afterDismissing?()
-        afterDismissing = nil
-    }
+    func finishDismissing() { modals.finishDismissing() }
 
     private static func name(_ column: UISplitViewController.Column) -> String {
         switch column {

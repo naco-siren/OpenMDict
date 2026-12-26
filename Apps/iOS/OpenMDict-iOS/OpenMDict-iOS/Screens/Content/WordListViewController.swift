@@ -6,7 +6,8 @@
 //  in OpenMDict's wording, for the group or dictionary picked in the
 //  sidebar. This file decides which scopes the search bar offers and which
 //  session searches in each:
-//  - Spelling: the session the window's two lists share, set by the shells
+//  - Spelling: the session the window's two lists share, set by the
+//    window's OpenMDictShellDomain
 //  - Semantic: this list's own
 //  - Article: this list's own, once every enabled dictionary is indexed
 //
@@ -47,7 +48,7 @@ class WordListViewController: QueryListViewController {
     /// reading it there would change the scope bar under the user.
     private var resolvedContext: SearchContext = .none
 
-    /// The session of the spelling scope, set by the shells.
+    /// The session of the spelling scope, set by OpenMDictShellDomain.
     private var spellingSession: (any LookupSessionProtocol)?
 
     /// Made when the semantic scope is first selected, then kept, so the

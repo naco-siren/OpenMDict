@@ -16,11 +16,6 @@ final class MainSplitViewController: ReaderSplitViewController {
 
     private let library: OpenMDictShellDomain
 
-    /// The compact layout, shown while the split view is collapsed.
-    var compactTabBarController: CompactTabBarController? {
-        compactLayout as? CompactTabBarController
-    }
-
     // MARK: - Initialization
 
     init(restoring state: SceneState) {
@@ -37,15 +32,16 @@ final class MainSplitViewController: ReaderSplitViewController {
 
     // MARK: - Destinations
 
-    /// Bookmarks, history and the two forms are the shell's own.
-    override func openDestination(_ destination: SidebarDestination) {
+    /// Bookmarks, history and the two forms are the shell's own. `stack` is
+    /// the Management tab's when the row was tapped in the compact layout.
+    override func openDestination(_ destination: SidebarDestination, pushingOn stack: UINavigationController?) {
         switch OpenMDictDestination(rawValue: destination.id) {
         case .aiCoach: showAICoachPOC()
-        case .managePresets: presentPresetManager()
-        case .newUserGuide: showNewUserGuide()
-        case .iCloudTroubleshoot: showTroubleshootingScreen()
-        case .changeAppIcon: showAppIconChooser()
-        case .articleIndex: showArticleIndexOverview()
+        case .managePresets: presentPresetManager(reloadsWhenDone: stack == nil)
+        case .newUserGuide: showNewUserGuide(on: stack)
+        case .iCloudTroubleshoot: showTroubleshootingScreen(for: stack?.tabBarController ?? self)
+        case .changeAppIcon: presentSheet(AppIconChooserViewController())
+        case .articleIndex: presentSheet(ArticleIndexOverviewViewController())
         // Offered in DEBUG builds only.
         case .articleEmbedPOC: showArticleEmbedPOC()
         case .settings: openSettingsShortcut()
@@ -111,7 +107,10 @@ final class MainSplitViewController: ReaderSplitViewController {
 
     /// Present the preset dictionary management flow as a modal.
     /// Reuses SetupViewController in .management mode (picker → progress).
-    private func presentPresetManager() {
+    ///
+    /// - Parameter reloadsWhenDone: Whether the columns show the result.
+    ///   The compact layout goes on with what it searches.
+    private func presentPresetManager(reloadsWhenDone: Bool) {
         let setupVC = SetupViewController(mode: .management)
 
         if traitCollection.horizontalSizeClass == .regular {
@@ -122,7 +121,7 @@ final class MainSplitViewController: ReaderSplitViewController {
         }
 
         setupVC.onComplete = { [weak self] in
-            guard let self else { return }
+            guard let self, reloadsWhenDone else { return }
             // Refresh sidebar to show newly imported dictionaries
             sidebar.reloadData()
             // Reload search context so newly imported dicts appear in word list
@@ -136,32 +135,14 @@ final class MainSplitViewController: ReaderSplitViewController {
 
     // MARK: - New User Guide
 
-    private func showNewUserGuide() {
+    /// Pushed on `stack` in the compact layout, a sheet over the columns.
+    private func showNewUserGuide(on stack: UINavigationController?) {
         let listVC = TutorialFeatureListViewController()
-        let nav = UINavigationController(rootViewController: listVC)
-        nav.modalPresentationStyle = traitCollection.horizontalSizeClass == .regular
-            ? .formSheet : .pageSheet
-        present(nav, animated: true)
-    }
-
-    // MARK: - App Icon Chooser
-
-    private func showAppIconChooser() {
-        let chooserVC = AppIconChooserViewController()
-        let nav = UINavigationController(rootViewController: chooserVC)
-        nav.modalPresentationStyle = traitCollection.horizontalSizeClass == .regular
-            ? .formSheet : .pageSheet
-        present(nav, animated: true)
-    }
-
-    // MARK: - M15 Article Search Indexing
-
-    private func showArticleIndexOverview() {
-        let vc = ArticleIndexOverviewViewController()
-        let nav = UINavigationController(rootViewController: vc)
-        nav.modalPresentationStyle = traitCollection.horizontalSizeClass == .regular
-            ? .formSheet : .pageSheet
-        present(nav, animated: true)
+        if let stack {
+            stack.pushViewController(listVC, animated: true)
+        } else {
+            presentSheet(listVC)
+        }
     }
 
     // MARK: - AI Coach POC (M14)
@@ -203,19 +184,26 @@ final class MainSplitViewController: ReaderSplitViewController {
 
     // MARK: - iCloud Troubleshooting
 
-    private func showTroubleshootingScreen() {
+    /// - Parameter layout: The layout that asked. The reset starts over in
+    ///   its window, and in none once the window shows the other layout.
+    private func showTroubleshootingScreen(for layout: UIViewController) {
         let troubleshootVC = iCloudTroubleshootingViewController()
         // After nuclear reset: tear down all extra scenes, replace root with a fresh MainSplitVC.
-        troubleshootVC.onResetComplete = { [weak self] in
-            SceneDelegate.installFreshRoot(in: self?.view.window)
+        troubleshootVC.onResetComplete = { [weak layout] in
+            SceneDelegate.installFreshRoot(in: layout?.view.window)
         }
 
-        let nav = UINavigationController(rootViewController: troubleshootVC)
-        if traitCollection.horizontalSizeClass == .regular {
-            nav.modalPresentationStyle = .formSheet
-        } else {
-            nav.modalPresentationStyle = .pageSheet
-        }
+        presentSheet(troubleshootVC)
+    }
+
+    // MARK: - Sheets
+
+    /// Presents `root` in a navigation controller, as a card in a wide
+    /// window and as a sheet in a narrow one.
+    private func presentSheet(_ root: UIViewController) {
+        let nav = UINavigationController(rootViewController: root)
+        nav.modalPresentationStyle = traitCollection.horizontalSizeClass == .regular
+            ? .formSheet : .pageSheet
         present(nav, animated: true)
     }
 
@@ -299,7 +287,7 @@ final class MainSplitViewController: ReaderSplitViewController {
     }
 
     @objc func importPresetsShortcut() {
-        presentPresetManager()
+        presentPresetManager(reloadsWhenDone: true)
     }
 
     // MARK: canPerformAction

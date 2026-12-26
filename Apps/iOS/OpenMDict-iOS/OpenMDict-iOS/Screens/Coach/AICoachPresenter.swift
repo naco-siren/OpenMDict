@@ -4,7 +4,7 @@
 //
 //  M14: Shared entry point for AI Coach features.
 //  Presents AICoachViewController (facade list) modally.
-//  Called from MainSplitViewController (iPad) and CompactTabBarController (iPhone).
+//  Called from MainSplitViewController.
 //
 
 import UIKit

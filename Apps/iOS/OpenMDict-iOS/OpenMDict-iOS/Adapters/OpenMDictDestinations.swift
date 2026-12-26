@@ -73,7 +73,7 @@ enum OpenMDictDestination: String {
             // An iOS 17 symbol; the row needs iOS 26.
             row(L10n.ArticleIndex.title, "mail.and.text.magnifyingglass")
         case .settings:
-            row(L10n.Sidebar.appSettings, "gearshape")
+            row(L10n.Sidebar.appSettings, "gearshape", isOutsideApp: true)
         case .articleEmbedPOC:
             // An English label for a diagnostic that users never see.
             row("Article Embed POC", "waveform.path.ecg")
@@ -82,9 +82,11 @@ enum OpenMDictDestination: String {
 
     private func row(
         _ title: String, _ symbol: String,
-        staysSelected: Bool = false, inlineSection: LibrarySidebarSection? = nil
+        staysSelected: Bool = false, inlineSection: LibrarySidebarSection? = nil,
+        isOutsideApp: Bool = false
     ) -> SidebarDestination {
         SidebarDestination(id: rawValue, title: title, symbol: symbol,
-                           staysSelected: staysSelected, inlineSection: inlineSection)
+                           staysSelected: staysSelected, inlineSection: inlineSection,
+                           isOutsideApp: isOutsideApp)
     }
 }
