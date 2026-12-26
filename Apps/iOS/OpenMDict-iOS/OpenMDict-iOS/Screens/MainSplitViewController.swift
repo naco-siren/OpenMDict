@@ -822,6 +822,9 @@ class MainSplitViewController: UISplitViewController {
             return
         }
         exitToLookupModeIfNeeded()
+        if currentColumnTarget != .lookup {
+            configureColumns(for: .lookup)
+        }
         show(.supplementary)
         wordListVC.focusSearchBar(withInitialText: word)
     }
