@@ -140,7 +140,7 @@ private func referenceAddCheck(
     }
 }
 
-/// The same two checks written the way the app is meant to call the
+/// The same two checks written the way the app calls the
 /// decision: one switch, the same for every kind.
 private func decidedAddCheck(
     _ kind: ResAddKind, _ dictManifest: ResAddManifest, fileName: String, hash: String

@@ -4,7 +4,7 @@ import Foundation
 
 // MARK: - The original, transcribed
 
-/// The four threshold conditions of the first app's lookup sessions, copied
+/// The four threshold conditions of the app's lookup sessions, copied
 /// with their line numbers from
 /// `Apps/iOS/OpenMDict-iOS/OpenMDict-iOS/Services/Sessions/`.
 ///

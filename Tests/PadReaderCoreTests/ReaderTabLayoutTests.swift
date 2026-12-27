@@ -2,14 +2,14 @@ import Testing
 import Foundation
 @testable import PadReaderCore
 
-/// The tab layout against the first app's shells as of commit 185c0fde,
+/// The tab layout against the app's shells as of commit 185c0fde,
 /// which name their four tabs by the literals 0 to 3
 /// (`Apps/iOS/OpenMDict-iOS/OpenMDict-iOS/Screens/`). Line numbers are of
 /// those files at that commit.
 @Suite
 struct ReaderTabLayoutTests {
 
-    /// The first app's tab bar: `CompactTabBarController.swift` line 202,
+    /// The app's tab bar: `CompactTabBarController.swift` line 202,
     /// `viewControllers = [lookupNav, bookmarksNav, historyNav, managementNav]`.
     static let fourTabs = ReaderTabLayout(tabs: [.query, .savedEntries, .history, .management])
 
@@ -98,7 +98,7 @@ struct ReaderTabLayoutTests {
 
     /// `MainSplitViewController.swift` lines 1617-1641, the end of
     /// `transferStateFromCompact()`. The shell switches over the selected
-    /// index of the first app's four tabs:
+    /// index of the app's four tabs:
     ///
     ///     case 1:   bookmarks column
     ///     case 2:   history column

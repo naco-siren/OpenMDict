@@ -4,7 +4,7 @@ import Foundation
 
 // MARK: - The original, transcribed
 
-/// `cycleContext(direction:)` of the first app's
+/// `cycleContext(direction:)` of the app's
 /// `Apps/iOS/OpenMDict-iOS/OpenMDict-iOS/Screens/MainSplitViewController.swift`,
 /// lines 1288-1316 as of commit 185c0fde, copied with its line numbers
 /// at that commit.

@@ -43,7 +43,7 @@ extension UserDefaults {
     }
 
     /// Last zoom level set in the compact (single-pane) layout — covers
-    /// `CompactTabBarController.lookupDetailContainer` and the Action
+    /// the articles of the compact Lookup tab and the Action
     /// Extension, both of which present a narrow article view.
     var persistedZoomLevelCompact: Int {
         get {

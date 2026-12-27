@@ -14,7 +14,7 @@ private struct MFSManifest: Codable, Equatable, Sendable {
     var extras: [String]
     var stamp: Date
 
-    /// The same rule the first app applies to a manifest it reads: the
+    /// The same rule the app applies to a manifest it reads: the
     /// folder decides the id, extra files with an unusable name are
     /// dropped, and an unusable main file name refuses the whole manifest.
     func confined(toID id: String, isUsableFileName: (String) -> Bool) -> MFSManifest? {
@@ -23,7 +23,7 @@ private struct MFSManifest: Codable, Equatable, Sendable {
     }
 }
 
-/// The JSON form the first app uses for its manifest files.
+/// The JSON form the app uses for its manifest files.
 private func mfsEncodeJSON(_ manifest: MFSManifest) throws -> Data {
     let encoder = JSONEncoder()
     encoder.dateEncodingStrategy = .iso8601
@@ -163,7 +163,7 @@ private enum MFSServiceError: Error, Equatable {
     case dictManifestNotFound(id: String)
 }
 
-/// The manifest members of the first app's storage service as they were
+/// The manifest members of the app's storage service as they were
 /// before the store existed, copied line for line. Three things differ,
 /// none of them in the logic: the manifest type is the test's, `print` and
 /// the metadata push append to `events` instead of writing to the console
@@ -262,10 +262,9 @@ private final class MFSReferenceService {
 
 // MARK: - The same members on top of the store
 
-/// The same members written the way the wiring notes for the first app
-/// give them: the store holds the cache and does the file work, the
-/// service keeps its guard, its refused set, its log lines and the order
-/// of all of them.
+/// The same members written on top of the store: the store holds the cache
+/// and does the file work, the service keeps its guard, its refused set,
+/// its log lines and the order of all of them.
 private final class MFSWiredService {
     let layout: SourceFolderLayout
     private(set) var events: [String] = []

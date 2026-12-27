@@ -100,7 +100,7 @@ private func referenceDecidePolicy(_ s: LinkScenario) -> [LinkEvent] {
     return events
 }
 
-/// The same method written the way the app is meant to call the policy.
+/// The same method written the way the app calls the policy.
 private func policyDecidePolicy(_ s: LinkScenario) -> [LinkEvent] {
     let policy = PageLinkPolicy(interceptedSchemes: appInterceptedSchemes,
                                 resourceScheme: appResourceScheme)

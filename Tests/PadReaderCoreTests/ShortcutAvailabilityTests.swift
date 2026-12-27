@@ -4,7 +4,7 @@ import Foundation
 
 // MARK: - The original, transcribed
 
-/// `canPerformAction(_:withSender:)` of the first app's
+/// `canPerformAction(_:withSender:)` of the app's
 /// `Apps/iOS/OpenMDict-iOS/OpenMDict-iOS/Screens/MainSplitViewController.swift`,
 /// lines 1332-1376 as of commit 185c0fde, copied with its line numbers
 /// at that commit.

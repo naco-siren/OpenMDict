@@ -5,7 +5,7 @@ import Foundation
 // MARK: - The original, transcribed
 
 /// `sceneStateActivity(articles:groupId:layoutMode:)` and
-/// `parseSceneState(from:)` of the first app's
+/// `parseSceneState(from:)` of the app's
 /// `Apps/iOS/OpenMDict-iOS/OpenMDict-iOS/Data/ViewModels/ArticleDisplayItem.swift`,
 /// lines 94-135 as of commit 185c0fde, copied with their line numbers
 /// at that commit.
@@ -69,7 +69,7 @@ private enum Reference {
 @Suite
 struct SceneStateCodecTests {
 
-    // The first app's activity type and field names. A scene saved by any
+    // The app's activity type and field names. A scene saved by any
     // build of that app has exactly these.
     static let activityType = "io.github.naco-siren.OpenMDict.sceneState"
 
@@ -136,7 +136,7 @@ struct SceneStateCodecTests {
         #expect(activity.supportsContinuationStreams == fresh.supportsContinuationStreams)
     }
 
-    @Test("The user info is the three fields under the first app's names")
+    @Test("The user info is the three fields under the app's names")
     func goldenUserInfo() throws {
         let info = try #require(Self.codec.activity(for: Self.twoPages).userInfo)
         let golden: NSDictionary = [
@@ -483,7 +483,7 @@ struct SceneStateCodecTests {
         #expect(other.state(from: activity)?.pages.map(Self.fields) == [
             ["src:key", "key", "src", "Name", "Title", "pending", "<nil>", "restored"],
         ])
-        // The first app's codec reads nothing from it, and the other way round.
+        // The app's codec reads nothing from it, and the other way round.
         #expect(Self.codec.state(from: activity) == nil)
         #expect(other.state(from: Self.codec.activity(for: state)) == nil)
     }

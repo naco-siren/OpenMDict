@@ -3,7 +3,8 @@
 //  OpenMDict-iOS
 //
 //  Shared HTML rendering for article content
-//  Used by both ArticleCell (regular) and ArticleViewController (compact)
+//  Used by the pages of both layouts, the Action Extension, the tutorial
+//  and the coach screens
 //
 //  PadReaderUI's PageHTMLRenderer owns the page templates. This file
 //  supplies what is OpenMDict's own: the DOM ids, the homograph separator

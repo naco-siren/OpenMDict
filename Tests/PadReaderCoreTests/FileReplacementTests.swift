@@ -4,7 +4,7 @@ import Foundation
 
 // MARK: - The original, transcribed
 
-/// The members of the first app's storage service that replace a main file
+/// The members of the app's storage service that replace a main file
 /// in place, copied line for line. Two things differ, neither in the logic:
 /// the statics are not `private nonisolated` (the test target has no
 /// default isolation to opt out of), and the recovery loop takes the
@@ -115,9 +115,9 @@ private enum FileRepReference {
 
 // MARK: - The same loop on top of the framework
 
-/// The recovery loop written the way the wiring notes for the first app
-/// give it: the walk and every file-system call stay where they were, only
-/// the reading of the name is asked of `FileReplacement`.
+/// The recovery loop written on top of `FileReplacement`: the walk and
+/// every file-system call stay where they were, only the reading of the
+/// name is asked of it.
 private func fileRepWiredRecover(
     rootDirectoryURL: URL, layout: SourceFolderLayout, debugLog: (String) -> Void
 ) {

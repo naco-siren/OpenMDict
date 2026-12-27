@@ -2,7 +2,7 @@ import Testing
 import Foundation
 @testable import PadReaderCore
 
-/// The router against the first app's keyboard routing as of commit
+/// The router against the app's keyboard routing as of commit
 /// 185c0fde, which keeps a `keyboardTarget` of `.none`, `.wordList` or
 /// `.detailSearch` in
 /// `Apps/iOS/OpenMDict-iOS/OpenMDict-iOS/Screens/MainSplitViewController.swift`

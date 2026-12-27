@@ -490,7 +490,7 @@ struct RemoteDeleteTrackerTests {
         }
     }
 
-    /// The same call made the way the app is meant to use the tracker.
+    /// The same call made the way the app uses the tracker.
     static func drive(_ tracker: inout RemoteDeleteTracker, _ step: Step) -> Trace {
         var trace = Trace()
         let pass = tracker.beginPass(

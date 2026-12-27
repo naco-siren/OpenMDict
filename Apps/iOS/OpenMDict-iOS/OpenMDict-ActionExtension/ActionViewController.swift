@@ -126,8 +126,8 @@ class ActionViewController: UIViewController {
     /// user has the Remember Zoom Level toggle on; otherwise starts at default.
     ///
     /// The Action Extension is a narrow single-pane sheet, so it shares the
-    /// `compact` persisted key with `CompactTabBarController.lookupDetailContainer`
-    /// — both contexts feel the same to the user.
+    /// `compact` persisted key with the articles of the compact
+    /// Lookup tab — both contexts feel the same to the user.
     private var zoom = ZoomLevel(UserDefaults.shared.initialZoomLevel(compact: true))
 
     /// Appearance mode (light/dark/auto) — reads from App Group shared defaults.

@@ -4,7 +4,7 @@ import Foundation
 
 // MARK: - The original, transcribed
 
-/// The guards of `pressesBegan(_:with:)` in the first app's
+/// The guards of `pressesBegan(_:with:)` in the app's
 /// `Apps/iOS/OpenMDict-iOS/OpenMDict-iOS/Screens/MainSplitViewController.swift`,
 /// lines 1458-1507 as of commit 185c0fde, copied with their line numbers
 /// at that commit.

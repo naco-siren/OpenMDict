@@ -130,7 +130,7 @@ environment.
 ## Testing
 
 ```bash
-swift test                                    # both test targets, bundled fixtures
+swift test                                    # every test target, bundled fixtures
 MDICT_TEST_FILE=path/to/dict.mdx swift test   # reader and parser suites on a real dictionary
 ```
 
@@ -139,9 +139,16 @@ their fallbacks, entry links, the sidecar index (slow-path and fast-path
 lookups must match byte for byte; invalidation; write modes), the
 article-embedding index format and the LZO1X decoder (known-answer vectors;
 truncated input must throw, corrupted input must not crash). `OpenMDictKitTests`
-covers lookups through the `MDict` model, the sync and preset-update rules,
-and the Core Data persistent-history behavior the app's CloudKit code relies
-on.
+covers lookups through the `MDict` model, the manifest sync and
+preset-update rules, and the Core Data persistent-history behavior the app's
+CloudKit code relies on.
+
+`PadReaderCoreTests`, `PadReaderDataTests` and `PadReaderUITests` cover the
+format-neutral framework: its rules, its Core Data stores, and its page
+rendering and screens. The suites that need UIKit are compiled for iOS only,
+so `swift test` on a Mac does not run them. `NeutralityTests` fails when a
+framework source names a content format or a dictionary term, and
+`PlatformGuardTests` when a UIKit file lacks its platform guard.
 
 The suites use the synthetic dictionaries in `Tests/Fixtures/` (see
 [Tests/Fixtures/README.md](../Tests/Fixtures/README.md); regenerate them with

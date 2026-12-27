@@ -40,7 +40,7 @@ struct DirectoryFileLookupProbeTests {
         #expect(match == nil, "read \(match.map { String(decoding: $0.data, as: UTF8.self) } ?? "") from outside the directory")
     }
 
-    @Test("A deeper '..' path also escapes")
+    @Test("A deeper '..' path must not read a file outside the directory either")
     func deeperTraversal() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

@@ -72,7 +72,7 @@ extension PageView.Configuration {
         .init(features: .compactPager, webViewConfiguration: webViewConfig)
     }
 
-    /// Regular collection view cells (ArticleCell) — 46pt header, rounded corners.
+    /// Regular collection view cells (PageCell) — 46pt header, rounded corners.
     /// 46pt accommodates 2 lines (title + subtitle). Lookup count is in a separate info row.
     static func regularCell(webViewConfig: WKWebViewConfiguration) -> Self {
         .init(features: .regularCell, webViewConfiguration: webViewConfig,

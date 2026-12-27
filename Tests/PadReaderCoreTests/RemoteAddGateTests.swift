@@ -97,7 +97,7 @@ private func referenceRemoteAdd(_ s: AddScenario, _ p: AddProbe) {
     }
 }
 
-/// The same loop body written the way the app is meant to call the gate.
+/// The same loop body written the way the app calls the gate.
 private func gatedRemoteAdd(_ s: AddScenario, _ p: AddProbe) {
     let local = RemoteAddGate.local(
         folderExists: s.folderExists,

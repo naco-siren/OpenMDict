@@ -252,7 +252,7 @@ struct SingleFlightGateTests {
         }
     }
 
-    /// The service as it is meant to be rewired on top of the gate.
+    /// The service on top of the gate.
     private struct Rewired {
         var gate = SingleFlightGate()
         var passesStarted = 0

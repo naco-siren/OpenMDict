@@ -136,28 +136,28 @@ for managedRecord in fetchResults {
 The current architecture keeps an in-memory cache as the single source of
 truth (the `DataRepository` pattern) and persists to Core Data in deferred
 batches. Background contexts are used only for batch operations such as
-`BookmarkService.clearAll()`:
+`BookmarkStore.clearAll()`
+(`Sources/PadReaderData/Bookmarks/BookmarkStore.swift`; `BookmarkService` in
+the app is that type). Simplified:
 
 ```swift
-// BookmarkService.clearAll() — batch delete still needs a background context
-let ctx = self.stack.newBackgroundContext()
-Task.detached {
-    try? await ctx.perform(schedule: .immediate as NSManagedObjectContext.ScheduledTaskType) {
-        let request = NSFetchRequest<NSFetchRequestResult>(entityName: "BookmarkRecord")
-        let batchDelete = NSBatchDeleteRequest(fetchRequest: request)
+// The ids are read first, so a bookmark made after the call is kept.
+let objectIDs = try viewContext.fetch(idRequest)
+let background = persistence.newBackgroundContext()
+Task.detached { [weak self] in
+    try await background.perform(schedule: .immediate) {
+        let batchDelete = NSBatchDeleteRequest(objectIDs: objectIDs)
         batchDelete.resultType = .resultTypeObjectIDs
-        let result = try ctx.execute(batchDelete) as? NSBatchDeleteResult
-        if let objectIDs = result?.result as? [NSManagedObjectID] {
+        let result = try background.execute(batchDelete) as? NSBatchDeleteResult
+        if let deleted = result?.result as? [NSManagedObjectID] {
             NSManagedObjectContext.mergeChanges(
-                fromRemoteContextSave: [NSDeletedObjectsKey: objectIDs],
+                fromRemoteContextSave: [NSDeletedObjectsKey: deleted],
                 into: [viewContext]
             )
         }
     }
     // Notify downstream on the main actor through @Published (never NotificationCenter)
-    await MainActor.run {
-        BookmarkService.shared.revision += 1
-    }
+    await MainActor.run { self?.revision &+= 1 }
 }
 ```
 

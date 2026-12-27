@@ -1,8 +1,8 @@
 import Testing
 import Foundation
 
-/// The PadReader framework is shared by apps that read different kinds of
-/// reference content, so its sources must not name any one of them.
+/// The PadReader framework does not depend on what kind of reference
+/// content an app reads, so its sources must not name one.
 ///
 /// This scans every Swift file of the framework targets — code, comments and
 /// string literals alike — for vocabulary that belongs to a specific content
@@ -19,8 +19,8 @@ struct NeutralityTests {
     /// Lowercased substrings that must not appear in framework sources.
     static let bannedVocabulary = [
         // content formats
-        "mdict", "mdx", "mdd", "docset", "dsidx",
-        // what one product or the other calls its content
+        "mdict", "mdx", "mdd",
+        // what a dictionary app calls its content
         "dictionar", "headword", "lemma", "inflect", "pronunciation", "article",
     ]
 

@@ -354,7 +354,7 @@ private final class RefService {
 }
 
 /// The same state with names and order taken from `CollectionRules`, the way
-/// the service is meant to call it. Deletions and member edits need no rule
+/// the service calls it. Deletions and member edits need no rule
 /// and are plain array edits. The rows are objects, as the app's collections
 /// are: a reorder that names one id twice lists the same object twice, and a
 /// later edit of it shows at both places.

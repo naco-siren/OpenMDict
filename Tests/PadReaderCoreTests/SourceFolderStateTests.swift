@@ -93,7 +93,7 @@ private func referenceIsAbandonedFolder(_ p: FolderStateProbe, threshold: TimeIn
     return p.currentDate().timeIntervalSince(modified) > threshold                       // 414
 }
 
-/// The same check written the way the app is meant to call the framework.
+/// The same check written the way the app calls the framework.
 private func framedIsAbandonedFolder(_ p: FolderStateProbe, threshold: TimeInterval = 600) -> Bool {
     SourceFolderState.isAbandoned(
         isComplete: p.hasComplete(),
@@ -149,7 +149,7 @@ private func referenceHasAnyOnDisk(_ p: FolderStateRootProbe) -> Bool {
     }
 }
 
-/// The same check written the way the app is meant to call the framework.
+/// The same check written the way the app calls the framework.
 private func framedHasAnyOnDisk(_ p: FolderStateRootProbe) -> Bool {
     SourceFolderState.hasAnySource(
         folderNames: (try? p.contentsOfDirectory()) ?? [],

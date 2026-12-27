@@ -4,7 +4,7 @@ import Foundation
 
 // MARK: - Oracle
 //
-// The code below is the first app's own, copied as it stood before the
+// The code below is the app's own, copied as it stood before the
 // framework types existed: its two record types, its stamp function and
 // the three functions that read and write the record. Only the way the
 // folder and the main file's name are found is replaced by `FSTSource`
