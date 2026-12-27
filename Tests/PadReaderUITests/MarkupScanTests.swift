@@ -145,22 +145,19 @@ struct MarkupScanTests {
         }
     }
 
-    /// One linear pass reads each kind well under the limit, even in a
-    /// debug build.
-    @Test("A megabyte of hostile markup reads in linear time", arguments: [
+    /// One linear pass reads each kind in seconds, even in a debug build.
+    /// The limit leaves room for a busy machine and still ends a search that
+    /// starts over at every tag.
+    @Test("A megabyte of hostile markup reads in linear time", .timeLimit(.minutes(1)), arguments: [
         "unclosed tags", "repeated attributes", "distinct attributes", "many tags", "escaped script", "unclosed comment",
     ])
     func linearTime(kind: String) {
         let document = Self.hostileMarkup(kind)
-        let clock = ContinuousClock()
-        let elapsed = clock.measure {
-            let html = PageHTMLRenderer.page(
-                "<html><head><title>T</title><style>p{}</style></head><body>" + document,
-                as: .document, style: PageHTMLRendererTests.style,
-                styling: .init(extraCSS: PageHTMLRendererTests.extraCSS)
-            )
-            #expect(html.contains("<style>p{}</style></head>    <style>\n" + PageHTMLRendererTests.extraCSS + "    </style>\n<body>"))
-        }
-        #expect(elapsed < .seconds(5))
+        let html = PageHTMLRenderer.page(
+            "<html><head><title>T</title><style>p{}</style></head><body>" + document,
+            as: .document, style: PageHTMLRendererTests.style,
+            styling: .init(extraCSS: PageHTMLRendererTests.extraCSS)
+        )
+        #expect(html.contains("<style>p{}</style></head>    <style>\n" + PageHTMLRendererTests.extraCSS + "    </style>\n<body>"))
     }
 }

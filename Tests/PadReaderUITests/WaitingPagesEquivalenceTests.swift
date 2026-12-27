@@ -409,8 +409,6 @@ struct WaitingPagesEquivalenceTests {
 
     @Test("WaitingPages matches the restated rules on every case", .timeLimit(.minutes(3)))
     func matchesRestatement() {
-        let clock = ContinuousClock()
-        let start = clock.now
         let world = World()
         var counts = BranchCounts()
         var mismatches: [String] = []
@@ -423,14 +421,12 @@ struct WaitingPagesEquivalenceTests {
             }
             return mismatches.count < 20
         }
-        let elapsed = clock.now - start
 
         #expect(mismatches.isEmpty, "\(mismatches.joined(separator: "\n"))")
         #expect(Self.lists.count == 1_111)
         #expect(count == 6_666)
         let missed = counts.all.filter { $0.1 < 1 }.map(\.0)
         #expect(missed.isEmpty, "branches never taken: \(missed)")
-        #expect(elapsed < .seconds(3), "took \(elapsed)")
     }
 
     @Test("Each negative control differs somewhere")

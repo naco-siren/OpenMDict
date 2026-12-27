@@ -273,7 +273,7 @@ struct LookupHistoryOrderingProbeTests {
 
         store.record(Self.alpha, scope: nil, at: Self.at(20))   // the 7th lookup
         store.flush()
-        _ = try await poll(seconds: 1) { try counts(persistence, key: "alpha") == [7] }
+        await store.waitForPendingWrites()
 
         #expect(afterReload == 6, "reads went backwards while a flush was in flight")
         #expect(try counts(persistence, key: "alpha") == [7], "seven lookups, but the stored count says otherwise")
@@ -297,7 +297,7 @@ struct LookupHistoryOrderingProbeTests {
         gate.signal()
         try await waitUntil("the held flush lands") { try keys(persistence) == ["beta"] }
         await settle()
-        // Still invisible after the save, until some later remote change.
+        // Still visible after the save.
         #expect(store.records(in: nil).map(\.entry) == [Self.beta], "saved, but still missing from reads")
     }
 
@@ -317,7 +317,7 @@ struct LookupHistoryOrderingProbeTests {
         first.flush()
         try await waitUntil("first flush lands") { try counts(persistence, key: "alpha") == [2] }
         second.flush()
-        _ = try await poll(seconds: 1) { try counts(persistence, key: "alpha") != [2] }
+        await second.waitForPendingWrites()
 
         // Three lookups, two writers: each flush adds its own to what is stored.
         let final = try counts(persistence, key: "alpha")
@@ -450,7 +450,7 @@ struct LookupHistoryIdentityProbeTests {
         store.record(Self.alpha, scope: nil, at: Self.at(1))
         #expect(store.totalCount(for: Self.alpha) == Int(Int32.max) + 1)
         store.flush()
-        await settle(0.5)
+        await store.waitForPendingWrites()
         store.resetCaches()
         let reread = store.totalCount(for: Self.alpha)
         // A fresh read must never be lower than before.
@@ -543,7 +543,8 @@ struct CounterOrderingProbeTests {
         try await waitUntil("first lands") { try stored(persistence)["k"] == 1 }
         second.flush()
         await settle()
-        // Max-merge: two increments, stored 1. The header claims no path can lose one.
+        // A merge keeps the larger value, so two increments made side by side
+        // are stored as 1.
         let final = try stored(persistence)["k"]
         withKnownIssue("max-merge cannot add concurrent increments") {
             #expect(final == 2, "stored \(String(describing: final))")
