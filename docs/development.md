@@ -139,9 +139,8 @@ their fallbacks, entry links, the sidecar index (slow-path and fast-path
 lookups must match byte for byte; invalidation; write modes), the
 article-embedding index format and the LZO1X decoder (known-answer vectors;
 truncated input must throw, corrupted input must not crash). `OpenMDictKitTests`
-covers lookups through the `MDict` model, the sync and preset-update rules,
-and the Core Data persistent-history behavior the app's CloudKit code relies
-on.
+covers the sync and preset-update rules, and the Core Data persistent-history
+behavior the app's CloudKit code relies on.
 
 The suites use the synthetic dictionaries in `Tests/Fixtures/` (see
 [Tests/Fixtures/README.md](../Tests/Fixtures/README.md); regenerate them with
@@ -149,6 +148,11 @@ The suites use the synthetic dictionaries in `Tests/Fixtures/` (see
 `tiny.mdx` in `MDictReaderTests`, `MDXParserTests`, `ResourceTests` and
 `SidecarRoundTripTests`; the last parses the file several times, which takes
 minutes for a large dictionary.
+
+`swift test` runs all test targets in one process, where the sidecar cache
+settings are global. A suite that opens a dictionary is therefore a member of
+`SidecarCacheSuites` in `OpenMDictTests`, which runs its members one at a time;
+that includes the lookups through OpenMDictKit's `MDict` model.
 
 ```bash
 # one suite

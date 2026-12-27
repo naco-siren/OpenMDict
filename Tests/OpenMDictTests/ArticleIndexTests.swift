@@ -3,6 +3,8 @@ import Foundation
 import CryptoKit
 @testable import OpenMDict
 
+extension SidecarCacheSuites {
+
 /// Article-embedding sidecar: the sparse version-2 layout (vectors only for
 /// real articles), the dense version-1 layout it replaces, resumable builds,
 /// and query results across both. Uses the bundled fixtures and a
@@ -833,4 +835,6 @@ struct ArticleIndexTests {
         #expect(one.blocks == [1: Data([2])])
         #expect(all.blocks == [0: Data([1]), 1: Data([2])])
     }
+}
+
 }
