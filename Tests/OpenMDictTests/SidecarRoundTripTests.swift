@@ -15,6 +15,7 @@ import Foundation
 /// `FileManager.default.temporaryDirectory` and restores `MDictSidecarCache`
 /// global state on exit via `defer`. The suite is a `SidecarCacheSuites`
 /// member so that no other suite opens a reader while that directory is set.
+/// Files written in the background are waited for with `poll`.
 extension SidecarCacheSuites {
 
 @Suite(.serialized)
@@ -69,6 +70,28 @@ struct SidecarRoundTripTests {
         MDictSidecarCache.writeMode = saved.mode
     }
 
+    /// The sidecar of the dictionary at `path` in the cache directory `dir`.
+    private static func sidecarURL(forDictionaryAt path: String, in dir: URL) throws -> URL {
+        let sha = try #require(MDictReader.loadMetadata(from: path)?.headerSHA256)
+        return dir.appendingPathComponent("\(sha).idx", isDirectory: false)
+    }
+
+    /// Opens the dictionary at `path` with `dir` as the cache directory, waits
+    /// for the sidecar that saves, and checks that the next reader can load it.
+    private static func writeSidecar(forDictionaryAt path: String, in dir: URL) async throws {
+        MDictSidecarCache.cacheDirectory = dir
+        MDictSidecarCache.writeMode = .immediate
+        _ = try MDictReader(path: path)
+
+        let url = try sidecarURL(forDictionaryAt: path, in: dir)
+        try #require(await fileAppears(at: url),
+                     "Slow path should have written a sidecar .idx file")
+        let sha = url.deletingPathExtension().lastPathComponent
+        let identity = try #require(SidecarSourceIdentity.capture(path: path, headerSHA256Hex: sha))
+        try #require(SidecarLoader.load(from: url, expectedIdentity: identity) != nil,
+                     "The next reader should take the fast path")
+    }
+
     // MARK: - Tests
 
     /// The core correctness invariant: a sidecar that was just written by
@@ -77,7 +100,7 @@ struct SidecarRoundTripTests {
     ///
     /// This is the automated equivalent of `openmdict-bench --verify`.
     @Test("Fast path produces byte-equal results to slow path")
-    func fastPathMatchesSlowPath() throws {
+    func fastPathMatchesSlowPath() async throws {
         let path = try #require(Self.testMDXPath, "Set MDICT_TEST_FILE")
         let saved = Self.saveGlobals()
         defer { Self.restoreGlobals(saved) }
@@ -98,19 +121,7 @@ struct SidecarRoundTripTests {
         let slowResults = Self.snapshotLookups(slowReader, keys: sampleKeys)
 
         // --- Phase 2: enable cache, slow path again (writes sidecar) ---
-        MDictSidecarCache.cacheDirectory = sidecarDir
-        MDictSidecarCache.writeMode = .immediate
-        _ = try MDictReader(path: path)
-
-        // Wait for the background sidecar write to flush to disk. The write
-        // is dispatched on DispatchQueue.global(.utility); 2 s is
-        // comfortably longer than any realistic serialization for test
-        // MDXs in the dicts/ folder (a ~5 MB sidecar loads in < 50 ms).
-        Thread.sleep(forTimeInterval: 2.0)
-
-        let sidecarFiles = (try? FileManager.default.contentsOfDirectory(atPath: sidecarDir.path)) ?? []
-        #expect(sidecarFiles.contains { $0.hasSuffix(".idx") },
-                "Slow path should have written a sidecar .idx file")
+        try await Self.writeSidecar(forDictionaryAt: path, in: sidecarDir)
 
         // --- Phase 3: fresh reader, should hit fast path ---
         let fastReader = try MDictReader(path: path)
@@ -122,7 +133,7 @@ struct SidecarRoundTripTests {
 
     /// Prefix search must also produce identical results.
     @Test("Fast path prefix search matches slow path")
-    func fastPathPrefixSearchMatchesSlowPath() throws {
+    func fastPathPrefixSearchMatchesSlowPath() async throws {
         let path = try #require(Self.testMDXPath, "Set MDICT_TEST_FILE")
         let saved = Self.saveGlobals()
         defer { Self.restoreGlobals(saved) }
@@ -137,10 +148,7 @@ struct SidecarRoundTripTests {
         let slowResults = prefixes.map { slowReader.search(prefix: $0, limit: 20) }
 
         // Write a sidecar, then read it back
-        MDictSidecarCache.cacheDirectory = sidecarDir
-        MDictSidecarCache.writeMode = .immediate
-        _ = try MDictReader(path: path)
-        Thread.sleep(forTimeInterval: 2.0)
+        try await Self.writeSidecar(forDictionaryAt: path, in: sidecarDir)
 
         let fastReader = try MDictReader(path: path)
         let fastResults = prefixes.map { fastReader.search(prefix: $0, limit: 20) }
@@ -216,7 +224,7 @@ struct SidecarRoundTripTests {
     /// `writeMode == .batched` must queue writes instead of dispatching them,
     /// and `flushPendingWrites()` must drain the queue.
     @Test("writeMode .batched queues writes until flushPendingWrites()")
-    func batchedWriteModeQueuesUntilFlush() throws {
+    func batchedWriteModeQueuesUntilFlush() async throws {
         let path = try #require(Self.testMDXPath, "Set MDICT_TEST_FILE")
         let saved = Self.saveGlobals()
         defer { Self.restoreGlobals(saved) }
@@ -241,27 +249,25 @@ struct SidecarRoundTripTests {
 
         // Even after waiting, nothing should be on disk — batched mode
         // never dispatches without an explicit flush.
-        Thread.sleep(forTimeInterval: 1.0)
+        try await Task.sleep(nanoseconds: 1_000_000_000)
         let contentsBefore = (try? FileManager.default.contentsOfDirectory(atPath: sidecarDir.path)) ?? []
         #expect(contentsBefore.filter { $0.hasSuffix(".idx") }.isEmpty,
                 "No sidecar should have been written before flushPendingWrites()")
 
-        // Flush and wait for the now-dispatched task to actually land on disk.
+        // Flush, which empties the queue at once, and wait for the
+        // now-dispatched task to actually land on disk.
         MDictSidecarCache.flushPendingWrites()
-        Thread.sleep(forTimeInterval: 2.0)
-
-        let contentsAfter = (try? FileManager.default.contentsOfDirectory(atPath: sidecarDir.path)) ?? []
-        let sidecars = contentsAfter.filter { $0.hasSuffix(".idx") }
-        #expect(!sidecars.isEmpty,
-                "At least one sidecar should exist after flushPendingWrites()")
         #expect(MDictSidecarCache.pendingWriteCount == 0,
                 "Pending queue should be drained after flush")
+        let sidecar = try Self.sidecarURL(forDictionaryAt: path, in: sidecarDir)
+        #expect(try await fileAppears(at: sidecar),
+                "The dictionary's sidecar should exist after flushPendingWrites()")
     }
 
     /// Sanity: `MDictReader.removeSidecarCache(forHeaderSHA256:)` must
     /// actually delete the file so a next init rebuilds it.
     @Test("removeSidecarCache deletes the .idx file")
-    func removeSidecarCacheDeletesFile() throws {
+    func removeSidecarCacheDeletesFile() async throws {
         let path = try #require(Self.testMDXPath, "Set MDICT_TEST_FILE")
         let saved = Self.saveGlobals()
         defer { Self.restoreGlobals(saved) }
@@ -269,24 +275,12 @@ struct SidecarRoundTripTests {
         let sidecarDir = Self.makeTempSidecarDir()
         defer { try? FileManager.default.removeItem(at: sidecarDir) }
 
-        MDictSidecarCache.cacheDirectory = sidecarDir
-        MDictSidecarCache.writeMode = .immediate
+        try await Self.writeSidecar(forDictionaryAt: path, in: sidecarDir)
+        let sidecar = try Self.sidecarURL(forDictionaryAt: path, in: sidecarDir)
 
-        _ = try MDictReader(path: path)
-        Thread.sleep(forTimeInterval: 2.0)
+        MDictReader.removeSidecarCache(forHeaderSHA256: sidecar.deletingPathExtension().lastPathComponent)
 
-        guard let meta = MDictReader.loadMetadata(from: path),
-              let sha = meta.headerSHA256 else {
-            Issue.record("Could not compute header SHA256")
-            return
-        }
-        let sidecarPath = sidecarDir.appendingPathComponent("\(sha).idx", isDirectory: false).path
-        #expect(FileManager.default.fileExists(atPath: sidecarPath),
-                "Sidecar should exist before removal")
-
-        MDictReader.removeSidecarCache(forHeaderSHA256: sha)
-
-        #expect(!FileManager.default.fileExists(atPath: sidecarPath),
+        #expect(!FileManager.default.fileExists(atPath: sidecar.path),
                 "Sidecar should be gone after removeSidecarCache")
     }
 
@@ -312,9 +306,7 @@ struct SidecarRoundTripTests {
         // First reader: builds the index on first need and saves it.
         let first = try MDictReader(path: path)
         #expect(first.lookup("αθηναι")?.key == "Ἀθῆναι")
-        for _ in 0..<300 where !FileManager.default.fileExists(atPath: foldURL.path) {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        #expect(try await fileAppears(at: foldURL))
         let built = first.parser.foldedKeyIndex().indices
         let loaded = try #require(FoldedIndexFile.load(from: foldURL, identity: identity,
                                                        keywordCount: first.entryCount))
@@ -332,11 +324,8 @@ struct SidecarRoundTripTests {
         #expect(FoldedIndexFile.load(from: foldURL, identity: identity, keywordCount: first.entryCount) == nil)
         #expect(try MDictReader(path: path).lookup("αθηναι")?.key == "Ἀθῆναι")
         // … and saved again.
-        var resaved: FoldedKeyIndex?
-        for _ in 0..<300 {
-            resaved = FoldedIndexFile.load(from: foldURL, identity: identity, keywordCount: first.entryCount)
-            if resaved != nil { break }
-            try await Task.sleep(nanoseconds: 10_000_000)
+        let resaved = try await poll {
+            FoldedIndexFile.load(from: foldURL, identity: identity, keywordCount: first.entryCount)
         }
         #expect(resaved?.indices == built)
 
@@ -572,16 +561,11 @@ struct SidecarRoundTripTests {
         // Not "Mull": the diacritic step could not run, so the loose stems do not either.
         #expect(reader.lookup("Muller", headwordLanguage: "DE", waitsForSetup: false) == nil)
         // The build was started in the background and its index is saved.
-        var found: MDictWordEntry?
-        for _ in 0..<300 {
-            found = reader.lookup("Muller", headwordLanguage: "DE", waitsForSetup: false)
-            if found != nil { break }
-            try await Task.sleep(nanoseconds: 10_000_000)
+        let found = try await poll {
+            reader.lookup("Muller", headwordLanguage: "DE", waitsForSetup: false)
         }
         #expect(found?.key == "Müller")
-        for _ in 0..<300 where !FileManager.default.fileExists(atPath: fixture.foldURL.path) {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        #expect(try await fileAppears(at: fixture.foldURL))
         #expect(FoldedIndexFile.hasValidCopy(at: fixture.foldURL, identity: fixture.identity, keywordCount: reader.entryCount))
     }
 

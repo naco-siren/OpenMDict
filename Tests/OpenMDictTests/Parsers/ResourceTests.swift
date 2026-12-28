@@ -2,6 +2,8 @@ import Testing
 import Foundation
 @testable import OpenMDict
 
+extension SidecarCacheSuites {
+
 /// Tests for MDDParser and ResourceProvider
 /// Run with: swift test  (or MDICT_TEST_FILE=path/to/dict.mdx swift test)
 @Suite(.serialized)
@@ -148,4 +150,6 @@ struct ResourceTests {
             print("ℹ️ No external resource files found")
         }
     }
+}
+
 }

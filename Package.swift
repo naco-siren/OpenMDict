@@ -106,9 +106,12 @@ let package = Package(
             path: "Tests/PadReaderUITests"
         ),
 
+        // Every suite that opens a dictionary, those of the view models
+        // included: they share the parser's process-wide cache state, so one
+        // target runs them in turn (see SidecarCacheSuites.swift).
         .testTarget(
             name: "OpenMDictTests",
-            dependencies: ["OpenMDict"],
+            dependencies: ["OpenMDict", "OpenMDictKit"],
             path: "Tests/OpenMDictTests"
         ),
 

@@ -2,6 +2,8 @@ import Testing
 import Foundation
 @testable import OpenMDict
 
+extension SidecarCacheSuites {
+
 /// Unit tests for MDXParser (internal)
 /// Tests MDX parsing functionality in isolation
 ///
@@ -251,4 +253,6 @@ struct MDXParserTests {
         // This test validates that parser loaded successfully
         // Path access would be tested via MDictReader
     }
+}
+
 }

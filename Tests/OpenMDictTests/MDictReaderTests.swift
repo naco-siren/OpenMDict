@@ -2,6 +2,8 @@ import Testing
 import Foundation
 @testable import OpenMDict
 
+extension SidecarCacheSuites {
+
 /// Integration tests for MDictReader (MDX + MDD combined)
 /// Tests the facade API and resource integration
 ///
@@ -233,4 +235,6 @@ struct MDictReaderTests {
         #expect(second != nil)
         #expect(second?.key != first?.key)
     }
+}
+
 }
