@@ -442,11 +442,9 @@ func hasLemmaModel(_ language: NLLanguage) -> Bool {
         // French is tagged nowhere else in the tests.
         #expect(InflectionCandidates.taggerLemmas("mangé", language: .french, waitsForModel: false).isEmpty)
         guard hasLemmaModel(.french) else { return }
-        var lemmas: [String] = []
-        for _ in 0..<300 {
-            lemmas = InflectionCandidates.taggerLemmas("mangé", language: .french, waitsForModel: false)
-            if !lemmas.isEmpty { break }
-            try await Task.sleep(nanoseconds: 10_000_000)
+        let lemmas = try await poll {
+            let lemmas = InflectionCandidates.taggerLemmas("mangé", language: .french, waitsForModel: false)
+            return lemmas.isEmpty ? nil : lemmas
         }
         #expect(lemmas == ["manger"])
     }
@@ -736,12 +734,7 @@ struct LookupFallbackTests {
         // The first miss that needs the index does not build it: nil now —
         // and no loose stem in place of the key a mark would find.
         #expect(reader.lookup("Muller", headwordLanguage: "DE", waitsForSetup: false) == nil)
-        var found: MDictWordEntry?
-        for _ in 0..<200 {
-            found = reader.lookup("αθηναι", waitsForSetup: false)
-            if found != nil { break }
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        let found = try await poll { reader.lookup("αθηναι", waitsForSetup: false) }
         #expect(found?.key == "Ἀθῆναι")
         #expect(reader.lookup("Muller", headwordLanguage: "DE", waitsForSetup: false)?.key == "Müller")
         #expect(reader.search(prefix: "αθη", waitsForSetup: false) == ["Ἀθῆναι"])
@@ -774,6 +767,8 @@ struct LookupFallbackTests {
 
 // MARK: - Case-sensitive dictionary (Tests/Fixtures/casesensitive.mdx)
 
+extension SidecarCacheSuites {
+
 @Suite struct CaseSensitiveLookupTests {
 
     static var path: String {
@@ -800,4 +795,6 @@ struct LookupFallbackTests {
         #expect(reader.search(prefix: "mull") == ["Müller"])
         #expect(reader.search(prefix: "Mü") == ["Müller"])
     }
+}
+
 }
