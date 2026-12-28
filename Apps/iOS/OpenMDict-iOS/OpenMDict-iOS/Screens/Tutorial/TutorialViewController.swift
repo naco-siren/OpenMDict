@@ -13,6 +13,8 @@
 
 import UIKit
 import WebKit
+import PadReaderCore
+import PadReaderUI
 
 final class TutorialViewController: UIViewController {
 
@@ -385,11 +387,10 @@ final class TutorialViewController: UIViewController {
             let session = MockLookupSession()
             mockLookupSession = session
 
-            let wordListVC = WordListViewController()
-            wordListVC.isTutorialMode = true
+            let wordListVC = WordListViewController(isTutorialMode: true)
             wordListVC.searchSession = session
             // Disable selection callbacks — tutorial is view-only
-            wordListVC.onWordSelected = { _ in }
+            wordListVC.onOpen = { _ in }
 
             // Wrap in UINavigationController so UISearchController's search bar
             // appears in the navigation bar (it requires a nav bar host).
@@ -475,7 +476,7 @@ final class TutorialViewController: UIViewController {
                 if !isGuideCompact {
                     // Collapse My Groups, so management section's "Add New Group" is visible
                     embeddedSidebarVC?.tutorialMyGroupsCollapsed = true
-                    embeddedSidebarVC?.applySnapshot(animated: true)
+                    embeddedSidebarVC?.reloadData()
                 }
                 return false
             case 3:
@@ -483,15 +484,15 @@ final class TutorialViewController: UIViewController {
                     // Re-expand My Groups before highlighting Edit button,
                     // so the group is visible when user enters editing mode (step 4)
                     embeddedSidebarVC?.tutorialMyGroupsCollapsed = false
-                    embeddedSidebarVC?.applySnapshot(animated: true)
+                    embeddedSidebarVC?.reloadData()
                 }
                 return false
             case 5:
-                // Push GroupInfoVC
+                // Push the group info screen
                 pushGroupInfoVC()
                 return true
             case 8:
-                // Push GroupDictEditorVC
+                // Push the group members editor
                 pushGroupDictEditorVC()
                 return true
             default:
@@ -510,12 +511,12 @@ final class TutorialViewController: UIViewController {
         default: return false
         }
 
-        // Set search bar text (updates displayState)
-        embeddedWordListVC?.injectSearchText(queryText)
+        // Put the step's text in the field
+        embeddedWordListVC?.setSearchText(queryText)
         // Publish mock data and sync synchronously so section frames
         // are available immediately for coaching mark spotlight
         session.setStep(stepIndex)
-        embeddedWordListVC?.syncFromSession()
+        embeddedWordListVC?.syncWithSession()
         return false
     }
 
@@ -526,8 +527,8 @@ final class TutorialViewController: UIViewController {
     private weak var embeddedMgmtVC: CompactManagementViewController?
     private weak var embeddedDictInfoVC: DictInfoViewController?
     private weak var embeddedResourceEditorVC: DictResourceEditorViewController?
-    private weak var embeddedGroupInfoVC: GroupInfoViewController?
-    private weak var embeddedGroupDictEditorVC: GroupDictionaryEditorViewController?
+    private weak var embeddedGroupInfoVC: CollectionInfoViewController?
+    private weak var embeddedGroupDictEditorVC: CollectionMembersViewController?
     private let mockDictDataSource = MockDictManagementDataSource()
     private lazy var mockDictProvider = MockDictionaryDataProvider()
     private lazy var mockDictProviderWithGroups = MockDictionaryDataProvider(includeUserGroups: true)
@@ -570,17 +571,8 @@ final class TutorialViewController: UIViewController {
         let mgmtVC = CompactManagementViewController()
         embeddedMgmtVC = mgmtVC
 
-        // All taps are no-ops — step 0 uses tapCoachingButton
-        let noop: () -> Void = {}
-        mgmtVC.onImportSelected = noop
-        mgmtVC.onAddGroupSelected = noop
-        mgmtVC.onDownloadPresetsSelected = noop
-        mgmtVC.onChangeAppIconSelected = noop
-        mgmtVC.onTroubleshootSelected = noop
-        mgmtVC.onAICoachSelected = noop
-        mgmtVC.onAppSettingsSelected = noop
-        mgmtVC.onNewUserGuideSelected = noop
-
+        // Its rows have no handler, so a tap does nothing: step 0 uses
+        // tapCoachingButton.
         let navWrapper = UINavigationController(rootViewController: mgmtVC)
         navWrapper.navigationBar.prefersLargeTitles = true
         embeddedGuideNav = navWrapper
@@ -599,22 +591,16 @@ final class TutorialViewController: UIViewController {
             guard editing else { return }
             self?.handleUserAction(.tapEditButton)
         }
-        sidebarVC.onDictionaryInfoSelected = { [weak self] _ in
+        sidebarVC.onSourceInfoSelected = { [weak self] _ in
             self?.handleUserAction(.tapDictInfoButton)
         }
-
-        // All other callbacks are no-ops
-        sidebarVC.onGroupSelected = { _ in }
-        sidebarVC.onDictionarySelected = { _ in }
-        sidebarVC.onImportDictionarySelected = {}
-        sidebarVC.onAddGroupSelected = {}
-        sidebarVC.onBookmarksSelected = {}
-        sidebarVC.onLookupHistorySelected = {}
-        sidebarVC.onManagePresetsSelected = {}
-        sidebarVC.onNewUserGuideSelected = {}
-        sidebarVC.onChangeAppIconSelected = {}
-        sidebarVC.onTroubleshootSelected = {}
-        sidebarVC.onAICoachSelected = {}
+        // Of the other rows only the settings row leads anywhere, and only
+        // while no coaching mark covers the sidebar.
+        sidebarVC.onDestinationSelected = { destination in
+            guard OpenMDictDestination(rawValue: destination.id) == .settings,
+                  let url = URL(string: UIApplication.openSettingsURLString) else { return }
+            UIApplication.shared.open(url)
+        }
 
         return sidebarVC
     }
@@ -899,7 +885,7 @@ final class TutorialViewController: UIViewController {
         }
 
         // Wire group info button to advance step
-        sidebarVC.onGroupInfoSelected = { [weak self] _ in
+        sidebarVC.onCollectionInfoSelected = { [weak self] _ in
             self?.handleUserAction(.tapGroupInfoButton)
         }
 
@@ -942,14 +928,15 @@ final class TutorialViewController: UIViewController {
         embeddedGuideNav?.pushViewController(editorVC, animated: true)
     }
 
-    /// Push GroupInfoVC with mock data onto the embedded nav stack.
+    /// Push the group info screen with mock data onto the embedded nav stack.
     private func pushGroupInfoVC() {
-        let groupInfoVC = GroupInfoViewController()
-        groupInfoVC.serviceDataSource = mockGroupDataSource
-        groupInfoVC.showManagingMode(for: MockGroupManagementDataSource.tutorialGroupId)
+        let groupInfoVC = CollectionInfoViewController(management: .openMDict(mockGroupDataSource), presentation: .pushed)
+        groupInfoVC.present(.collectionDetail(MockGroupManagementDataSource.tutorialGroupId))
 
-        // "Contained Items" tap → advance tutorial
-        groupInfoVC.onManageDictionaries = { [weak self] _ in
+        // "Contained Items" tap → advance tutorial; other outcomes are ignored
+        let membersOutcome = FlowOutcome.showSecondary(.collectionMembers(MockGroupManagementDataSource.tutorialGroupId))
+        groupInfoVC.onFinished = { [weak self] outcome in
+            guard outcome == membersOutcome else { return }
             self?.handleUserAction(.tapContainedItems)
         }
 
@@ -957,11 +944,10 @@ final class TutorialViewController: UIViewController {
         embeddedGuideNav?.pushViewController(groupInfoVC, animated: true)
     }
 
-    /// Push GroupDictEditorVC with mock data onto the embedded nav stack.
+    /// Push the group members editor with mock data onto the embedded nav stack.
     private func pushGroupDictEditorVC() {
-        let editorVC = GroupDictionaryEditorViewController()
-        editorVC.serviceDataSource = mockGroupDataSource
-        editorVC.showEditor(for: MockGroupManagementDataSource.tutorialGroupId)
+        let editorVC = CollectionMembersViewController(management: .openMDict(mockGroupDataSource), presentation: .pushed)
+        editorVC.present(.collectionMembers(MockGroupManagementDataSource.tutorialGroupId))
 
         embeddedGroupDictEditorVC = editorVC
         embeddedGuideNav?.pushViewController(editorVC, animated: true)
@@ -1031,11 +1017,11 @@ final class TutorialViewController: UIViewController {
             break
 
         case .tapGroupInfoButton:
-            // GroupInfoVC will be pushed by updateGuideContentForStep
+            // The group info screen will be pushed by updateGuideContentForStep
             break
 
         case .tapContainedItems:
-            // GroupDictEditorVC will be pushed by updateGuideContentForStep
+            // The group members editor will be pushed by updateGuideContentForStep
             break
 
         case .tapManageResources:
@@ -1286,13 +1272,13 @@ final class TutorialViewController: UIViewController {
             return nil
 
         case .wordListClipboard:
-            return embeddedWordListVC?.sectionFrame(matching: .clipboard, in: view)
+            return embeddedWordListVC?.frame(ofSection: WordListViewController.clipboardSectionID, in: view)
 
         case .wordListSearchBar:
             return embeddedWordListVC?.searchBarFrame(in: view)
 
         case .wordListRelatedForms:
-            if var frame = embeddedWordListVC?.sectionFrame(matching: .relatedForms, in: view) {
+            if var frame = embeddedWordListVC?.frame(ofSection: QuerySection.relatedFormsID, in: view) {
                 // Extend bottom edge for more breathing room below the last row
                 frame.size.height += 40
                 return frame
@@ -1300,7 +1286,7 @@ final class TutorialViewController: UIViewController {
             return nil
 
         case .wordListSuggestions:
-            return embeddedWordListVC?.sectionFrame(matching: .suggestions, in: view)
+            return embeddedWordListVC?.frame(ofSection: QuerySection.spellingSuggestionsID, in: view)
 
         case .mgmtImportCell:
             if isGuideCompact {
@@ -1313,15 +1299,10 @@ final class TutorialViewController: UIViewController {
                 return cell.convert(cell.bounds, to: view)
             } else {
                 // Regular: find "Import Dictionary" management action in the sidebar
-                guard let sidebarVC = embeddedSidebarVC,
-                      let cv = sidebarVC.view.subviews.compactMap({ $0 as? UICollectionView }).first else { return nil }
-                for cell in cv.visibleCells where cell is ManagementActionCell {
-                    if let actionCell = cell as? ManagementActionCell,
-                       actionCell.item == .mgmtImportDictionary {
-                        return cell.convert(cell.bounds, to: view)
-                    }
-                }
-                return nil
+                let row = LibrarySidebarItem.destination(
+                    OpenMDictDestination.importDictionary.rawValue, in: .destinations
+                )
+                return embeddedSidebarVC?.frames(in: view) { $0 == row }.first
             }
 
         case .sidebarEditButton:
@@ -1332,58 +1313,30 @@ final class TutorialViewController: UIViewController {
 
         case .sidebarDictInfoButton:
             // Highlight the first dict cell (WordNet) in edit mode — user taps its ℹ️ button
-            guard let sidebarVC = embeddedSidebarVC,
-                  let cv = sidebarVC.view.subviews.compactMap({ $0 as? UICollectionView }).first else { return nil }
-            // The first dict cell is a DefaultGroupDictCell
-            for cell in cv.visibleCells where cell is DefaultGroupDictCell {
-                return cell.convert(cell.bounds, to: view)
-            }
-            return nil
+            return embeddedSidebarVC?.frames(in: view) { $0.kind == .source && $0.section == .sources }.first
 
         case .sidebarUserGroup:
             // Find the first user group cell (non-default group)
-            guard let sidebarVC = embeddedSidebarVC,
-                  let cv = sidebarVC.view.subviews.compactMap({ $0 as? UICollectionView }).first else { return nil }
-            for cell in cv.visibleCells where cell is UserGroupCell {
-                return cell.convert(cell.bounds, to: view)
-            }
-            return nil
+            return embeddedSidebarVC?.frames(in: view) { $0.kind == .collection && $0.section == .collections }.first
 
         case .sidebarUserGroupContent:
             // Highlight the user group + its dict children (combined frame)
-            guard let sidebarVC = embeddedSidebarVC,
-                  let cv = sidebarVC.view.subviews.compactMap({ $0 as? UICollectionView }).first else { return nil }
-            var combinedFrame: CGRect?
-            for cell in cv.visibleCells {
-                if cell is UserGroupCell || cell is UserGroupDictCell {
-                    let frame = cell.convert(cell.bounds, to: view)
-                    combinedFrame = combinedFrame?.union(frame) ?? frame
-                }
-            }
-            return combinedFrame
+            let frames = embeddedSidebarVC?.frames(in: view) {
+                $0.section == .collections && ($0.kind == .collection || $0.kind == .source)
+            } ?? []
+            return frames.first.map { frames.dropFirst().reduce($0) { $0.union($1) } }
 
         case .sidebarAddGroup:
-            guard let sidebarVC = embeddedSidebarVC,
-                  let cv = sidebarVC.view.subviews.compactMap({ $0 as? UICollectionView }).first else { return nil }
-            // Regular: "Add New Group" in management section (.mgmtAddGroup)
-            // Compact: "Add New Group" in My Groups section (.addGroup)
-            let targetItem: SidebarItem = isGuideCompact ? .addGroup : .mgmtAddGroup
-            for cell in cv.visibleCells where cell is ManagementActionCell {
-                if let actionCell = cell as? ManagementActionCell,
-                   actionCell.item == targetItem {
-                    return cell.convert(cell.bounds, to: view)
-                }
-            }
-            return nil
+            // Regular: "Add New Group" in the management section
+            // Compact: "Add New Group" in the My Groups section
+            let row = LibrarySidebarItem.destination(
+                OpenMDictDestination.addGroup.rawValue, in: isGuideCompact ? .collections : .destinations
+            )
+            return embeddedSidebarVC?.frames(in: view) { $0 == row }.first
 
         case .sidebarUserGroupInfoButton:
             // Highlight the user group cell in editing mode (user taps its ℹ button)
-            guard let sidebarVC = embeddedSidebarVC,
-                  let cv = sidebarVC.view.subviews.compactMap({ $0 as? UICollectionView }).first else { return nil }
-            for cell in cv.visibleCells where cell is UserGroupCell {
-                return cell.convert(cell.bounds, to: view)
-            }
-            return nil
+            return embeddedSidebarVC?.frames(in: view) { $0.kind == .collection && $0.section == .collections }.first
 
         case .groupInfoSection:
             // Highlight the stats section (GROUP INFO header) — section index 2
@@ -1400,14 +1353,14 @@ final class TutorialViewController: UIViewController {
             return sectionFrame
 
         case .groupInfoEditButton:
-            // Edit button in GroupInfoVC's nav bar
+            // Edit button in the group info screen's nav bar
             guard let groupInfoVC = embeddedGroupInfoVC,
                   let editItem = groupInfoVC.navigationItem.rightBarButtonItem,
                   let editView = editItem.value(forKey: "view") as? UIView else { return nil }
             return editView.convert(editView.bounds, to: view)
 
         case .groupInfoContainedItems:
-            // "Contained Items" cell in GroupInfoVC
+            // "Contained Items" cell in the group info screen
             guard let groupInfoVC = embeddedGroupInfoVC,
                   let cv = groupInfoVC.view.subviews.compactMap({ $0 as? UICollectionView }).first else { return nil }
             // "Contained Items" is in the second section (after display name)

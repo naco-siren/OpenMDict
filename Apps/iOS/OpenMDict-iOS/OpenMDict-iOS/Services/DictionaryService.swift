@@ -17,6 +17,8 @@ import Foundation
 import Combine
 import os
 import OpenMDictKit
+import PadReaderCore
+import PadReaderData
 
 /// iOS app-level signposter for dictionary bulk-load performance.
 /// Shares the same subsystem as the core lib's `mdictPerfSignposter` so
@@ -75,6 +77,10 @@ final class DictionaryService: ObservableObject {
     /// All loaded dictionary instances
     @Published private(set) var allDictionaries: [MDict] = []
 
+    /// Whether the library has been read into `allDictionaries` since launch or
+    /// the last reset. Until then a dictionary missing from it may still appear.
+    private(set) var hasListedDictionaries = false
+
     /// All groups (including default + user-defined)
     @Published private(set) var groups: [MDicts] = []
 
@@ -96,44 +102,36 @@ final class DictionaryService: ObservableObject {
     // MARK: Remote-change bookkeeping (see handleRemoteChange)
 
     /// Single-flight guard + "run again when done" flag for handleRemoteChange.
-    private var isHandlingRemoteChange = false
-    private var remoteChangeRerunPending = false
+    private var remoteChangeGate = SingleFlightGate()
 
     /// Last known cloudSyncStatus per dictionary, remembered from every
     /// metadata pass so it is still available after a metadata row vanished.
     private var lastKnownSyncStatus: [String: CloudSyncStatus] = [:]
 
-    /// Loaded dictionaries whose metadata row is missing, with the time the
-    /// absence was first seen. They stay loaded and on disk until CloudKit
-    /// confirms the deletion (see RemoteDeletePolicy).
-    private var pendingRemoteDeletes: [String: Date] = [:]
-
-    /// Per dictionary: the import end time that was current when it was last
-    /// verified against CloudKit, so each is re-verified at most once per
-    /// completed import.
-    private var remoteDeleteVerifiedAfter: [String: Date] = [:]
-
-    /// Dictionaries already logged as "kept — never uploaded".
-    private var loggedUnrecoverable: Set<String> = []
+    /// Loaded dictionaries whose metadata row is missing: which are waiting
+    /// for CloudKit to confirm the deletion, which were already verified
+    /// since the last import, and which were logged as "kept — never
+    /// uploaded". They stay loaded and on disk until CloudKit confirms.
+    private var remoteDeletes = RemoteDeleteTracker()
 
     /// Bounded memo for step 3 (remote resource updates): attempts per
     /// (dictId, advertised counts). Metadata written by older builds can
     /// advertise files that were never uploaded; this caps the cost until
     /// the origin device re-saves its counts under the current rule.
-    private var resourceReconcileAttempts: [String: Int] = [:]
+    private var resourceReconcileAttempts = AttemptBudget(limit: 3)
 
     /// `true` when setupGroups found no group rows and created the default
     /// group in memory (first launch): the next persistGroups() may then
     /// insert into the empty table. Otherwise an empty group table means a
     /// CloudKit mirroring reset is in flight and inserts are refused.
-    private var groupsNeedBootstrap = false
+    private var collectionBootstrap = CollectionBootstrapGuard()
 
     /// Failed downloads per dictionary in this process, and when the next
     /// attempt may start. A failure does not mark the shared metadata row,
     /// so remote-change passes retry — with backoff (30 s doubling up to
     /// 30 min) rather than on every pass or never again after a few
     /// transient failures.
-    private var downloadFailures: [String: (count: Int, retryAfter: Date)] = [:]
+    private var downloadFailures = RetryBackoff(base: 30, ceiling: 1800)
 
     /// Presets whose MDX is being replaced right now (see updatePresetFile).
     private var presetFileUpdatesInFlight = Set<String>()
@@ -221,16 +219,15 @@ final class DictionaryService: ObservableObject {
         remoteChangeCancellable = nil
         importCompletedCancellable?.cancel()
         importCompletedCancellable = nil
-        isHandlingRemoteChange = false
-        remoteChangeRerunPending = false
+        remoteChangeGate.reset()
         lastKnownSyncStatus.removeAll()
-        pendingRemoteDeletes.removeAll()
-        remoteDeleteVerifiedAfter.removeAll()
-        loggedUnrecoverable.removeAll()
-        resourceReconcileAttempts.removeAll()
-        downloadFailures.removeAll()
-        groupsNeedBootstrap = false
+        remoteDeletes.reset()
+        resourceReconcileAttempts.reset()
+        downloadFailures.reset()
+        collectionBootstrap.reset()
 
+        // Cleared first, so that a watch the removal wakes keeps waiting.
+        hasListedDictionaries = false
         allDictionaries.removeAll()
         groups.removeAll()
 
@@ -400,7 +397,7 @@ final class DictionaryService: ObservableObject {
     ///      when it resets (expired history token, expired change token,
     ///      zone gone) and only then re-imports the zone. The dictionary
     ///      stays loaded and on disk until CloudKit itself confirms that
-    ///      its manifest record is gone (see `RemoteDeletePolicy`).
+    ///      its manifest record is gone (see `RemoteDeleteTracker`).
     ///   2. **Remote adds** — new metadata with no local files → download
     ///      from CloudKit + load into memory.
     ///   3. **Remote updates** — resource counts changed on another device
@@ -411,16 +408,10 @@ final class DictionaryService: ObservableObject {
     /// (including the ones this pass's own saves post) coalesce into one
     /// follow-up pass instead of spawning concurrent passes.
     private func handleRemoteChange() {
-        guard !isHandlingRemoteChange else {
-            remoteChangeRerunPending = true
-            return
-        }
-        isHandlingRemoteChange = true
+        guard remoteChangeGate.begin() else { return }
         Task {
             await processRemoteChange()
-            isHandlingRemoteChange = false
-            if remoteChangeRerunPending {
-                remoteChangeRerunPending = false
+            if remoteChangeGate.finish() {
                 debugLog("☁️ DictionaryService: re-running remote change pass (notifications arrived mid-pass)")
                 handleRemoteChange()
             }
@@ -443,56 +434,70 @@ final class DictionaryService: ObservableObject {
         // Metadata records whose dictionary files aren't loaded yet.
         let missingIds = metadataIds.subtracting(loadedIds)
         for dictId in missingIds {
+            // `loadAll()` already leaves such rows out; checked again here
+            // because this loop removes the folder the id names.
+            guard SourcePathRules.isUsableSourceID(dictId) else { continue }
             let dictDir = storage.dictionaryDirectoryURL(id: dictId)
-            var hasLocalFiles = FileManager.default.fileExists(atPath: dictDir.path)
-            if hasLocalFiles && !storage.hasCompleteDictionary(id: dictId) {
-                // A folder without a manifest or MDX (an import killed half
-                // way) would count as "installed" forever and block the
-                // download. Remove it once it is clearly abandoned.
-                if storage.isAbandonedIncompleteFolder(id: dictId) {
-                    debugLog("🧹 Removing an incomplete folder for \(dictId.prefix(16)) so it can be downloaded")
-                    try? FileManager.default.removeItem(at: dictDir)
-                    storage.invalidateDictManifestCache(id: dictId)
-                    hasLocalFiles = false
-                } else {
-                    continue
-                }
-            }
-
-            if hasLocalFiles {
+            // What is on this device decides first. Each later predicate is
+            // only evaluated when the earlier ones leave the question open.
+            switch RemoteAddGate.local(
+                folderExists: FileManager.default.fileExists(atPath: dictDir.path),
+                isComplete: storage.hasCompleteDictionary(id: dictId),
+                isAbandoned: storage.isAbandonedIncompleteFolder(id: dictId)
+            ) {
+            case .skip:
+                continue
+            case .loadLocal:
                 // Files exist but MDict not loaded (race on launch, or the
                 // metadata row came back after a mirroring reset).
                 await refreshAfterImport(dictId)
+                continue
+            case .clearLeftoversThenConsiderFetch:
+                // A folder without a manifest or MDX (an import killed half
+                // way) would count as "installed" forever and block the
+                // download. Remove it once it is clearly abandoned.
+                debugLog("🧹 Removing an incomplete folder for \(dictId.prefix(16)) so it can be downloaded")
+                try? FileManager.default.removeItem(at: dictDir)
+                storage.invalidateDictManifestCache(id: dictId)
+            case .considerFetch:
+                break
+            }
+
+            // Check cloudSyncStatus before attempting download.
+            // If the originating device hasn't finished uploading yet
+            // (status == .pending), the CKRecord doesn't exist —
+            // skip to avoid pointless "Record not found" errors.
+            let metadata = allMetadata.first { $0.dictId == dictId }
+            let syncStatus = metadata.flatMap {
+                CloudSyncStatus(rawValue: $0.cloudSyncStatus)
+            } ?? .pending
+
+            switch RemoteAddGate.fetch(
+                isRecoverableFromCloud: syncStatus == .synced,
+                transferInFlight: DictionaryFileSyncService.shared.isDownloading(dictId),
+                backingOff: downloadFailures.isWaiting(dictId, now: Date())
+            ) {
+            case .notUploadedYet:
+                debugLog("☁️ Skipping download for \(dictId.prefix(16)): cloudSyncStatus=\(syncStatus)")
+                continue
+            case .transferInFlight, .backingOff:
+                continue
+            case .fetch:
+                break
+            }
+
+            // Files not on device → download from CloudKit
+            DictMetadataService.shared.markDownloading(dictId)
+            let downloaded = await DictionaryFileSyncService.shared
+                .downloadDictionary(dictId: dictId)
+            DictMetadataService.shared.clearDownloading(dictId)
+            if downloaded {
+                downloadFailures.recordSuccess(dictId)
+                await refreshAfterImport(dictId)
             } else {
-                // Check cloudSyncStatus before attempting download.
-                // If the originating device hasn't finished uploading yet
-                // (status == .pending), the CKRecord doesn't exist —
-                // skip to avoid pointless "Record not found" errors.
-                let metadata = allMetadata.first { $0.dictId == dictId }
-                let syncStatus = metadata.flatMap {
-                    CloudSyncStatus(rawValue: $0.cloudSyncStatus)
-                } ?? .pending
-
-                guard syncStatus == .synced else {
-                    debugLog("☁️ Skipping download for \(dictId.prefix(16)): cloudSyncStatus=\(syncStatus)")
-                    continue
-                }
-                guard !DictionaryFileSyncService.shared.isDownloading(dictId) else { continue }
-                if let failure = downloadFailures[dictId], failure.retryAfter > Date() { continue }
-
-                // Files not on device → download from CloudKit
-                DictMetadataService.shared.markDownloading(dictId)
-                let downloaded = await DictionaryFileSyncService.shared
-                    .downloadDictionary(dictId: dictId)
-                DictMetadataService.shared.clearDownloading(dictId)
-                if downloaded {
-                    downloadFailures.removeValue(forKey: dictId)
-                    await refreshAfterImport(dictId)
-                } else {
-                    let count = (downloadFailures[dictId]?.count ?? 0) + 1
-                    let delay = min(30 * pow(2, Double(count - 1)), 1800)
-                    downloadFailures[dictId] = (count, Date().addingTimeInterval(delay))
-                }
+                // 30 s, doubling per consecutive failure, capped at 30 min;
+                // measured from now, i.e. from when the download gave up.
+                downloadFailures.recordFailure(dictId, now: Date())
             }
         }
 
@@ -520,9 +525,7 @@ final class DictionaryService: ObservableObject {
             // satisfy. Three attempts per process cover a genuine update
             // whose manifest upload is still in flight.
             let memoKey = "\(dictId)|\(advertised.mdd),\(advertised.css),\(advertised.js),\(advertised.fonts)"
-            let attempts = resourceReconcileAttempts[memoKey, default: 0]
-            guard attempts < 3 else { continue }
-            resourceReconcileAttempts[memoKey] = attempts + 1
+            guard resourceReconcileAttempts.spend(memoKey) else { continue }
 
             debugLog("☁️ Remote update detected for \(dictId.prefix(16)): "
                 + "mdd \(local.mdd)→\(advertised.mdd), "
@@ -576,61 +579,57 @@ final class DictionaryService: ObservableObject {
     }
 
     /// Step 1 of `processRemoteChange`: loaded dictionaries without a
-    /// metadata row. See `RemoteDeletePolicy` for the rules; only a
+    /// metadata row. See `RemoteDeleteTracker` for the rules; only a
     /// dictionary whose manifest record is confirmed gone from CloudKit is
     /// deleted locally.
     private func handleMissingMetadata(loadedIds: Set<String>, metadataIds: Set<String>) async {
         let stack = CoreDataStack.shared
         let recoverable = Set(lastKnownSyncStatus.filter { $0.value == .synced }.map { $0.key })
 
-        let evaluation = RemoteDeletePolicy.evaluate(
-            loadedIds: loadedIds,
-            metadataIds: metadataIds,
-            previousPending: pendingRemoteDeletes,
+        let pass = remoteDeletes.beginPass(
+            loaded: loadedIds,
+            known: metadataIds,
             recoverableFromCloud: recoverable,
             lastSuccessfulImportEnd: stack.lastSuccessfulImportEnd,
             resetSuspected: stack.isMirroringResetSuspected,
-            lastVerifiedAfter: remoteDeleteVerifiedAfter,
             now: Date()
         )
 
-        for id in evaluation.reappeared {
+        for id in pass.reappeared {
             debugLog("☁️ Metadata for \(id.prefix(16)) is back — remote delete cancelled (mirroring reset)")
-            remoteDeleteVerifiedAfter.removeValue(forKey: id)
-            loggedUnrecoverable.remove(id)
         }
-        for (id, firstSeen) in evaluation.pending where pendingRemoteDeletes[id] == nil {
+        for (id, firstSeen) in pass.newlyPending {
             debugLog("☁️ Metadata missing for \(id.prefix(16)) — keeping files and instance until CloudKit confirms (first seen \(firstSeen))")
         }
-        pendingRemoteDeletes = evaluation.pending
 
-        if evaluation.heldForReset {
-            debugLog("☁️ Remote delete HELD for \(evaluation.pending.count) dictionaries — mirroring reset in progress")
+        if pass.heldForReset {
+            debugLog("☁️ Remote delete HELD for \(pass.pendingCount) dictionaries — mirroring reset in progress")
             return
         }
 
-        for id in evaluation.unrecoverable where !loggedUnrecoverable.contains(id) {
-            loggedUnrecoverable.insert(id)
+        for id in pass.newlyReportedUnrecoverable {
             let status = lastKnownSyncStatus[id].map { "\($0)" } ?? "unknown"
             debugLog("☁️ Metadata missing for \(id.prefix(16)) but its files were never uploaded (status \(status)) — kept on this device")
         }
 
-        guard !evaluation.candidates.isEmpty, let importEnd = stack.lastSuccessfulImportEnd else { return }
+        // The import end captured by the pass is used for every check in
+        // it, even if a newer import completes while a check is in flight.
+        guard let importEnd = pass.importEnd else { return }
 
-        for id in evaluation.candidates.sorted() {
-            remoteDeleteVerifiedAfter[id] = importEnd
+        for id in pass.toVerify {
+            // Before the await: a pass that starts meanwhile must not
+            // nominate this dictionary again for the same import.
+            remoteDeletes.willVerify(id, importEnd: importEnd)
             let exists = await DictionaryFileSyncService.shared.remoteManifestExists(dictId: id)
-            switch exists {
-            case .some(false):
+            switch remoteDeletes.resolve(id, RemoteExistence(exists)) {
+            case .applyDelete:
                 debugLog("☁️ Remote delete CONFIRMED for \(id.prefix(16)) — manifest no longer in CloudKit")
-                pendingRemoteDeletes.removeValue(forKey: id)
-                remoteDeleteVerifiedAfter.removeValue(forKey: id)
                 applyRemoteDelete(id)
-            case .some(true):
+            case .keep:
                 debugLog("☁️ Remote delete REJECTED for \(id.prefix(16)) — manifest still in CloudKit (mirroring reset?)")
-            case .none:
+            case .retryNextPass:
                 // CloudKit unreachable — try again on the next pass.
-                remoteDeleteVerifiedAfter.removeValue(forKey: id)
+                break
             }
         }
     }
@@ -663,15 +662,14 @@ final class DictionaryService: ObservableObject {
     /// Reload groups from CoreData after a CloudKit remote change.
     /// Preserves loaded MDict instances — only group membership changes.
     private func reloadGroupsFromCoreData() {
-        let loadedGroups = groupPersistence.loadGroups()
+        let loadedGroups = groupPersistence.load()
         guard !loadedGroups.isEmpty else { return }
 
+        let loadedIDs = Set(allDictionaries.map(\.id))
         groups = loadedGroups.map { loaded in
-            let validIds = loaded.dictionaryIds.filter { id in
-                allDictionaries.contains { $0.id == id }
-            }
+            let validIds = CollectionRules.visibleMembers(of: loaded.sourceIDs, loaded: loadedIDs)
             let group = MDicts(
-                id: loaded.groupId,
+                id: loaded.id,
                 name: loaded.isDefault ? L10n.GroupInfo.allDictionaries : loaded.name,
                 isDefault: loaded.isDefault,
                 dictionaryIds: validIds,
@@ -721,6 +719,9 @@ final class DictionaryService: ObservableObject {
             return dict
         }
 
+        // Set first, so that the append (which publishes even when it adds
+        // nothing) lets the watches judge what is missing.
+        hasListedDictionaries = true
         allDictionaries.append(contentsOf: importedDicts)
         print("📚 Found \(importedDicts.count) dictionaries in Library")
     }
@@ -728,18 +729,17 @@ final class DictionaryService: ObservableObject {
     private let groupPersistence = GroupPersistenceService.shared
 
     private func setupGroups() {
-        let loadedGroups = groupPersistence.loadGroups()
+        let loadedGroups = groupPersistence.load()
 
         if !loadedGroups.isEmpty {
-            groupsNeedBootstrap = false
+            collectionBootstrap.storeHadCollections()
             // Restore from CoreData
+            let loadedIDs = Set(allDictionaries.map(\.id))
             groups = loadedGroups.map { loaded in
                 // Filter to only IDs that exist in allDictionaries
-                let validIds = loaded.dictionaryIds.filter { id in
-                    allDictionaries.contains { $0.id == id }
-                }
+                let validIds = CollectionRules.visibleMembers(of: loaded.sourceIDs, loaded: loadedIDs)
                 let group = MDicts(
-                    id: loaded.groupId,
+                    id: loaded.id,
                     name: loaded.isDefault ? L10n.GroupInfo.allDictionaries : loaded.name,
                     isDefault: loaded.isDefault,
                     dictionaryIds: validIds,
@@ -755,9 +755,11 @@ final class DictionaryService: ObservableObject {
             // still on disk is the signature of a mirroring reset (the app
             // was killed before the re-import); the groups will come back
             // with the import and must not be re-created with new ids.
-            let looksLikeMirroringReset = SyncModeService.shared.isCloudSyncEnabled
-                && allDictionaries.isEmpty && storage.hasAnyDictionaryOnDisk
-            groupsNeedBootstrap = !looksLikeMirroringReset
+            let looksLikeMirroringReset = collectionBootstrap.storeWasEmpty(
+                syncEnabled: SyncModeService.shared.isCloudSyncEnabled,
+                hasLoadedSources: !allDictionaries.isEmpty,
+                sourcesOnDisk: storage.hasAnyDictionaryOnDisk
+            )
             if looksLikeMirroringReset {
                 debugLog("☁️ No group rows but dictionaries on disk — assuming mirroring reset, not bootstrapping groups")
             }
@@ -917,89 +919,34 @@ final class DictionaryService: ObservableObject {
 
     // MARK: - Load Order
 
-    private enum DictionaryLoadOrder: Int {
-        case byGroupOrder      = 0
-        case auto              = 1  // Top-1 guaranteed + tiered lexicographic (bookmark >> lookup > order ≈ size)
-        case smallestFirst     = 2
-        case byUsageFrequency  = 3  // Tiered lexicographic, no Top-1 guarantee
-    }
-
-    /// Log-base-5 tier bucketing. ~5× difference needed to jump a tier.
-    /// tier(0)=0, tier(3)=0, tier(4)=1, tier(23)=1, tier(24)=2, tier(123)=2, tier(124)=3, ...
-    private static func tier(_ count: Int) -> Int {
-        count <= 0 ? 0 : Int(log(Double(count) + 1) / log(5.0))
-    }
-
     /// Sort `allDictionaries` for loading based on user setting.
     /// Does NOT mutate `allDictionaries` — display/search order is unaffected.
+    ///
+    /// The ordering itself is `LoadPriority` (PadReaderCore). The setting's
+    /// stored values are its `Strategy` raw values: 0 group order, 1 auto
+    /// (Top-1 guaranteed + tiered: bookmark >> lookup > order ≈ size),
+    /// 2 smallest first, 3 usage frequency (tiered, no Top-1 guarantee).
     private func sortedLoadSequence() -> [MDict] {
         let raw = UserDefaults.standard.integer(forKey: "dictionaryLoadOrder")
-        let order = DictionaryLoadOrder(rawValue: raw) ?? .auto
+        let strategy = LoadPriority.Strategy(storedValue: raw)
         let defaultIds = defaultGroup?.dictionaryIds ?? []
 
-        switch order {
-        case .byGroupOrder:
-            return allDictionaries.sorted { a, b in
-                let ai = defaultIds.firstIndex(of: a.id) ?? Int.max
-                let bi = defaultIds.firstIndex(of: b.id) ?? Int.max
-                return ai < bi
-            }
-
-        case .auto:
-            // Top-1 always loads first; rest sorted by tiered lexicographic priority.
-            // Version-number model: bookmarkTier >> lookupTier > orderIndex ≈ sizeKB
-            let topId = defaultIds.first
-            let rest = allDictionaries.filter { $0.id != topId }
-            let sorted = Self.sortByEngagementThenOrder(rest, defaultIds: defaultIds, dictCount: allDictionaries.count)
-            if let topDict = allDictionaries.first(where: { $0.id == topId }) {
-                return [topDict] + sorted
-            }
-            return sorted
-
-        case .byUsageFrequency:
-            // Same tiered lexicographic sort, but no Top-1 guarantee.
-            return Self.sortByEngagementThenOrder(allDictionaries, defaultIds: defaultIds, dictCount: allDictionaries.count)
-
-        case .smallestFirst:
-            let metadataMap = Dictionary(
-                uniqueKeysWithValues: DictMetadataService.shared.loadAll().map { ($0.dictId, $0) }
+        // Read only what the strategy uses, as before: nothing for group
+        // order, sizes alone for smallest first.
+        let usesEngagement = LoadPriority.needsEngagement(strategy)
+        let bookmarks = usesEngagement ? BookmarkCountService.shared.allDictBookmarkCounts() : [:]
+        let lookups = usesEngagement ? LookupCountService.shared.allDictLookupCounts() : [:]
+        let sizes: [String: Int64] = LoadPriority.needsSizes(strategy)
+            ? Dictionary(
+                uniqueKeysWithValues: DictMetadataService.shared.loadAll().map { ($0.dictId, $0.totalSizeKB) }
             )
-            return allDictionaries.sorted { a, b in
-                (metadataMap[a.id]?.totalSizeKB ?? 0) < (metadataMap[b.id]?.totalSizeKB ?? 0)
-            }
-        }
-    }
+            : [:]
 
-    /// Tiered lexicographic sort: bookmarkTier DESC → lookupTier DESC → orderIndex ASC → sizeKB ASC.
-    /// Cold start (all trophies = 0): degrades to orderIndex + sizeKB.
-    private static func sortByEngagementThenOrder(_ dicts: [MDict], defaultIds: [String], dictCount: Int) -> [MDict] {
-        let bookmarks = BookmarkCountService.shared.allDictBookmarkCounts()
-        let lookups = LookupCountService.shared.allDictLookupCounts()
-        let metadataMap = Dictionary(
-            uniqueKeysWithValues: DictMetadataService.shared.loadAll().map { ($0.dictId, $0) }
+        return LoadPriority.order(
+            allDictionaries, by: strategy, id: { $0.id },
+            defaultOrder: defaultIds,
+            bookmarkCounts: bookmarks, lookupCounts: lookups, sizes: sizes
         )
-
-        return dicts.sorted { a, b in
-            // Tier 1: bookmark trophy tier (higher = load first)
-            let bkA = tier(Int(bookmarks[a.id] ?? 0))
-            let bkB = tier(Int(bookmarks[b.id] ?? 0))
-            if bkA != bkB { return bkA > bkB }
-
-            // Tier 2: lookup trophy tier (higher = load first)
-            let lkA = tier(Int(lookups[a.id] ?? 0))
-            let lkB = tier(Int(lookups[b.id] ?? 0))
-            if lkA != lkB { return lkA > lkB }
-
-            // Tier 3: group order index (lower = load first)
-            let oA = defaultIds.firstIndex(of: a.id) ?? dictCount
-            let oB = defaultIds.firstIndex(of: b.id) ?? dictCount
-            if oA != oB { return oA < oB }
-
-            // Tier 4: file size in KB (smaller = load first)
-            let sA = metadataMap[a.id]?.totalSizeKB ?? 0
-            let sB = metadataMap[b.id]?.totalSizeKB ?? 0
-            return sA < sB
-        }
     }
     
     // MARK: - Import / Delete / Persist
@@ -1405,21 +1352,24 @@ final class DictionaryService: ObservableObject {
     /// from the groups on every device.
     func persistGroups() {
         let loaded = Set(allDictionaries.map(\.id))
-        let preserved = Set(DictMetadataService.shared.loadAll().map(\.dictId)).subtracting(loaded)
+        let preserved = CollectionRules.preservedMembers(
+            known: Set(DictMetadataService.shared.loadAll().map(\.dictId)), loaded: loaded
+        )
         let savedGroups = groups.map { group in
-            GroupPersistenceService.SavedGroup(
-                groupId: group.id,
+            SourceCollection(
+                id: group.id,
                 name: group.name,
                 isDefault: group.isDefault,
+                sourceIDs: group.dictionaryIds,
                 createdAt: group.createdAt,
-                modifiedAt: group.modifiedAt,
-                dictionaryIds: group.dictionaryIds
+                modifiedAt: group.modifiedAt
             )
         }
-        if groupPersistence.saveAllGroups(savedGroups, preserving: preserved,
-                                          allowBootstrapInsert: groupsNeedBootstrap) {
-            groupsNeedBootstrap = false
-        }
+        let saved = groupPersistence.save(
+            savedGroups, preserving: preserved,
+            allowBootstrapInsert: collectionBootstrap.allowsInsertIntoEmptyStore
+        )
+        collectionBootstrap.saveFinished(succeeded: saved)
     }
     
     // MARK: - Group CRUD
@@ -1457,9 +1407,14 @@ final class DictionaryService: ObservableObject {
         }
         
         // Check for name conflict (excluding self)
-        let trimmedName = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if groups.contains(where: { $0.id != id && !$0.isDefault && $0.name == trimmedName }) {
-            throw GroupNameConflictError(name: trimmedName)
+        let trimmedName: String
+        do {
+            trimmedName = try CollectionRules.validatedName(
+                newName, forCollection: id,
+                among: groups.map { (id: $0.id, name: $0.name, isDefault: $0.isDefault) }
+            )
+        } catch let conflict as CollectionRules.NameConflict {
+            throw GroupNameConflictError(name: conflict.name)
         }
         
         group.name = trimmedName
@@ -1483,16 +1438,8 @@ final class DictionaryService: ObservableObject {
     func uniqueGroupName(from baseName: String) -> String {
         let existingNames = Set(groups.filter { !$0.isDefault }.map { $0.name })
         
-        if !existingNames.contains(baseName) {
-            return baseName
-        }
-        
-        // Append " 2", " 3", etc.
-        var counter = 2
-        while existingNames.contains("\(baseName) \(counter)") {
-            counter += 1
-        }
-        return "\(baseName) \(counter)"
+        // The base name, else "<base> 2", "<base> 3", …
+        return CollectionRules.uniqueName(from: baseName, existing: existingNames)
     }
     
     /// Delete a user group (does NOT delete dictionaries)
@@ -1508,11 +1455,12 @@ final class DictionaryService: ObservableObject {
     /// Reorder user groups (default group is excluded from reordering).
     /// `newOrder` contains user group IDs in the desired order.
     func reorderUserGroups(newOrder: [String]) {
-        let defaultGroups = groups.filter { $0.isDefault }
-        let reordered = newOrder.compactMap { id in groups.first { $0.id == id } }
-        
-        // Default group(s) first, then reordered user groups
-        groups = defaultGroups + reordered
+        // Default group(s) first, then reordered user groups — the same
+        // MDicts objects in a new order.
+        let current = groups
+        groups = CollectionRules.reorderedIndices(
+            of: current.map { (id: $0.id, isDefault: $0.isDefault) }, userOrder: newOrder
+        ).map { current[$0] }
         
         persistGroups()
         print("🔄 Reordered \(newOrder.count) user groups")

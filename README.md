@@ -42,6 +42,8 @@ This repository contains:
 - **OpenMDict**, a Swift library that reads MDX and MDD files on macOS and
   iOS, with no third-party or C dependencies;
 - **OpenMDictKit**, the lookup models and sync rules the iOS app is built on;
+- **PadReader**, the parts of the app that do not depend on the MDict format:
+  models and rules, Core Data stores, and the UIKit and WebKit screens;
 - **`openmdict`** and **`openmdict-bench`**, command-line tools;
 - **OpenMDict for iPhone and iPad**, a dictionary reader app
   ([App Store](https://apps.apple.com/app/openmdict/id6759032057));
@@ -200,6 +202,9 @@ options and opt-in suites: [docs/development.md](docs/development.md#testing).
 |---|---|
 | `Sources/OpenMDict` | Core library: parsers, `MDictReader`, index cache, LZO1X decoder, article-embedding index |
 | `Sources/OpenMDictKit` | Lookup models (`MDict`, `MDicts`) and the sync and preset-update rules used by the app |
+| `Sources/PadReaderCore` | Format-neutral models and rules: open pages, lookups, collections, sync decisions, file storage |
+| `Sources/PadReaderData` | Core Data stores for bookmarks, lookup history, counters, collections and source records |
+| `Sources/PadReaderUI` | Reader screens for iPhone and iPad, page rendering, web resources, main menu |
 | `Apps/CLI`, `Apps/Bench` | `openmdict` and `openmdict-bench` |
 | `Apps/iOS` | Xcode project: the app, its Action Extension and Share Extension |
 | `Tests` | Test suites and fixtures |

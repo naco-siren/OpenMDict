@@ -12,6 +12,7 @@
 
 import Foundation
 import OpenMDictKit
+import PadReaderCore
 import UIKit
 import UniformTypeIdentifiers
 import CryptoKit
@@ -267,7 +268,18 @@ final class DictionaryStorageService {
     
     static let shared = DictionaryStorageService()
 
-    private init() {}
+    private init() {
+        layout = SourceFolderLayout(
+            root: rootDirectoryURL,
+            manifestFileName: "manifest.json",
+            stagingFolderName: ".downloading"
+        )
+        manifestStore = ManifestFileStore(
+            layout: layout,
+            encode: { try DictManifest.makeFileEncoder().encode($0) },
+            decode: { try DictManifest.makeFileDecoder().decode(DictManifest.self, from: $0) }
+        )
+    }
 
     // MARK: - Paths
 
@@ -283,6 +295,9 @@ final class DictionaryStorageService {
         return root
     }()
 
+    /// Where each dictionary's files live under `rootDirectoryURL`.
+    let layout: SourceFolderLayout
+
     /// Root directory for the persistent sidecar index cache inside the App
     /// Group shared container. Delegates to `AppGroupPaths` so the Action
     /// Extension can compute the same path without pulling in this whole
@@ -292,19 +307,19 @@ final class DictionaryStorageService {
 
     /// Directory for a specific dictionary
     func dictionaryDirectoryURL(id: String) -> URL {
-        rootDirectoryURL.appendingPathComponent(id, isDirectory: true)
+        layout.folder(for: id)
     }
     
     /// Path to dict manifest.json (per-dictionary)
     func dictManifestURL(id: String) -> URL {
-        dictionaryDirectoryURL(id: id).appendingPathComponent("manifest.json")
+        layout.manifestFile(for: id)
     }
     
     /// MDX file path for a dictionary
     func mdxURL(id: String) -> URL? {
         // Try dict manifest first (new format with original filename)
         if let dictManifest = loadDictManifest(id: id) {
-            return dictionaryDirectoryURL(id: id).appendingPathComponent(dictManifest.mdx.fileName)
+            return layout.mainFile(for: id, fileName: dictManifest.mdx.fileName)
         } else {
             return nil
         }
@@ -312,27 +327,27 @@ final class DictionaryStorageService {
     
     /// MDX file path with original filename (new style)
     func mdxURL(id: String, fileName: String) -> URL {
-        dictionaryDirectoryURL(id: id).appendingPathComponent(fileName)
+        layout.mainFile(for: id, fileName: fileName)
     }
     
     /// MDD directory for a dictionary
     func mddDirectoryURL(id: String) -> URL {
-        dictionaryDirectoryURL(id: id).appendingPathComponent(AppIdentifiers.ResourceDirectory.mdd, isDirectory: true)
+        layout.resourceFolder(for: id, named: AppIdentifiers.ResourceDirectory.mdd)
     }
 
     /// CSS directory for a dictionary
     func cssDirectoryURL(id: String) -> URL {
-        dictionaryDirectoryURL(id: id).appendingPathComponent(AppIdentifiers.ResourceDirectory.css, isDirectory: true)
+        layout.resourceFolder(for: id, named: AppIdentifiers.ResourceDirectory.css)
     }
 
     /// JS directory for a dictionary
     func jsDirectoryURL(id: String) -> URL {
-        dictionaryDirectoryURL(id: id).appendingPathComponent(AppIdentifiers.ResourceDirectory.js, isDirectory: true)
+        layout.resourceFolder(for: id, named: AppIdentifiers.ResourceDirectory.js)
     }
 
     /// Fonts directory for a dictionary
     func fontsDirectoryURL(id: String) -> URL {
-        dictionaryDirectoryURL(id: id).appendingPathComponent(AppIdentifiers.ResourceDirectory.fonts, isDirectory: true)
+        layout.resourceFolder(for: id, named: AppIdentifiers.ResourceDirectory.fonts)
     }
     
     // MARK: - Dict Metadata (CoreData)
@@ -341,34 +356,51 @@ final class DictionaryStorageService {
 
     // MARK: - Dict Manifest (per-dictionary)
     
-    /// Cache of loaded dict manifests (avoid repeated disk reads)
-    private var dictManifestCache: [String: DictManifest] = [:]
+    /// Reads and writes each dictionary's manifest.json and keeps the
+    /// loaded manifests in memory (avoid repeated disk reads).
+    private var manifestStore: ManifestFileStore<DictManifest>
     
+    /// Dictionaries whose manifest.json exists and decodes but names an MDX
+    /// outside its folder, so it is not used. Such a folder is not the
+    /// leftovers of an interrupted import and must not be removed as one.
+    private var refusedManifestIds: Set<String> = []
+
     /// Load dict manifest for a specific dictionary
-    /// - Returns: The dict manifest, or nil if not found (legacy dictionary)
+    /// - Returns: The manifest as it applies to the folder `id` (the
+    ///   folder's id, without resource entries whose name could leave the
+    ///   folder), or nil when there is none (legacy dictionary), it cannot
+    ///   be decoded, or its MDX name could leave the folder.
     func loadDictManifest(id: String) -> DictManifest? {
-        // Check cache first
-        if let cached = dictManifestCache[id] {
-            return cached
+        // The file may have been written from another device's copy:
+        // the folder, not the file, says which dictionary this is, and
+        // every name in it must stay inside the folder.
+        //
+        // This closure must not touch `manifestStore` (nor call anything
+        // that does, such as loadDictManifest): the store is being changed
+        // while the closure runs, and a second access stops the app.
+        let outcome = manifestStore.load(id: id) { decoded in
+            decoded.confined(toID: id, isUsableFileName: SourcePathRules.isUsableFileName)
         }
-        
-        let url = dictManifestURL(id: id)
-        guard FileManager.default.fileExists(atPath: url.path) else {
+        switch outcome {
+        case .cached(let cached):
+            return cached
+        case .missing:
             // Legacy dictionary without dict manifest - this is OK
             return nil
-        }
-        
-        do {
-            let data = try Data(contentsOf: url)
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            let dictManifest = try decoder.decode(DictManifest.self, from: data)
-            dictManifestCache[id] = dictManifest
-            print("📄 Loaded dict manifest for \(id.prefix(8))...")
-            return dictManifest
-        } catch {
+        case .unreadable(let error):
             print("❌ Failed to load dict manifest for \(id.prefix(8))...: \(error)")
             return nil
+        case .rejected:
+            print("❌ Dict manifest for \(id.prefix(8))... names an MDX outside its folder")
+            refusedManifestIds.insert(id)
+            return nil
+        case .loaded(let dictManifest, let decoded):
+            refusedManifestIds.remove(id)
+            if dictManifest != decoded {
+                print("⚠️ Dict manifest for \(id.prefix(8))... had a foreign id or unusable file names — ignored those")
+            }
+            print("📄 Loaded dict manifest for \(id.prefix(8))...")
+            return dictManifest
         }
     }
     
@@ -378,23 +410,20 @@ final class DictionaryStorageService {
     ///   only concern this device's copy, such as a preset's MDX updated in
     ///   place.
     func saveDictManifest(_ dictManifest: DictManifest, syncCountsToMetadata: Bool = true) throws {
-        let url = dictManifestURL(id: dictManifest.id)
-        
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        
-        let data = try encoder.encode(dictManifest)
-        try data.write(to: url, options: .atomic)
-        
-        // Update cache
-        dictManifestCache[dictManifest.id] = dictManifest
-        
+        // The id becomes a folder name: never write under one that could
+        // name the library root or a path out of it.
+        guard SourcePathRules.isUsableSourceID(dictManifest.id) else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        // Encodes, writes the file atomically, then keeps the manifest as
+        // passed. A throw leaves the cached manifest as it was.
+        try manifestStore.save(dictManifest, id: dictManifest.id)
+
         // Sync counts to CoreData metadata
         if syncCountsToMetadata {
             syncDictManifestToMetadata(dictManifest)
         }
-        
+
         print("📄 Saved dict manifest for \(dictManifest.id.prefix(8))...")
     }
     
@@ -408,10 +437,14 @@ final class DictionaryStorageService {
     /// left behind by an import that was killed, not one in progress.
     func isAbandonedIncompleteFolder(id: String) -> Bool {
         let dir = dictionaryDirectoryURL(id: id)
-        guard !hasCompleteDictionary(id: id),
-              let modified = (try? FileManager.default.attributesOfItem(atPath: dir.path))?[.modificationDate] as? Date
-        else { return false }
-        return Date().timeIntervalSince(modified) > 600
+        return SourceFolderState.isAbandoned(
+            // A folder whose manifest was refused holds a whole dictionary
+            // this build will not open; it is kept, not cleaned up.
+            isComplete: hasCompleteDictionary(id: id) || refusedManifestIds.contains(id),
+            lastModified: (try? FileManager.default.attributesOfItem(atPath: dir.path))?[.modificationDate] as? Date,
+            now: Date(),
+            threshold: 600
+        )
     }
 
     // MARK: - MDX File Hash (device-local)
@@ -424,11 +457,8 @@ final class DictionaryStorageService {
     /// the manifest and never uploaded.
     func recordedMDXSha256(id: String) -> String? {
         guard let manifest = loadDictManifest(id: id),
-              let data = try? Data(contentsOf: mdxHashURL(id: id)),
-              let record = try? JSONDecoder().decode(MDXHashRecord.self, from: data),
-              let current = Self.fileStamp(mdxURL(id: id, fileName: manifest.mdx.fileName)),
-              current == record.stamp else { return nil }
-        return record.sha256
+              let record = StampedContentHash.read(at: mdxHashURL(id: id)) else { return nil }
+        return record.hash(ifCurrentFor: FileStamp.of(mdxURL(id: id, fileName: manifest.mdx.fileName)))
     }
 
     /// Record the SHA-256 of the dictionary's MDX file as it is now.
@@ -443,25 +473,12 @@ final class DictionaryStorageService {
     func recordMDXSha256(_ sha256: String, id: String, stamp: FileStamp) {
         guard let manifest = loadDictManifest(id: id),
               Self.fileStamp(mdxURL(id: id, fileName: manifest.mdx.fileName)) == stamp,
-              let data = try? JSONEncoder().encode(MDXHashRecord(sha256: sha256.lowercased(), stamp: stamp)) else { return }
+              let data = try? StampedContentHash(hash: sha256, stamp: stamp).encoded() else { return }
         try? data.write(to: mdxHashURL(id: id), options: .atomic)
     }
 
-    private struct MDXHashRecord: Codable {
-        let sha256: String
-        let stamp: FileStamp
-    }
-
-    struct FileStamp: Codable, Equatable {
-        let size: Int64
-        let modified: Double
-    }
-
     nonisolated static func fileStamp(_ url: URL) -> FileStamp? {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let size = (attrs[.size] as? NSNumber)?.int64Value,
-              let date = attrs[.modificationDate] as? Date else { return nil }
-        return FileStamp(size: size, modified: date.timeIntervalSince1970)
+        FileStamp.of(url)
     }
 
     private func mdxHashURL(id: String) -> URL {
@@ -476,62 +493,24 @@ final class DictionaryStorageService {
     // old file open keeps its (now unlinked) copy. ".previous" is removed
     // once the new file has opened, or renamed back if it does not.
 
-    private nonisolated static func stagedURL(for mdxURL: URL) -> URL {
-        mdxURL.deletingLastPathComponent().appendingPathComponent(".\(mdxURL.lastPathComponent).updating")
-    }
-
-    private nonisolated static func previousURL(for mdxURL: URL) -> URL {
-        mdxURL.deletingLastPathComponent().appendingPathComponent(".\(mdxURL.lastPathComponent).previous")
-    }
-
     /// Copy `source` next to `mdxURL` under a temporary name.
     nonisolated static func stageReplacement(for mdxURL: URL, from source: URL) async throws -> URL {
-        let staged = stagedURL(for: mdxURL)
-        try await Task.detached(priority: .userInitiated) {
-            try? FileManager.default.removeItem(at: staged)
-            do {
-                try FileManager.default.copyItem(at: source, to: staged)
-            } catch {
-                // e.g. disk full: do not leave a partial copy behind
-                try? FileManager.default.removeItem(at: staged)
-                throw error
-            }
-        }.value
-        return staged
+        try await FileReplacement.stage(source, for: mdxURL)
     }
 
     /// Swap the staged file in; the old one is kept as ".previous".
     nonisolated static func swapInReplacement(_ staged: URL, for mdxURL: URL) async throws {
-        let previous = previousURL(for: mdxURL)
-        try await Task.detached(priority: .userInitiated) {
-            try? FileManager.default.removeItem(at: previous)
-            guard rename(mdxURL.path, previous.path) == 0 else {
-                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-            }
-            guard rename(staged.path, mdxURL.path) == 0 else {
-                let code = POSIXErrorCode(rawValue: errno) ?? .EIO
-                _ = rename(previous.path, mdxURL.path)
-                throw POSIXError(code)
-            }
-        }.value
+        try await FileReplacement.swapIn(staged, for: mdxURL)
     }
 
     /// Put the ".previous" file back (the replacement did not open).
     nonisolated static func restoreReplaced(_ mdxURL: URL) async {
-        let previous = previousURL(for: mdxURL)
-        await Task.detached(priority: .userInitiated) {
-            if FileManager.default.fileExists(atPath: previous.path) {
-                _ = rename(previous.path, mdxURL.path)
-            }
-        }.value
+        await FileReplacement.restore(mdxURL)
     }
 
     /// Remove the ".previous" file (the replacement opened).
     nonisolated static func discardReplaced(_ mdxURL: URL) async {
-        let previous = previousURL(for: mdxURL)
-        await Task.detached(priority: .utility) {
-            try? FileManager.default.removeItem(at: previous)
-        }.value
+        await FileReplacement.discardPrevious(for: mdxURL)
     }
 
     /// Repair replacements interrupted by a kill. Call before dictionaries are
@@ -542,15 +521,19 @@ final class DictionaryStorageService {
         let fm = FileManager.default
         guard let folders = try? fm.contentsOfDirectory(atPath: rootDirectoryURL.path) else { return }
         for folder in folders where !folder.hasPrefix(".") {
-            let dir = rootDirectoryURL.appendingPathComponent(folder, isDirectory: true)
+            let dir = layout.folder(for: folder)
             guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { continue }
             for name in names where name.hasPrefix(".") {
                 let url = dir.appendingPathComponent(name)
-                if name.hasSuffix(".updating") {
+                // `url` is built above for every hidden name, leftover or
+                // not, and the `where` stays: both as before.
+                switch FileReplacement.leftover(named: name) {
+                case .notALeftover:
+                    break
+                case .staged:
                     try? fm.removeItem(at: url)
                     debugLog("🧹 Removed an interrupted preset update's staged file in \(folder.prefix(16))")
-                } else if name.hasSuffix(".previous") {
-                    let original = String(name.dropFirst().dropLast(".previous".count))
+                case .previous(let original):
                     let mdx = dir.appendingPathComponent(original)
                     if fm.fileExists(atPath: mdx.path) {
                         try? fm.removeItem(at: url)
@@ -576,7 +559,7 @@ final class DictionaryStorageService {
     
     /// Invalidate cached dict manifest (e.g., after external changes)
     func invalidateDictManifestCache(id: String) {
-        dictManifestCache.removeValue(forKey: id)
+        manifestStore.invalidate(id: id)
     }
     
     /// Sync dict manifest resource counts to CoreData metadata.
@@ -621,24 +604,23 @@ final class DictionaryStorageService {
     /// dictionary is still present; callers deciding whether this is a
     /// first install must not trust the table alone.
     var hasAnyDictionaryOnDisk: Bool {
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: rootDirectoryURL.path) else {
-            return false
-        }
-        return names.contains { name in
-            !name.hasPrefix(".") && FileManager.default.fileExists(atPath: dictManifestURL(id: name).path)
-        }
+        SourceFolderState.hasAnySource(
+            folderNames: (try? FileManager.default.contentsOfDirectory(atPath: rootDirectoryURL.path)) ?? [],
+            hasManifest: { name in
+                FileManager.default.fileExists(atPath: dictManifestURL(id: name).path)
+            }
+        )
     }
 
     /// Staging directory for an in-progress CloudKit download. The download
     /// is moved to `dictionaryDirectoryURL(id:)` only once it is complete.
     func downloadStagingDirectoryURL(id: String) -> URL {
-        rootDirectoryURL.appendingPathComponent(".downloading", isDirectory: true)
-            .appendingPathComponent(id, isDirectory: true)
+        layout.stagingFolder(for: id)
     }
 
     /// Remove staging directories left behind by a crash or kill mid-download.
     func sweepDownloadStaging() {
-        let staging = rootDirectoryURL.appendingPathComponent(".downloading", isDirectory: true)
+        let staging = layout.stagingRoot
         guard FileManager.default.fileExists(atPath: staging.path) else { return }
         try? FileManager.default.removeItem(at: staging)
         debugLog("🧹 Removed stale download staging directory")
@@ -1029,17 +1011,17 @@ final class DictionaryStorageService {
         let hash = try await calculateSHA256(of: sourceURL)
         
         // Check for duplicate content (same hash)
-        if dictManifest.mddEntry(hash: hash) != nil {
+        switch ResourceAddDecision.decide(
+            existing: dictManifest.mdd.map { (fileName: $0.fileName, hash: $0.hash) },
+            incomingName: fileName,
+            incomingHash: hash
+        ) {
+        case .accept:
+            break
+        case .duplicateContent:
             throw ResourceError.duplicateContent(fileName: fileName)
-        }
-        
-        // Check for filename conflict (same name, different hash)
-        if let existing = dictManifest.mddEntry(fileName: fileName) {
-            throw ResourceError.fileNameConflict(
-                fileName: fileName,
-                existingHash: existing.hash,
-                newHash: hash
-            )
+        case .nameConflict(let existingHash):
+            throw ResourceError.fileNameConflict(fileName: fileName, existingHash: existingHash, newHash: hash)
         }
         
         // Copy file
@@ -1178,12 +1160,17 @@ final class DictionaryStorageService {
         let fileSize = (attrs?[.size] as? Int64) ?? 0
         let hash = try await calculateSHA256(of: sourceURL)
         
-        if dictManifest.cssEntry(hash: hash) != nil {
+        switch ResourceAddDecision.decide(
+            existing: dictManifest.css.map { (fileName: $0.fileName, hash: $0.hash) },
+            incomingName: fileName,
+            incomingHash: hash
+        ) {
+        case .accept:
+            break
+        case .duplicateContent:
             throw ResourceError.duplicateContent(fileName: fileName)
-        }
-        
-        if let existing = dictManifest.cssEntry(fileName: fileName) {
-            throw ResourceError.fileNameConflict(fileName: fileName, existingHash: existing.hash, newHash: hash)
+        case .nameConflict(let existingHash):
+            throw ResourceError.fileNameConflict(fileName: fileName, existingHash: existingHash, newHash: hash)
         }
         
         let destURL = cssDir.appendingPathComponent(fileName)
@@ -1298,12 +1285,17 @@ final class DictionaryStorageService {
         let fileSize = (attrs?[.size] as? Int64) ?? 0
         let hash = try await calculateSHA256(of: sourceURL)
         
-        if dictManifest.jsEntry(hash: hash) != nil {
+        switch ResourceAddDecision.decide(
+            existing: dictManifest.js.map { (fileName: $0.fileName, hash: $0.hash) },
+            incomingName: fileName,
+            incomingHash: hash
+        ) {
+        case .accept:
+            break
+        case .duplicateContent:
             throw ResourceError.duplicateContent(fileName: fileName)
-        }
-        
-        if let existing = dictManifest.jsEntry(fileName: fileName) {
-            throw ResourceError.fileNameConflict(fileName: fileName, existingHash: existing.hash, newHash: hash)
+        case .nameConflict(let existingHash):
+            throw ResourceError.fileNameConflict(fileName: fileName, existingHash: existingHash, newHash: hash)
         }
         
         let destURL = jsDir.appendingPathComponent(fileName)
@@ -1418,12 +1410,17 @@ final class DictionaryStorageService {
         let fileSize = (attrs?[.size] as? Int64) ?? 0
         let hash = try await calculateSHA256(of: sourceURL)
 
-        if dictManifest.fontEntry(hash: hash) != nil {
+        switch ResourceAddDecision.decide(
+            existing: dictManifest.fonts.map { (fileName: $0.fileName, hash: $0.hash) },
+            incomingName: fileName,
+            incomingHash: hash
+        ) {
+        case .accept:
+            break
+        case .duplicateContent:
             throw ResourceError.duplicateContent(fileName: fileName)
-        }
-
-        if let existing = dictManifest.fontEntry(fileName: fileName) {
-            throw ResourceError.fileNameConflict(fileName: fileName, existingHash: existing.hash, newHash: hash)
+        case .nameConflict(let existingHash):
+            throw ResourceError.fileNameConflict(fileName: fileName, existingHash: existingHash, newHash: hash)
         }
 
         // fonts/ dir may not exist on dictionaries imported before font support.

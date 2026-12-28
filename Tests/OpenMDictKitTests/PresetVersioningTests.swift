@@ -106,47 +106,6 @@ struct PresetVersioningTests {
 }
 
 @Suite
-struct GroupOrderTests {
-
-    @Test("Without preserved IDs the incoming order is written as is")
-    func plain() {
-        #expect(GroupOrder.merge(incoming: ["a", "b"], existing: ["b", "x", "a"], preserved: []) == ["a", "b"])
-    }
-
-    @Test("An entry for a dictionary that is not loaded here survives in place")
-    func keepsUnloadedEntry() {
-        // Another device replaced "o" with "n" in this group; "n" has not
-        // been downloaded here yet.
-        #expect(GroupOrder.merge(incoming: ["a", "b"], existing: ["a", "n", "b"], preserved: ["n"]) == ["a", "n", "b"])
-        #expect(GroupOrder.merge(incoming: ["a", "b"], existing: ["n", "a", "b"], preserved: ["n"]) == ["n", "a", "b"])
-        #expect(GroupOrder.merge(incoming: ["a", "b"], existing: ["a", "b", "n"], preserved: ["n"]) == ["a", "b", "n"])
-    }
-
-    @Test("The user's reordering of loaded dictionaries is kept")
-    func reorderAroundPreserved() {
-        #expect(GroupOrder.merge(incoming: ["b", "a"], existing: ["a", "n", "b"], preserved: ["n"]) == ["b", "a", "n"])
-    }
-
-    @Test("Neighbours that were removed are skipped when placing a preserved entry")
-    func removedNeighbour() {
-        #expect(GroupOrder.merge(incoming: ["a"], existing: ["a", "r", "n"], preserved: ["n"]) == ["a", "n"])
-        #expect(GroupOrder.merge(incoming: ["a"], existing: ["r", "n", "a"], preserved: ["n"]) == ["n", "a"])
-    }
-
-    @Test("Preserved IDs without an existing entry are not added; duplicates are not created")
-    func noInsertion() {
-        #expect(GroupOrder.merge(incoming: ["a"], existing: ["a"], preserved: ["n"]) == ["a"])
-        #expect(GroupOrder.merge(incoming: ["n", "a"], existing: ["a", "n"], preserved: ["n"]) == ["n", "a"])
-    }
-
-    @Test("Several preserved entries keep their relative order")
-    func severalPreserved() {
-        #expect(GroupOrder.merge(incoming: ["a", "b"], existing: ["m", "a", "n", "b", "p"], preserved: ["m", "n", "p"])
-                == ["m", "a", "n", "b", "p"])
-    }
-}
-
-@Suite
 struct CloudSyncStatusMergeTests {
 
     typealias M = CloudSyncStatusMerge

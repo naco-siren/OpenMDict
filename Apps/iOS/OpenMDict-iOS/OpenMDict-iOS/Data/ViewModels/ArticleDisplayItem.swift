@@ -8,72 +8,42 @@
 import CoreSpotlight
 import Foundation
 import OpenMDictKit
+import PadReaderCore
 import UIKit
 
-// MARK: - Content State
+// MARK: - Article Item
 
-/// Content loading state for an article
-nonisolated enum ArticleContentState: Equatable, Hashable {
-    case pending                              // Dictionary not loaded yet
-    case loaded(html: String, css: String?)   // Content available
-    case notFound                             // Dictionary loaded but word not found
+/// An article is the framework's page item: the pending/loaded state, why it
+/// is open, and the equality the article lists rely on all live there.
+typealias ArticleContentState = PageContent
+typealias ArticleOrigin = PageOrigin
+typealias ArticleDisplayItem = PageItem
 
-    var html: String? {
-        if case .loaded(let html, _) = self { return html }
-        return nil
+/// The article vocabulary over a page item. Nonisolated because these are
+/// pure data members that nonisolated helpers read and build.
+nonisolated extension PageItem {
+
+    /// Creates an article with the key as its title.
+    init(word: String, dictId: String, dictName: String, contentState: PageContent = .pending,
+         resolvedFrom: String? = nil, origin: PageOrigin = .opened) {
+        self.init(entry: EntryReference(sourceID: dictId, key: word), sourceTitle: dictName, title: nil,
+                  content: contentState, resolvedFrom: resolvedFrom, origin: origin)
     }
 
-    var css: String? {
-        if case .loaded(_, let css) = self { return css }
-        return nil
-    }
-}
-
-// MARK: - ArticleDisplayItem
-
-/// Article cell ViewModel
-/// Contains word reference and content state (pending/loaded/notFound)
-nonisolated struct ArticleDisplayItem: Identifiable, Hashable {
-    let id: String
     /// The key the article is of. Bookmarks, lookup counts and history are
     /// kept under it.
-    let word: String
-    let dictId: String
-    let dictName: String
-    var contentState: ArticleContentState
-    /// What was looked up when a lookup fallback (`MDictWordEntry.fallback`)
-    /// found this article under another key; nil for a direct hit. Shown
-    /// as "query → key" in the header, as the Action Extension does.
-    let resolvedFrom: String?
+    var word: String { entry.key }
+    var dictId: String { entry.sourceID }
+    var dictName: String { sourceTitle }
 
-    init(word: String, dictId: String, dictName: String, contentState: ArticleContentState = .pending,
-         resolvedFrom: String? = nil) {
-        self.id = "\(dictId):\(word)"
-        self.word = word
-        self.dictId = dictId
-        self.dictName = dictName
-        self.contentState = contentState
-        self.resolvedFrom = resolvedFrom
+    var contentState: PageContent {
+        get { content }
+        set { content = newValue }
     }
 
-    /// The header title: the key, or "query → key" for a fallback hit.
-    var displayWord: String {
-        resolvedFrom.map { "\($0) → \(word)" } ?? word
-    }
-
-    /// This article with `entry`'s content. An entry a fallback found is
-    /// shown under the key it matched, labelled with the word looked up
-    /// (which this article was pending for).
-    func filled(with entry: MDictWordEntry) -> ArticleDisplayItem {
-        let content = ArticleContentState.loaded(html: entry.article.html, css: nil)
-        guard entry.fallback == nil else {
-            return ArticleDisplayItem(word: entry.key, dictId: dictId, dictName: dictName,
-                                      contentState: content, resolvedFrom: word)
-        }
-        var filled = self
-        filled.contentState = content
-        return filled
-    }
+    /// The header title: the key, or "query → key" for a fallback hit
+    /// (`MDictWordEntry.fallback`), as the Action Extension does.
+    var displayWord: String { displayTitle }
 }
 
 // MARK: - Handoff Support
@@ -118,50 +88,36 @@ extension ArticleDisplayItem {
 
 // MARK: - Scene State Restoration
 
-extension ArticleDisplayItem {
+extension SceneStateCodec {
 
-    /// Create scene state activity with multiple articles
-    static func sceneStateActivity(
-        articles: [ArticleDisplayItem],
-        groupId: String,
-        layoutMode: Int
-    ) -> NSUserActivity {
-        let activity = NSUserActivity(activityType: AppIdentifiers.Activity.sceneState)
-        activity.title = articles.first?.word ?? "OpenMDict"
+    /// The activity type and field names of a saved scene. The system hands
+    /// a saved scene back to whichever build runs next, so none of these
+    /// names may change. An article is saved as its word and its
+    /// dictionary's id and name; it has no title of its own to save.
+    static let openMDict = SceneStateCodec(
+        activityType: AppIdentifiers.Activity.sceneState,
+        keys: Keys(
+            pages: "articles",
+            key: "word",
+            sourceID: "dictId",
+            sourceTitle: "dictName",
+            title: nil,
+            collectionID: "groupId",
+            layoutMode: "layoutMode"
+        )
+    )
+}
 
-        // Encode articles as array of dictionaries (only essential fields)
-        let articlesData = articles.map { article -> [String: String] in
-            ["word": article.word, "dictId": article.dictId, "dictName": article.dictName]
-        }
+extension SceneState {
 
-        activity.userInfo = [
-            "articles": articlesData,
-            "groupId": groupId,
-            "layoutMode": layoutMode
-        ]
+    /// A window that starts with nothing open, in the default group.
+    static let empty = SceneState(pages: [], collectionID: "", layoutMode: 0)
 
+    /// The state as a scene saves it, under the word of its first article.
+    var userActivity: NSUserActivity {
+        let activity = SceneStateCodec.openMDict.activity(for: self)
+        activity.title = pages.first?.word ?? "OpenMDict"
         return activity
-    }
-
-    /// Parse scene state from activity
-    static func parseSceneState(from activity: NSUserActivity) -> (articles: [ArticleDisplayItem], groupId: String, layoutMode: Int)? {
-        guard activity.activityType == AppIdentifiers.Activity.sceneState,
-              let info = activity.userInfo,
-              let articlesData = info["articles"] as? [[String: String]] else {
-            return nil
-        }
-
-        let articles = articlesData.compactMap { dict -> ArticleDisplayItem? in
-            guard let word = dict["word"],
-                  let dictId = dict["dictId"],
-                  let dictName = dict["dictName"] else { return nil }
-            return ArticleDisplayItem.pending(word: word, dictId: dictId, dictName: dictName)
-        }
-
-        let groupId = info["groupId"] as? String ?? ""
-        let layoutMode = info["layoutMode"] as? Int ?? 0
-
-        return (articles, groupId, layoutMode)
     }
 }
 
@@ -196,7 +152,30 @@ extension ArticleDisplayItem {
     }
     
     /// Create pending article (for state restoration or entry:// links when dict not loaded)
-    static func pending(word: String, dictId: String, dictName: String) -> ArticleDisplayItem {
-        ArticleDisplayItem(word: word, dictId: dictId, dictName: dictName, contentState: .pending)
+    static func pending(word: String, dictId: String, dictName: String,
+                        origin: ArticleOrigin = .opened) -> ArticleDisplayItem {
+        ArticleDisplayItem(word: word, dictId: dictId, dictName: dictName, contentState: .pending, origin: origin)
+    }
+}
+
+// MARK: - Status Placeholder
+
+/// The placeholder shown for a page that ends without content because of its
+/// dictionary: the same line History, Bookmarks and the sidebar show.
+struct ArticleStatusPlaceholder {
+    let symbol: String
+    let message: String
+
+    init(_ article: ArticleDisplayItem) {
+        let status: String
+        switch article.contentState {
+        case .loadFailed:
+            symbol = "exclamationmark.triangle"
+            status = L10n.Sidebar.dictionaryNotLoaded
+        default:
+            symbol = "questionmark.folder"
+            status = L10n.dictUnavailable
+        }
+        message = article.dictName.isEmpty ? status : "\(article.dictName) · \(status)"
     }
 }

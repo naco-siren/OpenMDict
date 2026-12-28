@@ -20,6 +20,7 @@
 import CloudKit
 import Combine
 import CoreData
+import PadReaderData
 
 final class CoreDataStack {
 
@@ -673,5 +674,13 @@ final class CoreDataStack {
                 self.scheduleRemoteChangeProcessing()
             }
         }
+    }
+}
+
+// MARK: - PadReaderData
+
+extension CoreDataStack: PersistenceProviding {
+    var remoteChanges: AnyPublisher<Void, Never> {
+        remoteChangePublisher.eraseToAnyPublisher()
     }
 }

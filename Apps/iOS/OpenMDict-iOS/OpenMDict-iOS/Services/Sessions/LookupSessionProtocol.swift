@@ -2,20 +2,20 @@
 //  LookupSessionProtocol.swift
 //  OpenMDict-iOS
 //
-//  Abstracts the SpellingLookupSession interface so WordListViewController can be
-//  driven by a mock session in tutorial mode.
+//  What OpenMDict's lookup sessions have in common beyond PadReaderUI's
+//  QuerySession: three stages of words, published one by one, and the group
+//  or dictionary they search. The word list is shown over it, so that the
+//  tutorial can drive the list with a mock session.
 //
 
 import Foundation
 import Combine
-import OpenMDictKit
+import PadReaderUI
 
-/// Protocol for the lookup session consumed by WordListViewController.
-///
-/// The concrete `SpellingLookupSession` class conforms to this protocol. A mock
-/// implementation can be created for tutorials with pre-populated data.
+/// A lookup session as the word list and the shells use it. Its three
+/// published stages are the sections the list shows.
 @MainActor
-protocol LookupSessionProtocol: AnyObject {
+protocol LookupSessionProtocol: QuerySession {
 
     // MARK: - Observable Outputs
 
@@ -31,38 +31,32 @@ protocol LookupSessionProtocol: AnyObject {
     var suggestions: [String] { get }
     var suggestionsPublisher: AnyPublisher<[String], Never> { get }
 
-    /// Whether the search pipeline has settled. Observe via `isSearchSettledPublisher`.
-    var isSearchSettled: Bool { get }
-    var isSearchSettledPublisher: AnyPublisher<Bool, Never> { get }
+    /// The section `results` is shown as.
+    static func resultsSection(_ results: [WordDisplayItem]) -> QuerySection
 
-    /// Optional one-line "what phase is the pipeline in" message, shown by the
-    /// VC beneath the title in the searching empty state. Sessions that don't
-    /// have meaningful phase granularity (e.g. SpellingLookupSession, whose
-    /// pipeline is fast enough that phase detail isn't useful) leave it nil
-    /// via the default extension below.
-    var statusMessage: String? { get }
-    var statusMessagePublisher: AnyPublisher<String?, Never> { get }
+    // MARK: - Context
 
-    // MARK: - Inputs
-
-    func updateQuery(_ query: String)
     func setContext(_ context: SearchContext)
-    func setContext(group: MDicts)
-    func setContext(dict: MDict)
-    func clearSearch()
-
-    // MARK: - State
-
-    var currentQuery: String { get }
     var currentContext: SearchContext { get }
 }
 
 extension LookupSessionProtocol {
-    /// Default: sessions without phase-granular reporting (i.e. the existing
-    /// SpellingLookupSession and the tutorial mock) get a nil-only status
-    /// stream. Concrete sessions that DO have phases override both members.
-    var statusMessage: String? { nil }
-    var statusMessagePublisher: AnyPublisher<String?, Never> {
-        Just<String?>(nil).eraseToAnyPublisher()
+    static func resultsSection(_ results: [WordDisplayItem]) -> QuerySection {
+        .searchResults(results)
+    }
+
+    var sections: [QuerySection] {
+        [Self.resultsSection(results), .relatedForms(lemmaResults), .spellingSuggestions(suggestions)]
+    }
+
+    /// The three stages merged: each publishes at the moment and in the
+    /// order the session sets it.
+    var sectionUpdates: AnyPublisher<QuerySection, Never> {
+        Publishers.Merge3(
+            resultsPublisher.map { Self.resultsSection($0) },
+            lemmaResultsPublisher.map { .relatedForms($0) },
+            suggestionsPublisher.map { .spellingSuggestions($0) }
+        )
+        .eraseToAnyPublisher()
     }
 }

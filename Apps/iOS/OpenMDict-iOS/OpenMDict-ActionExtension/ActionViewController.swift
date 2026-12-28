@@ -20,6 +20,8 @@ import UIKit
 import WebKit
 import CoreData
 import OpenMDict
+import PadReaderCore
+import PadReaderUI
 
 // MARK: - ArticleResult
 
@@ -124,8 +126,8 @@ class ActionViewController: UIViewController {
     /// user has the Remember Zoom Level toggle on; otherwise starts at default.
     ///
     /// The Action Extension is a narrow single-pane sheet, so it shares the
-    /// `compact` persisted key with `CompactTabBarController.lookupDetailContainer`
-    /// — both contexts feel the same to the user.
+    /// `compact` persisted key with the articles of the compact
+    /// Lookup tab — both contexts feel the same to the user.
     private var zoom = ZoomLevel(UserDefaults.shared.initialZoomLevel(compact: true))
 
     /// Appearance mode (light/dark/auto) — reads from App Group shared defaults.
@@ -225,7 +227,7 @@ class ActionViewController: UIViewController {
             )
             // Same-origin base URL so `@font-face` fonts load from
             // mdict://<dictId> without being blocked as cross-origin.
-            let baseURL = URL(string: "\(ActionExtensionSchemeHandler.scheme)://\(result.dictId)/")
+            let baseURL = URL(string: "\(ActionExtensionResourceProvider.scheme)://\(result.dictId)/")
             page.loadHTMLContent(renderedHTML, baseURL: baseURL)
         }
     }
@@ -814,6 +816,9 @@ class ActionViewController: UIViewController {
                     return []
                 }
             }
+            // Rows are synced from other devices and each id names a folder:
+            // leave out any that could not name a dictionary's folder.
+            .filter { SourcePathRules.isUsableSourceID($0.dictId) }
 
             guard !records.isEmpty else {
                 await MainActor.run { self.showNoDictionaries() }
@@ -1055,11 +1060,14 @@ class ActionViewController: UIViewController {
         // MDD resources are pre-extracted to Caches/MDD/ during scan; scheme handler serves from disk.
         let config = WKWebViewConfiguration()
         config.defaultWebpagePreferences.allowsContentJavaScript = true
-        let handler = ActionExtensionSchemeHandler(
-            dictionariesRoot: Self.dictionariesRoot,
-            mddCacheRoot: MDDResourceExtractor.cacheRootURL
+        let handler = WebResourceSchemeHandler(
+            scheme: ActionExtensionResourceProvider.scheme,
+            provider: ActionExtensionResourceProvider(
+                dictionariesRoot: Self.dictionariesRoot,
+                mddCacheRoot: MDDResourceExtractor.cacheRootURL
+            )
         )
-        config.setURLSchemeHandler(handler, forURLScheme: ActionExtensionSchemeHandler.scheme)
+        config.setURLSchemeHandler(handler, forURLScheme: handler.scheme)
         self.webViewConfiguration = config
 
         // Scroll View (paging) — from safe area top (headers are per-page now)
@@ -1267,7 +1275,7 @@ class ActionViewController: UIViewController {
         )
         // Same-origin base URL so `@font-face` fonts load from mdict://<dictId>
         // without being blocked as cross-origin.
-        let baseURL = URL(string: "\(ActionExtensionSchemeHandler.scheme)://\(result.dictId)/")
+        let baseURL = URL(string: "\(ActionExtensionResourceProvider.scheme)://\(result.dictId)/")
         pageView.loadHTMLContent(renderedHTML, baseURL: baseURL)
     }
 

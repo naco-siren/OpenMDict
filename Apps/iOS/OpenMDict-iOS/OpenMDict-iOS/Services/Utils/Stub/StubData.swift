@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import PadReaderCore
 
 enum StubData {
     

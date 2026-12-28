@@ -3,17 +3,22 @@
 //  OpenMDict-iOS
 //
 //  CoreData-backed persistence for imported dictionary metadata.
-//  Replaces the root manifest.json's DictionaryEntry array.
 //
-//  Write-through pattern (same as GroupPersistenceService):
-//  - Callers read/write directly through this service
-//  - No in-memory cache: DictionaryService.allDictionaries already owns runtime state
-//  - CoreData viewContext for synchronous reads; writes save immediately
+//  Storage is `PadReaderData.SourceMetadataStore` on this app's existing
+//  `DictionaryMetadataRecord` entity: a dictionary is a source. The store
+//  handles what every source has (id, names, dates, size, sync status);
+//  what only a dictionary has — its resource counts and the dark-mode
+//  enhancement — is read and written here, on the same record.
+//
+//  Write-through, no cache: DictionaryService.allDictionaries already owns
+//  the runtime state.
 //
 
 import Combine
 import CoreData
 import Foundation
+import PadReaderCore
+import PadReaderData
 
 // MARK: - DTO
 
@@ -36,141 +41,105 @@ struct DictMetadata {
 
 // MARK: - Service
 
-final class DictMetadataService {
+typealias DictMetadataService = SourceMetadataStore
 
-    static let shared = DictMetadataService()
+extension SourceMetadataSchema {
+    /// The `DictionaryMetadataRecord` entity of `OpenMDict_iOS.xcdatamodeld`.
+    /// These names are also the CloudKit record type and field names, so
+    /// they must never change.
+    nonisolated static let openMDict = SourceMetadataSchema(
+        entityName: "DictionaryMetadataRecord",
+        idAttribute: "dictId",
+        displayNameAttribute: "displayName",
+        originalFileNameAttribute: "originalFileName",
+        importedAtAttribute: "importedAt",
+        updatedAtAttribute: "updatedAt",
+        sizeAttribute: "totalSizeKB",
+        syncStatusAttribute: "cloudSyncStatus"
+    )
+}
 
-    private var stack: CoreDataStack { CoreDataStack.shared }
-
-    /// Revision counter — incremented on remote changes (so DictionaryService
-    /// can detect new/removed dictionaries synced from other devices) and on
-    /// local metadata writes (so bookmark/history VCs re-resolve display names).
-    @Published private(set) var revision: UInt = 0
-
-    /// Cancellable for CloudKit remote change subscription.
-    private var remoteChangeCancellable: AnyCancellable?
-
-    // MARK: - Reset
-
-    /// Clear transient state and bump revision.
-    /// Called during iCloud nuclear reset.
-    func resetCaches() {
-        downloadingDictIds.removeAll()
-        revision &+= 1
+/// The record as this app's model class. The store returns plain managed
+/// objects; if one ever were not a `DictionaryMetadataRecord`, the
+/// dictionary-only fields would be skipped without a trace, so say so.
+private func dictionaryRecord(_ record: NSManagedObject) -> DictionaryMetadataRecord? {
+    guard let typed = record as? DictionaryMetadataRecord else {
+        assertionFailure("\(record.entity.name ?? "?") is not a DictionaryMetadataRecord")
+        return nil
     }
+    return typed
+}
 
-    private init() {
-        // CloudKit remote change — bump revision so DictionaryService re-reads metadata
-        remoteChangeCancellable = CoreDataStack.shared.remoteChangePublisher
-            .debounce(for: .milliseconds(500), scheduler: DispatchQueue.main)
-            .sink { [weak self] in
-                debugLog("☁️ DictMetadataService: remote change → revision bump")
-                self?.revision += 1
-            }
-    }
+extension SourceMetadataStore {
+
+    static let shared = SourceMetadataStore(schema: .openMDict, persistence: CoreDataStack.shared)
 
     // MARK: - Read
 
     /// Load all dictionary metadata records, ordered by importedAt ascending.
+    ///
+    /// Rows arrive from other devices through CloudKit, and a row's id
+    /// names a folder on disk. A row whose id cannot name a dictionary's
+    /// folder (empty, "..", containing "/", …) is left out: with such an id
+    /// "the dictionary's folder" would be the library root or something
+    /// outside it, and code that removes or fills that folder must never
+    /// see it.
     func loadAll() -> [DictMetadata] {
-        let ctx = stack.viewContext
-        let request = DictionaryMetadataRecord.fetchRequest()
-        request.sortDescriptors = [NSSortDescriptor(key: "importedAt", ascending: true)]
-
-        do {
-            let records = try ctx.fetch(request)
-            return records.map { $0.toDTO() }
-        } catch {
-            debugLog("❌ DictMetadataService: failed to fetch all: \(error)")
-            return []
-        }
+        records().compactMap { ($0 as? DictionaryMetadataRecord)?.toDTO() }
+            .filter { SourcePathRules.isUsableSourceID($0.dictId) }
     }
 
     /// Find a single record by dictId.
     func find(dictId: String) -> DictMetadata? {
-        fetchRecord(dictId: dictId)?.toDTO()
+        (record(id: dictId) as? DictionaryMetadataRecord)?.toDTO()
     }
 
     /// Find a single record by original filename.
     func find(originalFileName: String) -> DictMetadata? {
-        let ctx = stack.viewContext
-        let request = DictionaryMetadataRecord.fetchRequest()
-        request.predicate = NSPredicate(format: "originalFileName == %@", originalFileName)
-        request.fetchLimit = 1
-
-        do {
-            return try ctx.fetch(request).first?.toDTO()
-        } catch {
-            debugLog("❌ DictMetadataService: failed to find by filename: \(error)")
-            return nil
-        }
+        (record(originalFileName: originalFileName) as? DictionaryMetadataRecord)?.toDTO()
     }
 
     /// Check if any records exist (used for first-install detection).
-    var hasAnyDictionaries: Bool {
-        let ctx = stack.viewContext
-        let request = DictionaryMetadataRecord.fetchRequest()
-        request.fetchLimit = 1
-
-        do {
-            let count = try ctx.count(for: request)
-            return count > 0
-        } catch {
-            debugLog("❌ DictMetadataService: count failed: \(error)")
-            return false
-        }
-    }
+    var hasAnyDictionaries: Bool { !isEmpty }
 
     /// Get all imported dictionary IDs.
     var importedDictionaryIds: [String] {
-        loadAll().map { $0.dictId }
+        all().map(\.id)
     }
+
+    /// Dictionaries currently downloading from CloudKit.
+    var downloadingDictIds: Set<String> { downloadingIDs }
 
     // MARK: - Write
 
     /// Insert a new dictionary metadata record.
     func insert(_ metadata: DictMetadata) {
-        let ctx = stack.viewContext
-
-        // Guard against duplicates
-        if fetchRecord(dictId: metadata.dictId) != nil {
-            debugLog("⚠️ DictMetadataService: record already exists for \(metadata.dictId.prefix(16))...")
-            return
+        insert(
+            SourceMetadata(
+                id: metadata.dictId,
+                displayName: metadata.displayName,
+                originalFileName: metadata.originalFileName,
+                importedAt: metadata.importedAt,
+                updatedAt: metadata.updatedAt,
+                sizeInKilobytes: metadata.totalSizeKB
+            )
+        ) { record in
+            guard let record = dictionaryRecord(record) else { return }
+            record.mddCount = metadata.mddCount
+            record.cssCount = metadata.cssCount
+            record.jsCount = metadata.jsCount
+            record.fontsCount = metadata.fontsCount
         }
-
-        let record = DictionaryMetadataRecord(context: ctx)
-        record.dictId = metadata.dictId
-        record.displayName = metadata.displayName
-        record.originalFileName = metadata.originalFileName
-        record.importedAt = metadata.importedAt
-        record.updatedAt = metadata.updatedAt
-        record.totalSizeKB = metadata.totalSizeKB
-        record.mddCount = metadata.mddCount
-        record.cssCount = metadata.cssCount
-        record.jsCount = metadata.jsCount
-        record.fontsCount = metadata.fontsCount
-
-        save(ctx)
-        revision += 1
     }
 
     /// Delete a dictionary metadata record by dictId.
     func delete(dictId: String) {
-        let ctx = stack.viewContext
-        guard let record = fetchRecord(dictId: dictId) else { return }
-        ctx.delete(record)
-        save(ctx)
-        revision += 1
+        remove(id: dictId)
     }
 
     /// Update the display name for a dictionary.
     func updateDisplayName(dictId: String, newName: String) {
-        let ctx = stack.viewContext
-        guard let record = fetchRecord(dictId: dictId) else { return }
-        record.displayName = newName
-        record.updatedAt = Date()
-        save(ctx)
-        revision += 1
+        rename(id: dictId, to: newName)
     }
 
     /// Sync resource counts from a per-dict manifest.
@@ -181,15 +150,14 @@ final class DictMetadataService {
     /// handled by the caller (DictionaryService.syncAfterResourceAdd/Remove).
     func syncResourceCounts(dictId: String, mddCount: Int, cssCount: Int,
                             jsCount: Int, fontsCount: Int, totalSizeKB: Int64) {
-        let ctx = stack.viewContext
-        guard let record = fetchRecord(dictId: dictId) else { return }
-        record.mddCount = Int32(mddCount)
-        record.cssCount = Int32(cssCount)
-        record.jsCount = Int32(jsCount)
-        record.fontsCount = Int32(fontsCount)
-        record.totalSizeKB = totalSizeKB
-        record.updatedAt = Date()
-        save(ctx)
+        update(id: dictId, notifying: false) { record in
+            guard let record = dictionaryRecord(record) else { return }
+            record.mddCount = Int32(mddCount)
+            record.cssCount = Int32(cssCount)
+            record.jsCount = Int32(jsCount)
+            record.fontsCount = Int32(fontsCount)
+            record.totalSizeKB = totalSizeKB
+        }
     }
 
     /// Set dark mode enhancement strength for a dictionary.
@@ -197,56 +165,12 @@ final class DictMetadataService {
     /// Both `enhanceDarkMode` (Bool, for CloudKit compat) and
     /// `enhanceDarkModeStrength` (Int16 signed tier) are written together.
     func updateEnhanceDarkModeStrength(dictId: String, strength: EnhanceDarkModeStrength?) {
-        let ctx = stack.viewContext
-        guard let record = fetchRecord(dictId: dictId) else { return }
-        record.enhanceDarkMode = strength != nil
-        if let tier = strength {
-            record.enhanceDarkModeStrength = tier.rawValue
-        }
-        record.updatedAt = Date()
-        save(ctx)
-        revision += 1
-    }
-
-    /// In-memory set of dictionaries currently downloading from CloudKit.
-    /// Used by UI to show "syncing" state without writing `.pending` to CoreData
-    /// (which would get exported back to CloudKit and overwrite the sender's `.synced`).
-    private(set) var downloadingDictIds = Set<String>()
-
-    /// Mark a dictionary as downloading (UI shows syncing arrow).
-    func markDownloading(_ dictId: String) {
-        downloadingDictIds.insert(dictId)
-        revision += 1
-    }
-
-    /// Clear the downloading flag (UI reverts to CoreData's authoritative status).
-    func clearDownloading(_ dictId: String) {
-        downloadingDictIds.remove(dictId)
-        revision += 1
-    }
-
-    // MARK: - Private Helpers
-
-    private func fetchRecord(dictId: String) -> DictionaryMetadataRecord? {
-        let ctx = stack.viewContext
-        let request = DictionaryMetadataRecord.fetchRequest()
-        request.predicate = NSPredicate(format: "dictId == %@", dictId)
-        request.fetchLimit = 1
-
-        do {
-            return try ctx.fetch(request).first
-        } catch {
-            debugLog("❌ DictMetadataService: fetch by dictId failed: \(error)")
-            return nil
-        }
-    }
-
-    private func save(_ ctx: NSManagedObjectContext) {
-        guard ctx.hasChanges else { return }
-        do {
-            try ctx.save()
-        } catch {
-            debugLog("❌ DictMetadataService: save failed: \(error)")
+        update(id: dictId) { record in
+            guard let record = dictionaryRecord(record) else { return }
+            record.enhanceDarkMode = strength != nil
+            if let tier = strength {
+                record.enhanceDarkModeStrength = tier.rawValue
+            }
         }
     }
 }

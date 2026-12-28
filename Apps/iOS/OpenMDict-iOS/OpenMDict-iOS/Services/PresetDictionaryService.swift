@@ -16,6 +16,7 @@
 import Foundation
 import CryptoKit
 import OpenMDictKit
+import PadReaderCore
 
 // MARK: - Direction Model
 

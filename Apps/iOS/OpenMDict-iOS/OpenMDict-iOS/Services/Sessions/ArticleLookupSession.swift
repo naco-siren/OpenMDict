@@ -6,9 +6,8 @@
 //  Conforms to LookupSessionProtocol so WordListViewController swaps it in
 //  exactly like SemanticLookupSession, by switching `searchSession`.
 //
-//  Structure mirrors SemanticLookupSession (query/context subjects →
-//  debounced CombineLatest → cancel-previous async search), with two
-//  differences:
+//  Structure mirrors SemanticLookupSession (a QuerySessionBase whose
+//  search is one cancel-previous async task), with two differences:
 //
 //    - The compute backend is ArticleSearchService (CoreML query encode +
 //      per-dict sidecar cosine scan) instead of NLEmbedding neighbors.
@@ -21,24 +20,20 @@
 //  `lemmaResults` and `suggestions` are always empty: article search is a
 //  semantic full-text match, so there's no morphological "related forms"
 //  section and a Levenshtein spelling fallback would be off-register.
-//  `statusMessage` uses the protocol's nil default — the searching spinner
-//  (driven by isSearchSettled) is enough feedback, including for the slow
+//  `statusMessage` stays the base's nil — the searching spinner
+//  (driven by isSettled) is enough feedback, including for the slow
 //  first-query encoder build.
 //
 
 import Foundation
+import PadReaderCore
 import Combine
 import OpenMDict
 import OpenMDictKit
+import PadReaderUI
 
 @MainActor
-final class ArticleLookupSession: ObservableObject, LookupSessionProtocol {
-
-
-    // MARK: - Inputs
-
-    private let querySubject = CurrentValueSubject<String, Never>("")
-    private let contextSubject = CurrentValueSubject<SearchContext, Never>(.none)
+final class ArticleLookupSession: QuerySessionBase<SearchContext>, LookupSessionProtocol {
 
     // MARK: - Outputs
 
@@ -47,72 +42,47 @@ final class ArticleLookupSession: ObservableObject, LookupSessionProtocol {
     @Published private(set) var lemmaResults: [WordDisplayItem] = []
     /// Always empty — no spelling fallback for semantic full-text search.
     @Published private(set) var suggestions: [String] = []
-    @Published private(set) var isSearchSettled: Bool = true
 
     // MARK: - Protocol Publisher Accessors
 
     var resultsPublisher: AnyPublisher<[WordDisplayItem], Never> { $results.eraseToAnyPublisher() }
     var lemmaResultsPublisher: AnyPublisher<[WordDisplayItem], Never> { $lemmaResults.eraseToAnyPublisher() }
     var suggestionsPublisher: AnyPublisher<[String], Never> { $suggestions.eraseToAnyPublisher() }
-    var isSearchSettledPublisher: AnyPublisher<Bool, Never> { $isSearchSettled.eraseToAnyPublisher() }
-    // statusMessage / statusMessagePublisher use the protocol's nil default.
-
-    // MARK: - State
-
-    private var cancellables = Set<AnyCancellable>()
-    private var searchTask: Task<Void, Never>?
+    // statusMessage stays nil, as the base has it.
 
     // MARK: - Init
 
     init() {
-        setupPipeline()
+        super.init(context: .none, queryDebounceMilliseconds: LookupPipelineConfig.queryDebounceMs)
     }
 
-    // MARK: - Reactive Pipeline
+    // MARK: - Search
 
-    /// (query, context) ──debounce──► cancel-previous async article search.
-    private func setupPipeline() {
-        Publishers.CombineLatest(
-            querySubject
-                .debounce(for: .milliseconds(LookupPipelineConfig.queryDebounceMs), scheduler: RunLoop.main)
-                .removeDuplicates(),
-            contextSubject
-                .removeDuplicates()
-        )
-        .sink { [weak self] query, context in
-            self?.runSearch(query: query, context: context)
-        }
-        .store(in: &cancellables)
-    }
-
-    private func runSearch(query: String, context: SearchContext) {
-        searchTask?.cancel()
-
-        let trimmed = query.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else {
+    override func search(query: String, context: SearchContext) -> Task<Void, Never>? {
+        guard let trimmed = QueryChange.searchTerm(for: query) else {
             results = []
-            isSearchSettled = true
-            return
+            isSettled = true
+            return nil
         }
 
         let infos = Self.dictInfos(from: context)
         guard !infos.isEmpty else {
             // No enabled+indexed dict in this context — nothing to search.
             results = []
-            isSearchSettled = true
-            return
+            isSettled = true
+            return nil
         }
 
         // Drop prior-query rows immediately so WordListVC flips to the
         // searching spinner during the compute window (the first query also
         // pays the one-time CoreML encoder build).
         results = []
-        isSearchSettled = false
+        isSettled = false
 
         let refs = infos.map { $0.ref }
         let nameById = Dictionary(uniqueKeysWithValues: infos.map { ($0.ref.dictId, $0.dictName) })
 
-        searchTask = Task { [refs, nameById, trimmed] in
+        return Task { [refs, nameById, trimmed] in
             do {
                 // Read the tier knob fresh each search so a change in the
                 // overview's Results-per-dictionary setting takes effect on
@@ -127,14 +97,14 @@ final class ArticleLookupSession: ObservableObject, LookupSessionProtocol {
                 await MainActor.run { [weak self] in
                     guard let self, !Task.isCancelled else { return }
                     self.results = items
-                    self.isSearchSettled = true
+                    self.isSettled = true
                 }
             } catch {
                 print("❌ ArticleLookupSession: search '\(trimmed)' failed: \(error)")
                 await MainActor.run { [weak self] in
                     guard let self, !Task.isCancelled else { return }
                     self.results = []
-                    self.isSearchSettled = true
+                    self.isSettled = true
                 }
             }
         }
@@ -176,35 +146,10 @@ final class ArticleLookupSession: ObservableObject, LookupSessionProtocol {
         }
     }
 
-    // MARK: - LookupSessionProtocol API
+    // MARK: - Clearing
 
-    func updateQuery(_ query: String) {
-        guard query != querySubject.value else { return }
-        if !query.isEmpty {
-            isSearchSettled = false
-        }
-        querySubject.send(query)
-    }
-
-    func setContext(_ context: SearchContext) {
-        contextSubject.send(context)
-    }
-
-    func setContext(group: MDicts) {
-        setContext(.group(group))
-    }
-
-    func setContext(dict: MDict) {
-        setContext(.dictionary(dict))
-    }
-
-    func clearSearch() {
-        searchTask?.cancel()
-        querySubject.send("")
+    override func clearSearch() {
         results = []
-        isSearchSettled = true
+        super.clearSearch()
     }
-
-    var currentQuery: String { querySubject.value }
-    var currentContext: SearchContext { contextSubject.value }
 }

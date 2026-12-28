@@ -29,28 +29,23 @@
 //      a status line is the Levenshtein spelling fallback, which is set
 //      explicitly below.
 //
-//  For now this file duplicates a fair amount of
-//  SpellingLookupSession scaffolding (pipeline setup, context handling, settings
-//  subscription). The shared parts can be factored out once the feature
-//  validates end-to-end.
-//
 
 import Foundation
+import PadReaderCore
 import Combine
 import OpenMDict
 import OpenMDictKit
+import PadReaderUI
 
 /// Lookup session for the `语义` scope. Drives the same publisher surface as
 /// SpellingLookupSession but powered by NLEmbedding cosine similarity rather than
 /// MDict prefix/lemma/fuzzy matching.
 @MainActor
-final class SemanticLookupSession: ObservableObject, LookupSessionProtocol {
+final class SemanticLookupSession: QuerySessionBase<SearchContext>, LookupSessionProtocol {
 
     // MARK: - Inputs
 
-    private let querySubject = CurrentValueSubject<String, Never>("")
-    private let contextSubject = CurrentValueSubject<SearchContext, Never>(.none)
-    private let tierSubject: CurrentValueSubject<RelatedWordsTier, Never>
+    private var tier: RelatedWordsTier
 
     // MARK: - Outputs
 
@@ -63,61 +58,39 @@ final class SemanticLookupSession: ObservableObject, LookupSessionProtocol {
     /// suggestions surfaced alongside whatever weak semantic matches
     /// we did find.
     @Published private(set) var suggestions: [String] = []
-    @Published private(set) var isSearchSettled: Bool = true
 
-    /// Status copy ("Checking spelling…") surfaced by WordListVC in the
-    /// searching empty state. Only the spelling-fallback branch sets it now
-    /// — the main NLEmbedding compute is fast enough (sub-50ms typical) that
-    /// no per-phase narration is useful. Cleared to nil when the pipeline
-    /// settles.
-    @Published private(set) var statusMessage: String? = nil
+    // `statusMessage` is the base's. Only the spelling-fallback branch sets
+    // it ("Checking spelling…"): the NLEmbedding compute is fast enough
+    // (sub-50ms typical) to need no line of its own. Cleared when the
+    // pipeline settles.
 
     // MARK: - Protocol Publisher Accessors
 
     var resultsPublisher: AnyPublisher<[WordDisplayItem], Never> { $results.eraseToAnyPublisher() }
     var lemmaResultsPublisher: AnyPublisher<[WordDisplayItem], Never> { $lemmaResults.eraseToAnyPublisher() }
     var suggestionsPublisher: AnyPublisher<[String], Never> { $suggestions.eraseToAnyPublisher() }
-    var isSearchSettledPublisher: AnyPublisher<Bool, Never> { $isSearchSettled.eraseToAnyPublisher() }
-    var statusMessagePublisher: AnyPublisher<String?, Never> { $statusMessage.eraseToAnyPublisher() }
+
+    static func resultsSection(_ results: [WordDisplayItem]) -> QuerySection {
+        .semanticSuggestions(results)
+    }
 
     // MARK: - State
 
     private var cancellables = Set<AnyCancellable>()
-    private var searchTask: Task<Void, Never>?
 
     // MARK: - Init
 
     init() {
-        self.tierSubject = CurrentValueSubject(RelatedWordsTier.current)
+        self.tier = RelatedWordsTier.current
+        super.init(context: .none, queryDebounceMilliseconds: LookupPipelineConfig.queryDebounceMs)
         subscribeToSettingsChanges()
-        setupPipeline()
     }
 
-    // MARK: - Reactive Pipeline
+    // MARK: - Search
 
-    /// Mirrors SpellingLookupSession's CombineLatest3 pattern:
-    /// ```
-    /// (query, context, tier) ──► map to async semantic compute ──► results
-    /// ```
-    /// Each emission cancels the previous in-flight Task — semantic compute
-    /// is too expensive to run multiple overlapping queries.
-    private func setupPipeline() {
-        Publishers.CombineLatest3(
-            querySubject
-                .debounce(for: .milliseconds(LookupPipelineConfig.queryDebounceMs), scheduler: RunLoop.main)
-                .removeDuplicates(),
-            contextSubject
-                .removeDuplicates(),
-            tierSubject
-                .removeDuplicates()
-        )
-        .sink { [weak self] query, context, tier in
-            self?.runSearch(query: query, context: context, tier: tier)
-        }
-        .store(in: &cancellables)
-    }
-
-    /// Trigger a single semantic search. Cancels any in-flight previous one.
+    /// Trigger a single semantic search. The base has cancelled the in-flight
+    /// previous one — semantic compute is too expensive to run multiple
+    /// overlapping queries.
     ///
     /// Important: this method is entered AFTER the debounce gate, so by the
     /// time we're here the user has paused typing and a new query is about
@@ -128,15 +101,14 @@ final class SemanticLookupSession: ObservableObject, LookupSessionProtocol {
     /// hundred-millisecond (or multi-second on first preload) compute window.
     /// The spelling pipeline is fast enough that this aggressive clear isn't
     /// needed there — only semantic.
-    private func runSearch(query: String, context: SearchContext, tier: RelatedWordsTier) {
-        searchTask?.cancel()
+    override func search(query: String, context: SearchContext) -> Task<Void, Never>? {
+        let tier = tier
 
-        let trimmed = query.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else {
+        guard let trimmed = QueryChange.searchTerm(for: query) else {
             results = []
             suggestions = []
-            isSearchSettled = true
-            return
+            isSettled = true
+            return nil
         }
 
         // Resolve readers + display metadata on MainActor. Captured as
@@ -145,8 +117,8 @@ final class SemanticLookupSession: ObservableObject, LookupSessionProtocol {
         guard !dictInfos.isEmpty else {
             results = []
             suggestions = []
-            isSearchSettled = true
-            return
+            isSettled = true
+            return nil
         }
 
         let contextLabel: String
@@ -159,16 +131,16 @@ final class SemanticLookupSession: ObservableObject, LookupSessionProtocol {
 
         // Drop prior-query state on the floor before the compute begins.
         // updateEmptyState() will then see empty results + empty suggestions +
-        // isSearchSettled=false and render the spinner overlay until the task
+        // isSettled=false and render the spinner overlay until the task
         // below assigns new values.
         results = []
         suggestions = []
-        isSearchSettled = false
+        isSettled = false
         // No phase narration to start — the spelling-fallback branch is the
         // only step that sets a non-nil status now.
         statusMessage = nil
 
-        searchTask = Task { [dictInfos] in
+        return Task { [dictInfos] in
             // Build a id→display-name lookup once so the background mapping
             // doesn't need to touch MainActor MDict objects.
             let nameById = Dictionary(uniqueKeysWithValues: dictInfos.map { ($0.dictId, $0.dictName) })
@@ -207,7 +179,8 @@ final class SemanticLookupSession: ObservableObject, LookupSessionProtocol {
             // and avoids triggering fuzzy fallback for legitimate "common
             // word with sprawling-but-shallow neighborhood" queries.
             let topSim = matches.first?.similarity ?? 0
-            let needsSpellingFallback = matches.count < Self.spellingFallbackThreshold
+            let needsSpellingFallback = LookupStageGate(threshold: Self.spellingFallbackThreshold)
+                .isBelowThreshold(matches.count)
 
             var spellingSuggestions: [String] = []
             if needsSpellingFallback {
@@ -232,7 +205,7 @@ final class SemanticLookupSession: ObservableObject, LookupSessionProtocol {
                 guard let self, !Task.isCancelled else { return }
                 self.results = items
                 self.suggestions = spellingSuggestions
-                self.isSearchSettled = true
+                self.isSettled = true
                 self.statusMessage = nil   // clear phase line — spinner is going away
                 let suggestionSuffix = spellingSuggestions.isEmpty
                     ? ""
@@ -258,9 +231,10 @@ final class SemanticLookupSession: ObservableObject, LookupSessionProtocol {
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
             .receive(on: DispatchQueue.main)
             .compactMap { _ in RelatedWordsTier.current }
-            .removeDuplicates()
             .sink { [weak self] newTier in
-                self?.tierSubject.send(newTier)
+                guard let self, newTier != tier else { return }
+                tier = newTier
+                searchAgain()
             }
             .store(in: &cancellables)
     }
@@ -291,38 +265,13 @@ final class SemanticLookupSession: ObservableObject, LookupSessionProtocol {
         }
     }
 
-    // MARK: - LookupSessionProtocol API
+    // MARK: - Clearing
 
-    func updateQuery(_ query: String) {
-        // See SpellingLookupSession.updateQuery — same idempotency contract:
-        // skipping no-op writes keeps isSearchSettled / spinner state from
-        // being toggled to false without a corresponding settle path.
-        guard query != querySubject.value else { return }
-        if !query.isEmpty {
-            isSearchSettled = false
-        }
-        querySubject.send(query)
-    }
-
-    func setContext(_ context: SearchContext) {
-        contextSubject.send(context)
-    }
-
-    func setContext(group: MDicts) {
-        setContext(.group(group))
-    }
-
-    func setContext(dict: MDict) {
-        setContext(.dictionary(dict))
-    }
-
-    func clearSearch() {
-        searchTask?.cancel()
-        querySubject.send("")
+    /// Drops the results at once. The suggestions go with the search for the
+    /// empty query, after the debounce; the status line stays until the next
+    /// search that has something to look for.
+    override func clearSearch() {
         results = []
-        isSearchSettled = true
+        super.clearSearch()
     }
-
-    var currentQuery: String { querySubject.value }
-    var currentContext: SearchContext { contextSubject.value }
 }

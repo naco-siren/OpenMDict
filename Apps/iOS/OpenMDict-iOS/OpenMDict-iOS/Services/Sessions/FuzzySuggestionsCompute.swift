@@ -16,6 +16,7 @@
 import Foundation
 import OpenMDict
 import OpenMDictKit
+import PadReaderCore
 
 /// Compute distance-ranked suggestions on a background thread.
 ///
@@ -39,26 +40,17 @@ nonisolated func computeSuggestionsInBackground(
     existingWords: Set<String>
 ) async -> [String] {
     // Collect from all readers, dedup case-insensitively keeping best (min) distance.
-    var best: [String: ScoredSuggestion] = [:]  // lowercased key → best scored suggestion
+    var merge = RankedCandidateMerge(excluding: existingWords)
 
     for reader in readers {
         guard !Task.isCancelled else { return [] }
         for s in reader.suggestions(for: query, limit: LookupPipelineConfig.suggestionsPerReader) {
-            let key = s.word.lowercased()
-            guard !existingWords.contains(key) else { continue }
-            if let existing = best[key] {
-                if s.distance < existing.distance { best[key] = s }
-            } else {
-                best[key] = s
-            }
+            merge.add(text: s.word, score: s.distance)
         }
     }
 
-    guard !Task.isCancelled, !best.isEmpty else { return [] }
+    guard !Task.isCancelled, !merge.isEmpty else { return [] }
 
     // Global rank: distance ascending, alphabetical for ties.
-    return best.values
-        .sorted { $0.distance != $1.distance ? $0.distance < $1.distance : $0.word < $1.word }
-        .prefix(LookupPipelineConfig.maxSuggestions)
-        .map(\.word)
+    return merge.ranked(limit: LookupPipelineConfig.maxSuggestions)
 }

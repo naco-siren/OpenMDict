@@ -10,10 +10,48 @@ let package = Package(
     products: [
         .library(name: "OpenMDict", targets: ["OpenMDict"]),
         .library(name: "OpenMDictKit", targets: ["OpenMDictKit"]),
+        .library(name: "PadReaderCore", targets: ["PadReaderCore"]),
+        .library(name: "PadReaderData", targets: ["PadReaderData"]),
+        .library(name: "PadReaderUI", targets: ["PadReaderUI"]),
         .executable(name: "openmdict", targets: ["OpenMDictCLI"]),
         .executable(name: "openmdict-bench", targets: ["OpenMDictBench"])
     ],
     targets: [
+        // ── PadReader framework ────────────────────────────────────────────
+        // Format-neutral building blocks for an offline reference reader:
+        // a library of content sources, keyword lookup, and HTML pages in a
+        // web view. Nothing here may know about any particular content
+        // format or product; `NeutralityTests` enforces the vocabulary.
+
+        // Models, policies and file utilities (Foundation only).
+        .target(
+            name: "PadReaderCore",
+            path: "Sources/PadReaderCore"
+        ),
+
+        // Stores for what the user keeps, on the app's own Core Data stack.
+        .target(
+            name: "PadReaderData",
+            dependencies: ["PadReaderCore"],
+            path: "Sources/PadReaderData"
+        ),
+
+        // UIKit / WebKit layer. It reads the framework's stores for the
+        // default list providers. It enables the same upcoming features as
+        // the app's approachable-concurrency setting, so async code and
+        // conformances in UI types keep one meaning on both sides of the
+        // package boundary. Types still state `@MainActor` explicitly.
+        .target(
+            name: "PadReaderUI",
+            dependencies: ["PadReaderCore", "PadReaderData"],
+            path: "Sources/PadReaderUI",
+            swiftSettings: [
+                .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+                .enableUpcomingFeature("InferIsolatedConformances")
+            ]
+        ),
+
+        // ── MDict ───────────────────────────────────────────────────────
         // Core parsing library (platform-agnostic, pure Swift)
         .target(
             name: "OpenMDict",
@@ -50,6 +88,24 @@ let package = Package(
         ),
         
         // Tests
+        .testTarget(
+            name: "PadReaderCoreTests",
+            dependencies: ["PadReaderCore"],
+            path: "Tests/PadReaderCoreTests"
+        ),
+
+        .testTarget(
+            name: "PadReaderDataTests",
+            dependencies: ["PadReaderData"],
+            path: "Tests/PadReaderDataTests"
+        ),
+
+        .testTarget(
+            name: "PadReaderUITests",
+            dependencies: ["PadReaderCore", "PadReaderData", "PadReaderUI"],
+            path: "Tests/PadReaderUITests"
+        ),
+
         // Every suite that opens a dictionary, those of the view models
         // included: they share the parser's process-wide cache state, so one
         // target runs them in turn (see SidecarCacheSuites.swift).

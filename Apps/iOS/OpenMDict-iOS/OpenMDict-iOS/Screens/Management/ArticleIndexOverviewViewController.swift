@@ -5,7 +5,7 @@
 //  Management screen for article-content ("full-text") search indexing.
 //  Reached from the sidebar / compact-management list (iOS 26+ only).
 //
-//  Structure — modeled after `GroupDictionaryEditorViewController`:
+//  Structure — modeled after PadReaderUI's `CollectionMembersViewController`:
 //
 //    • Master toggle section: "Enable Article Search" switch + footer.
 //    • Enabled section: dicts the user wants searchable in article search.
@@ -37,6 +37,7 @@
 import UIKit
 import OpenMDictKit
 import Combine
+import PadReaderUI
 
 private nonisolated enum AISection: Int, Hashable, Sendable {
     case toggleMaster
@@ -219,8 +220,8 @@ final class ArticleIndexOverviewViewController: UIViewController {
             self.configureDictCell(cell, dictId: id, enabled: enabled)
         }
 
-        // Empty-section placeholder. Same idiom as GroupDictionaryEditor's
-        // `.emptyInGroup` / `.emptyAvailable` rows — centered tertiary
+        // Empty-section placeholder. Same idiom as the members editor's
+        // `.noMembers` / `.noCandidates` rows — centered tertiary
         // text, no accessories. Two cases so DiffableDataSource diffs
         // them independently when one section gains a dict and the
         // other empties. `numberOfLines = 0` so a two-sentence message
@@ -352,7 +353,7 @@ final class ArticleIndexOverviewViewController: UIViewController {
         cell.contentConfiguration = c
         // Leading: ⊖ (red minus, will be removed) in Enabled section;
         // ⊕ (green plus, will be added) in Disabled section. Same idiom
-        // as GroupDictionaryEditorViewController.
+        // as PadReaderUI's CollectionMembersViewController.
         let leadingImage = UIImageView(image: UIImage(systemName:
             enabled ? "minus.circle.fill" : "plus.circle.fill"))
         leadingImage.tintColor = enabled ? .systemRed : .systemGreen

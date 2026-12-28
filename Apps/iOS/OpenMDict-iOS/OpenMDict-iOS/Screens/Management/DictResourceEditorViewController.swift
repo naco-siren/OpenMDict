@@ -9,6 +9,8 @@
 import UIKit
 import UniformTypeIdentifiers
 import Combine
+import PadReaderCore
+import PadReaderUI
 
 class DictResourceEditorViewController: UIViewController {
     
@@ -70,6 +72,15 @@ class DictResourceEditorViewController: UIViewController {
     /// Tutorial mode: intercept "Add" button taps instead of opening the file picker.
     /// The closure receives the section type (e.g. `.mdd`). When set, the file picker is NOT shown.
     var onTutorialAddTapped: ((Section) -> Void)?
+
+    // MARK: - Management Flow
+
+    /// Receives outcomes when a shell drives this screen as a
+    /// `ManagementFlow`. The editor saves as it goes and reports nothing.
+    var onFinished: ((FlowOutcome) -> Void)?
+
+    /// Where the shell shows this screen; set by the flow factory.
+    var presentation: ManagementPresentation = .column
 
     // MARK: - State
 

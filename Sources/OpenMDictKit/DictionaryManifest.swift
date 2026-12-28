@@ -67,6 +67,42 @@ public struct DictManifest: Codable, Equatable, Sendable {
         fonts = try c.decodeIfPresent([ResourceEntry].self, forKey: .fonts) ?? []
     }
 
+    /// This manifest as it may be used for the dictionary whose folder is
+    /// named `id`.
+    ///
+    /// A manifest can arrive from another device, and both its `id` and the
+    /// file names it lists end up in paths. The folder decides which
+    /// dictionary a manifest belongs to, so the result always carries `id`,
+    /// whatever the manifest says. Resource entries whose name
+    /// `isUsableFileName` refuses are dropped. When the MDX's own name is
+    /// refused there is nothing to open, and the result is `nil`.
+    ///
+    /// For a manifest whose id is `id` and whose names are all usable — every
+    /// manifest this app writes — the result equals the manifest.
+    ///
+    /// - Parameter isUsableFileName: Whether a name can be appended to a
+    ///   folder and still name a file directly inside it.
+    public func confined(toID id: String, isUsableFileName: (String) -> Bool) -> DictManifest? {
+        guard isUsableFileName(mdx.fileName) else { return nil }
+        let usable: (ResourceEntry) -> Bool = { isUsableFileName($0.fileName) }
+        return DictManifest(
+            id: id,
+            mdx: mdx,
+            mdd: mdd.filter(usable),
+            css: css.filter(usable),
+            js: js.filter(usable),
+            fonts: fonts.filter(usable)
+        )
+    }
+
+    /// Whether this manifest is already what ``confined(toID:isUsableFileName:)``
+    /// would return for `id`: it carries that id and every file name in it
+    /// is usable. A manifest received from elsewhere is accepted only when
+    /// this holds; it is not repaired.
+    public func isConfined(toID id: String, isUsableFileName: (String) -> Bool) -> Bool {
+        confined(toID: id, isUsableFileName: isUsableFileName) == self
+    }
+
     /// Total size of all files in bytes
     public var totalSizeBytes: Int64 {
         mdx.sizeBytes
